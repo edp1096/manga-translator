@@ -1,4 +1,5 @@
 <script>
+ import ActionDialog from "./ActionDialog.svelte";
  import {onMount} from 'svelte';
  import {deleteLibraryJobs} from './library-delete.mjs';
  let {request,extensionMessage,locked}= $props();
@@ -14,15 +15,17 @@
  async function merge(){busy=true;error='';try{await request('library/groups/merge',{title:workTitle,sources:editing});editing=null;notice='작품 연결을 저장했습니다. 연결한 작품 주소의 새 회차도 함께 표시됩니다.';await load()}catch(e){error=e.message}finally{busy=false}}
  async function detach(group,source=''){busy=true;error='';try{await request('library/groups/detach',{id:group.id,source});editing=null;notice='작품 연결을 해제했습니다. 번역 결과는 각 원본 주소에 그대로 남습니다.';await load()}catch(e){error=e.message}finally{busy=false}}
  async function beginDelete(sources=[],keys=[]){
-  if(busy||locked())return;busy=true;error='';notice='';editing=null;pendingDelete=null;
+  if(busy||locked()||pendingDelete)return;error='';notice='';editing=null;
+  const token=Symbol();pendingDelete={token,loading:true};
   try{
    // Resolve whole works from the unfiltered library, never just search hits.
    const full=await request('library',undefined,120000);
+   if(pendingDelete?.token!==token)return;
    const chapters=full.chapters.filter(c=>sources.includes(c.work)||keys.includes(chapterKey(c)));
    const ids=[...new Set(chapters.flatMap(c=>c.ids))];
    if(!ids.length)throw Error('삭제할 작업이 없습니다. 목록을 새로고침하세요.');
    pendingDelete={chapters,ids,kept:chapters.reduce((n,c)=>n+c.kept,0)};
-  }catch(e){error=e.message}finally{busy=false}
+  }catch(e){if(pendingDelete?.token===token)pendingDelete={error:e.message};}
  }
  async function remove(){
   if(busy||locked()||!pendingDelete||pendingDelete.kept)return;
@@ -41,10 +44,11 @@
 <form class="jobs-toolbar" onsubmit={e=>{e.preventDefault();load()}}><input aria-label="서재 검색" placeholder="작품 제목·회차 주소 검색" bind:value={query}/><button class="button secondary" disabled={busy}>검색</button></form>
 <div class="link-toolbar"><button class="button secondary" disabled={busy||!groups.length} onclick={()=>expandAll(true)}>모두 펼치기</button><button class="button secondary" disabled={busy||!groups.length} onclick={()=>expandAll(false)}>모두 접기</button></div>
 <div class="link-toolbar"><span>작품 {selection.length}개 선택</span><button class="button secondary" disabled={busy||selection.length<2} onclick={()=>beginMerge(groups.filter(g=>selection.includes(g.key)))}>같은 작품으로 묶기</button><button class="button secondary" disabled={busy||locked()||!selection.length} onclick={()=>beginDelete(groups.filter(g=>selection.includes(g.key)).flatMap(g=>g.sources))}>선택 작품 삭제</button><button class="button secondary" disabled={busy||locked()||!chapterSelection.length} onclick={()=>beginDelete([],chapterSelection)}>선택 회차 삭제 ({chapterSelection.length})</button></div>
-{#if editing}<form class="card link-editor" onsubmit={e=>{e.preventDefault();merge()}}><label>작품 이름<input aria-label="묶을 작품 이름" maxlength="120" required bind:value={workTitle} placeholder="서재에 표시할 작품 이름"/></label><ul>{#each editing as source}<li>{source}</li>{/each}</ul><p>선택한 작품 주소를 연결합니다. 같은 회차도 사이트별 번역을 각각 유지합니다.</p><div class="actions"><button class="button primary" disabled={busy||!workTitle.trim()}>연결 저장</button><button type="button" class="button secondary" disabled={busy} onclick={()=>editing=null}>취소</button></div></form>{/if}
-{#if pendingDelete}<section class="card delete-confirm" aria-label="서재 삭제 확인"><strong>{pendingDelete.chapters.length}개 회차·언어 / {pendingDelete.ids.length}개 작업 삭제</strong><p>선택 범위의 원본·번역 결과·복원 이미지와 확장 캐시를 영구 삭제합니다. 작품 삭제는 검색에 숨겨진 회차와 다른 번역 언어도 포함합니다. 모델·설정·명칭 사전은 유지됩니다.</p><ul>{#each pendingDelete.chapters as c}<li>{c.title||c.url} · {c.target} · {c.ids.length}개 작업<small>{c.url}</small></li>{/each}</ul>{#if pendingDelete.kept}<p role="alert">보관된 작업 {pendingDelete.kept}개가 포함되어 있습니다. 먼저 회차 보관을 해제한 뒤 다시 삭제하세요.</p>{/if}{#if locked()}<p>앱의 진행 중인 관리 작업이 끝난 뒤 삭제할 수 있습니다.</p>{/if}<div class="actions"><button class="button secondary" disabled={busy||locked()||pendingDelete.kept>0} onclick={remove}>삭제 확인</button><button class="text-button" disabled={busy} onclick={()=>pendingDelete=null}>취소</button></div></section>{/if}
+{#if editing}<ActionDialog title="작품 연결" busy={busy} oncancel={()=>editing=null}><form class="link-editor" onsubmit={e=>{e.preventDefault();merge()}}><label>작품 이름<input data-initial-focus aria-label="묶을 작품 이름" maxlength="120" required bind:value={workTitle} placeholder="서재에 표시할 작품 이름"/></label><ul>{#each editing as source}<li>{source}</li>{/each}</ul><p>선택한 작품 주소를 연결합니다. 같은 회차도 사이트별 번역을 각각 유지합니다.</p><div class="actions"><button class="button primary" disabled={busy||!workTitle.trim()}>연결 저장</button><button type="button" class="button secondary" disabled={busy} onclick={()=>editing=null}>취소</button></div></form></ActionDialog>{/if}
+{#if pendingDelete}<ActionDialog title="서재 삭제 확인" busy={busy} oncancel={()=>pendingDelete=null}>
+{#if pendingDelete.loading}<p role="status">삭제할 작업을 확인하는 중…</p>{:else if pendingDelete.error}<p role="alert">{pendingDelete.error}</p>{:else}<strong>{pendingDelete.chapters.length}개 회차·언어 / {pendingDelete.ids.length}개 작업 삭제</strong><p>선택 범위의 원본·번역 결과·복원 이미지와 확장 캐시를 영구 삭제합니다. 작품 삭제는 검색에 숨겨진 회차와 다른 번역 언어도 포함합니다. 모델·설정·명칭 사전은 유지됩니다.</p><ul class="delete-list">{#each pendingDelete.chapters as c}<li>{c.title||c.url} · {c.target} · {c.ids.length}개 작업<small>{c.url}</small></li>{/each}</ul>{#if pendingDelete.kept}<p role="alert">보관된 작업 {pendingDelete.kept}개가 포함되어 있습니다. 먼저 회차 보관을 해제한 뒤 다시 삭제하세요.</p>{/if}{#if locked()}<p>앱의 진행 중인 관리 작업이 끝난 뒤 삭제할 수 있습니다.</p>{/if}{/if}<div class="actions"><button class="button secondary" disabled={busy||locked()||!pendingDelete.ids?.length||pendingDelete.kept>0} onclick={remove}>삭제 확인</button><button data-initial-focus class="text-button" disabled={busy} onclick={()=>pendingDelete=null}>취소</button></div></ActionDialog>{/if}
 {#if error}<p role="alert">{error}</p>{/if}{#if notice}<p role="status">{notice}</p>{/if}
-{#if data}<p>{data.policy.retentionDays?`미보관 작업은 ${data.policy.retentionDays}일 후 자동 정리 대상입니다. 계속 읽을 회차는 보관하세요.`:'자동 삭제 안 함'} · 자동 정리 설정은 작업 데이터에서 관리합니다. 삭제하려면 API를 중지하세요.</p>{#if data.unlinked}<p>주소 없는 이전 작업 {data.unlinked}개는 작업 데이터에서 확인할 수 있습니다.</p>{/if}{/if}
+{#if data}<p>{data.policy.retentionDays?`미보관 작업은 ${data.policy.retentionDays}일 후 자동 정리 대상입니다. 계속 읽을 회차는 보관하세요.`:'자동 삭제 안 함'} · 자동 정리 설정은 작업 데이터에서 관리합니다.</p>{#if data.unlinked}<p>주소 없는 이전 작업 {data.unlinked}개는 작업 데이터에서 확인할 수 있습니다.</p>{/if}{/if}
 {#if busy}<p role="status">저장 목록 확인 중…</p>{/if}
 {#each groups as group (group.key)}
 <details class="card work-group" open={expanded[group.key]??expandDefault} ontoggle={e=>expanded={...expanded,[group.key]:e.currentTarget.open}}><summary><strong>{group.title}</strong> · {group.chapters.length}개 회차·언어</summary>
@@ -57,6 +61,6 @@
 {/each}
 {#if data&&!groups.length&&!busy}<p>조건에 맞는 저장 회차가 없습니다.</p>{/if}
 <style>
- .delete-confirm{padding:20px;margin:16px 0;border:1px solid light-dark(#cbd5df,var(--night-control-line))}.delete-confirm ul{max-height:220px;overflow:auto;padding-left:20px}.delete-confirm li{margin:8px 0;overflow-wrap:anywhere}.chapter-select{display:flex;gap:8px;align-items:center}.actions{flex-wrap:wrap}
+ .delete-list{max-height:32dvh;overflow:auto;padding-left:20px}.delete-list li{margin:8px 0;overflow-wrap:anywhere}.chapter-select{display:flex;gap:8px;align-items:center}.actions{flex-wrap:wrap}
  .jobs-toolbar{display:flex;gap:10px;margin:18px 0;flex-wrap:wrap}.jobs-toolbar input{flex:1;min-width:180px}.jobs-toolbar input,.link-editor input{padding:10px 12px;border:1px solid light-dark(#d5dde5,var(--night-line));border-radius:8px;font:inherit;background:light-dark(#fff,var(--night-surface));color:inherit}.jobs-toolbar input:focus-visible,.link-editor input:focus-visible{outline:2px solid light-dark(#0b8274,var(--night-accent));outline-offset:2px}.page-heading{display:flex;justify-content:space-between;gap:16px;align-items:center}.page-heading p{color:light-dark(#687b8e,var(--night-secondary))}.work-group{margin-top:16px;padding:16px 20px}summary{cursor:pointer;padding:8px 0}small{display:block;color:light-dark(#687b8e,var(--night-secondary));overflow-wrap:anywhere}.chapter{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:16px 0;border-top:1px solid light-dark(#e3e9ed,var(--night-line));margin-top:10px}.chapter>div:first-child{min-width:0}.chapter a{display:block;overflow-wrap:anywhere;font-size:12px;margin:6px 0}.actions{display:flex;gap:8px;flex-shrink:0}.link-toolbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:12px 0}.link-toolbar label{display:flex;align-items:center;gap:6px}.link-editor{padding:20px;margin:16px 0}.link-editor label{display:grid;gap:8px}.link-editor li{overflow-wrap:anywhere}.source{display:flex;gap:14px;align-items:center;justify-content:space-between;margin:8px 0}.source button{flex-shrink:0}@media(max-width:850px){.chapter{align-items:flex-start;flex-direction:column}}
 </style>

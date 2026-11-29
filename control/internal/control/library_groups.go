@@ -97,7 +97,7 @@ func (m *Manager) MergeLibraryGroups(title string, sources []string) error {
 			wanted[s] = true
 		}
 		known := map[string]bool{}
-		jobs, _, e := scanJobs(m.root)
+		jobs, e := m.libraryJobs()
 		if e != nil {
 			return nil, e
 		}

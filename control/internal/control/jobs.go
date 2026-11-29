@@ -17,19 +17,20 @@ import (
 var jobIdentifier = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type JobInfo struct {
-	ID        string    `json:"id"`
-	Title     string    `json:"title"`
-	PageURL   string    `json:"pageURL"`
-	SourceURL string    `json:"sourceURL"`
-	Target    string    `json:"target"`
-	Status    string    `json:"status"`
-	Error     string    `json:"error,omitempty"`
-	Page      int       `json:"page"`
-	Bytes     int64     `json:"bytes"`
-	Files     int       `json:"files"`
-	Updated   time.Time `json:"updated"`
-	Kept      bool      `json:"kept"`
-	HasImage  bool      `json:"hasImage"`
+	libraryReady bool
+	ID           string    `json:"id"`
+	Title        string    `json:"title"`
+	PageURL      string    `json:"pageURL"`
+	SourceURL    string    `json:"sourceURL"`
+	Target       string    `json:"target"`
+	Status       string    `json:"status"`
+	Error        string    `json:"error,omitempty"`
+	Page         int       `json:"page"`
+	Bytes        int64     `json:"bytes"`
+	Files        int       `json:"files"`
+	Updated      time.Time `json:"updated"`
+	Kept         bool      `json:"kept"`
+	HasImage     bool      `json:"hasImage"`
 }
 type JobPolicy struct {
 	RetentionDays int `json:"retentionDays"`
@@ -53,13 +54,13 @@ func jobPath(root, id string) (string, error) {
 	}
 	return safeDestination(root, "data/native_api/jobs/"+id)
 }
-func readJobMetadata(path string, dest any) {
+func readJobMetadata(path string, dest any) error {
 	f, e := os.Open(path)
 	if e != nil {
-		return
+		return e
 	}
 	defer f.Close()
-	_ = json.NewDecoder(io.LimitReader(f, 64<<10)).Decode(dest)
+	return json.NewDecoder(io.LimitReader(f, 64<<10)).Decode(dest)
 }
 func readJobInfo(root, id string) (JobInfo, error) {
 	j := JobInfo{ID: id, Status: "unknown"}
@@ -100,6 +101,12 @@ func readJobInfo(root, id string) (JobInfo, error) {
 	if e != nil {
 		return j, e
 	}
+	readJobDescription(p, &j)
+	j.Kept = !absent(filepath.Join(p, "keep.json"))
+	j.HasImage = !absent(filepath.Join(p, "original.png"))
+	return j, nil
+}
+func readJobDescription(p string, j *JobInfo) error {
 	var request struct {
 		Title     string `json:"title"`
 		PageURL   string `json:"pageURL"`
@@ -107,7 +114,7 @@ func readJobInfo(root, id string) (JobInfo, error) {
 		Target    string `json:"target"`
 		Page      int    `json:"page"`
 	}
-	readJobMetadata(filepath.Join(p, "request.json"), &request)
+	requestErr := readJobMetadata(filepath.Join(p, "request.json"), &request)
 	j.Title = request.Title
 	j.PageURL = request.PageURL
 	j.SourceURL = request.SourceURL
@@ -117,14 +124,15 @@ func readJobInfo(root, id string) (JobInfo, error) {
 		Status string `json:"status"`
 		Error  string `json:"error"`
 	}
-	readJobMetadata(filepath.Join(p, "status.json"), &status)
+	statusErr := readJobMetadata(filepath.Join(p, "status.json"), &status)
 	if status.Status != "" {
 		j.Status = status.Status
 	}
 	j.Error = status.Error
-	j.Kept = !absent(filepath.Join(p, "keep.json"))
-	j.HasImage = !absent(filepath.Join(p, "original.png"))
-	return j, nil
+	if requestErr != nil {
+		return requestErr
+	}
+	return statusErr
 }
 func scanJobs(root string) ([]JobInfo, int, error) {
 	base, e := safeDestination(root, "data/native_api/jobs")
@@ -152,13 +160,16 @@ func scanJobs(root string) ([]JobInfo, int, error) {
 		}
 		jobs = append(jobs, j)
 	}
+	sortJobs(jobs)
+	return jobs, skipped, nil
+}
+func sortJobs(jobs []JobInfo) {
 	sort.Slice(jobs, func(i, j int) bool {
 		if jobs[i].Updated.Equal(jobs[j].Updated) {
 			return jobs[i].ID < jobs[j].ID
 		}
 		return jobs[i].Updated.After(jobs[j].Updated)
 	})
-	return jobs, skipped, nil
 }
 func readJobPolicy(root string) (JobPolicy, error) {
 	p := JobPolicy{RetentionDays: 0}

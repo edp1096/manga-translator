@@ -119,7 +119,7 @@ type LibraryList struct {
 
 func (m *Manager) Library(query string) (LibraryList, error) {
 	out := LibraryList{Chapters: []LibraryChapter{}}
-	jobs, _, e := scanJobs(m.root)
+	jobs, e := m.libraryJobs()
 	if e != nil {
 		return out, e
 	}
@@ -138,7 +138,7 @@ func (m *Manager) Library(query string) (LibraryList, error) {
 		}
 	}
 	groups := map[string]*LibraryChapter{}
-	groupedJobs := map[string][]JobInfo{}
+	readyPages := map[string]map[string]bool{}
 	pages := map[string]map[string]bool{}
 	query = strings.ToLower(strings.TrimSpace(query))
 	for _, j := range jobs {
@@ -148,12 +148,12 @@ func (m *Manager) Library(query string) (LibraryList, error) {
 			continue
 		}
 		key := u + "\n" + j.Target
-		groupedJobs[key] = append(groupedJobs[key], j)
 		c := groups[key]
 		if c == nil {
 			c = &LibraryChapter{URL: u, Work: libraryWork(u), Title: j.Title, Target: j.Target, Updated: j.Updated, IDs: []string{}}
 			groups[key] = c
 			pages[key] = map[string]bool{}
+			readyPages[key] = map[string]bool{}
 		}
 		c.IDs = append(c.IDs, j.ID)
 		if j.Kept {
@@ -161,6 +161,10 @@ func (m *Manager) Library(query string) (LibraryList, error) {
 		}
 		if j.Status == "error" {
 			c.Failed++
+		}
+		if j.libraryReady && !readyPages[key][j.SourceURL] {
+			readyPages[key][j.SourceURL] = true
+			c.Ready++
 		}
 		source := j.SourceURL
 		if source == "" {
@@ -174,11 +178,6 @@ func (m *Manager) Library(query string) (LibraryList, error) {
 	// Only count results that can actually be reopened, including older successful
 	// attempts when a more recent retry failed.
 	for _, c := range groups {
-		saved, e := m.savedJobs(groupedJobs[c.URL+"\n"+c.Target], c.URL, c.Target, false)
-		if e != nil {
-			return out, e
-		}
-		c.Ready = len(saved)
 		if g, ok := linked[c.Work]; ok {
 			c.GroupID = g.ID
 			c.GroupTitle = g.Title
@@ -235,7 +234,15 @@ func readLibraryJSON(root, id, name string) (json.RawMessage, error) {
 	}
 	return raw, nil
 }
-func (m *Manager) savedJobs(jobs []JobInfo, page, target string, withResult bool) ([]SavedJob, error) {
+func validLibraryResult(raw []byte, target string) bool {
+	var header struct {
+		Width, Height int
+		Target        string
+		Regions       json.RawMessage
+	}
+	return json.Unmarshal(raw, &header) == nil && header.Width > 0 && header.Height > 0 && header.Target == target && len(header.Regions) > 0 && header.Regions[0] == '['
+}
+func (m *Manager) savedJobs(jobs []JobInfo, page, target string) ([]SavedJob, error) {
 	out := []SavedJob{}
 	seen := map[string]bool{}
 	for _, j := range jobs {
@@ -250,29 +257,21 @@ func (m *Manager) savedJobs(jobs []JobInfo, page, target string, withResult bool
 		if e != nil {
 			continue
 		}
-		var result struct {
-			Width   int               `json:"width"`
-			Height  int               `json:"height"`
-			Target  string            `json:"target"`
-			Regions []json.RawMessage `json:"regions"`
-		}
-		if json.Unmarshal(raw, &result) != nil || result.Width <= 0 || result.Height <= 0 || result.Regions == nil || result.Target != target {
+		if !validLibraryResult(raw, target) {
 			continue
 		}
 		seen[j.SourceURL] = true
 		s := SavedJob{ID: j.ID, Key: j.ID, SourceURL: j.SourceURL, Updated: j.Updated.UnixMilli()}
-		if withResult {
-			s.Result = raw
-			if presentation, e := readLibraryJSON(m.root, j.ID, "presentation.json"); e == nil {
-				var view struct {
-					Result  json.RawMessage `json:"result"`
-					Bubbles json.RawMessage `json:"bubbles"`
-				}
-				if json.Unmarshal(presentation, &view) == nil {
-					if validPresentation(view.Result, raw) {
-						s.Result = view.Result
-						s.Bubbles = view.Bubbles
-					}
+		s.Result = raw
+		if presentation, e := readLibraryJSON(m.root, j.ID, "presentation.json"); e == nil {
+			var view struct {
+				Result  json.RawMessage `json:"result"`
+				Bubbles json.RawMessage `json:"bubbles"`
+			}
+			if json.Unmarshal(presentation, &view) == nil {
+				if validPresentation(view.Result, raw) {
+					s.Result = view.Result
+					s.Bubbles = view.Bubbles
 				}
 			}
 		}
@@ -407,12 +406,12 @@ func (m *Manager) libraryRoutes(mux *http.ServeMux) {
 			respond(w, map[string]string{"error": "잘못된 회차 주소"}, 400)
 			return
 		}
-		jobs, _, e := scanJobs(m.root)
+		jobs, e := m.libraryJobs()
 		if e != nil {
 			action(w, e)
 			return
 		}
-		v, e := m.savedJobs(jobs, page, r.URL.Query().Get("target"), true)
+		v, e := m.savedJobs(jobs, page, r.URL.Query().Get("target"))
 		if e != nil {
 			action(w, e)
 			return

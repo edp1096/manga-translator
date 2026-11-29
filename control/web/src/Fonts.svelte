@@ -1,4 +1,5 @@
 <script>
+ import ActionDialog from "./ActionDialog.svelte";
  import {onMount} from 'svelte';
 
  let {request, locked, remote} = $props();
@@ -60,13 +61,14 @@
  <ul class="font-list">
   {#each fonts.added as font (font.id)}
    <li><span>{font.name}</span>
-    {#if pendingDelete === font.id}
-     <div class="font-actions">
-      <button class="button secondary" disabled={busy || locked()} onclick={() => deleteFont(font.id)}>삭제 확인</button>
-      <button class="button secondary" onclick={() => pendingDelete = ''}>취소</button>
-     </div>
-    {:else}
      <button class="button secondary" aria-label={font.name + ' 삭제'} disabled={busy || locked()} onclick={() => pendingDelete = font.id}>삭제</button>
+    {#if pendingDelete === font.id}
+     <ActionDialog title={font.name+' 삭제'} oncancel={()=>pendingDelete=''}>
+      <div class="font-actions">
+      <button class="button secondary" disabled={busy || locked()} onclick={() => deleteFont(font.id)}>삭제 확인</button>
+      <button class="button secondary" data-initial-focus onclick={() => pendingDelete = ''}>취소</button>
+     </div>
+     </ActionDialog>
     {/if}
    </li>
   {/each}

@@ -164,3 +164,47 @@ func TestYanMagaLibraryIdentity(t *testing.T) {
 		t.Fatal("chapters not grouped by work")
 	}
 }
+
+func TestLibraryRefreshesChangedJobs(t *testing.T) {
+	root := t.TempDir()
+	m := &Manager{root: root}
+	id := fixtureJob(t, root, 1, false)
+	p, _ := jobPath(root, id)
+	put := func(name, body string) {
+		t.Helper()
+		if e := os.WriteFile(filepath.Join(p, name), []byte(body), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	put("request.json", `{"pageURL":"https://example.com/chapter-1","sourceURL":"image","target":"Korean"}`)
+	put("status.json", `{"status":"done"}`)
+	put("cleaned.png", "image")
+	put("result.json", `{"width":2,"height":2,"target":"Korean","regions":[]}`)
+	check := func(ready, failed, kept int) {
+		t.Helper()
+		list, e := m.Library("")
+		if e != nil || len(list.Chapters) != 1 {
+			t.Fatal(list, e)
+		}
+		c := list.Chapters[0]
+		if c.Ready != ready || c.Failed != failed || c.Kept != kept {
+			t.Fatal(c)
+		}
+	}
+	check(1, 0, 0)
+	check(1, 0, 0)
+	put("result.json", "broken")
+	check(0, 0, 0)
+	put("result.json", `{"width":2,"height":2,"target":"Korean","regions":[]}`)
+	put("keep.json", "{}")
+	check(1, 0, 1)
+	put("status.json", `{"status":"error"}`)
+	check(0, 1, 1)
+	if e := os.RemoveAll(p); e != nil {
+		t.Fatal(e)
+	}
+	list, e := m.Library("")
+	if e != nil || len(list.Chapters) != 0 || len(m.libraryCache) != 0 {
+		t.Fatal(list, e)
+	}
+}

@@ -3,6 +3,7 @@ package control
 import (
 	"archive/zip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -34,7 +35,7 @@ func (m *Manager) Handler() http.Handler {
 			IDs  []string `json:"ids"`
 			Keep bool     `json:"keep"`
 		}
-		if !decode(w, r, &b) {
+		if !decodeLimited(w, r, &b, jobBatchBodyLimit) {
 			return
 		}
 		action(w, m.KeepJobs(b.IDs, b.Keep))
@@ -44,7 +45,7 @@ func (m *Manager) Handler() http.Handler {
 			IDs       []string `json:"ids"`
 			AllUnkept bool     `json:"allUnkept"`
 		}
-		if !decode(w, r, &b) {
+		if !decodeLimited(w, r, &b, jobBatchBodyLimit) {
 			return
 		}
 		ids, e := m.DeleteJobs(b.IDs, b.AllUnkept)
@@ -382,23 +383,36 @@ func action(w http.ResponseWriter, e error) {
 		respond(w, map[string]bool{"ok": true}, 202)
 	}
 }
+
+// A compact batch of 500 UUIDs requires just over 19 KB.
+const jobBatchBodyLimit = 32 << 10
+
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeLimited(w, r, v, 8<<10)
+}
+
+func decodeLimited(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 		respond(w, map[string]string{"error": "JSON 요청이 필요합니다"}, 415)
 		return false
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 8192)
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
-	if e := decoder.Decode(v); e != nil {
-		respond(w, map[string]string{"error": "잘못된 요청 형식"}, 400)
-		return false
+	err := decoder.Decode(v)
+	if err == nil {
+		err = decoder.Decode(new(any))
+		if err == io.EOF {
+			return true
+		}
 	}
-	if decoder.Decode(new(any)) != io.EOF {
-		respond(w, map[string]string{"error": "잘못된 요청 형식"}, 400)
-		return false
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		respond(w, map[string]string{"error": fmt.Sprintf("요청 크기가 허용 범위(%d KiB)를 초과했습니다", limit/1024)}, http.StatusRequestEntityTooLarge)
+	} else {
+		respond(w, map[string]string{"error": "잘못된 요청 형식"}, http.StatusBadRequest)
 	}
-	return true
+	return false
 }
 func (m *Manager) LogWriter() (*os.File, error) {
 	return os.OpenFile(filepath.Join(m.root, "data", "control.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)

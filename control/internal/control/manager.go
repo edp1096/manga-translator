@@ -98,6 +98,8 @@ type managedProcess struct {
 	resource processResource
 }
 type Manager struct {
+	libraryMu     sync.Mutex
+	libraryCache  map[string]libraryRecord
 	network       NetworkConfig
 	devicesMu     sync.Mutex
 	pairDevices   map[string]string
