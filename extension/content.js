@@ -291,7 +291,7 @@ async function restoreEntryNow(e,saved){
   if(e.job!==saved.id||e.pendingJob||e.result!==saved.result)return;
   await repairDialogue(e);
   if(e.job!==saved.id||e.pendingJob||!entries.includes(e))return;
-  Object.assign(e,{original,cleaned});await overlay(e);e.completionState=e.result.manualDraft?draftState(e.result):e.result.ocrWarnings?.length?`원문 확인 필요 ${e.result.ocrWarnings.length}곳 · 이전 결과 복원`:e.result.nameWarnings?.length?'명칭 확인 필요 · 이전 결과 복원':e.result.regions.length?'완료 · 이전 결과 복원':'글자 없음 · 원본 유지';e.state=e.displayRevision===displayRevision&&e.displayResult===e.result?e.completionState:'이전 결과 표시 준비';if(e.state===e.completionState)delete e.completionState;
+  Object.assign(e,{original,cleaned});await overlay(e);e.completionState=e.result.manualDraft?draftState(e.result):pendingTranslationState(e.result)||(e.result.ocrWarnings?.length?`원문 확인 필요 ${e.result.ocrWarnings.length}곳 · 이전 결과 복원`:e.result.nameWarnings?.length?'명칭 확인 필요 · 이전 결과 복원':e.result.regions.length?'완료 · 이전 결과 복원':'글자 없음 · 원본 유지');e.state=e.displayRevision===displayRevision&&e.displayResult===e.result?e.completionState:'이전 결과 표시 준비';if(e.state===e.completionState)delete e.completionState;
  }catch(error){
   if(e.job===saved.id&&!e.pendingJob&&e.result===saved.result){
    if(/서버 404:/.test(error.message||'')){e.result=null;e.job=null;e.state='지난 결과 만료 · 다시 번역';}
@@ -302,6 +302,10 @@ async function restoreEntryNow(e,saved){
 async function remember(e,requirePersist=false){
  const saved={sourceURL:e.sourceURL||urlOf(e.img),key:e.key,id:e.job,result:e.result,...(e.bubbles?{bubbles:e.bubbles}:{}),updated:Date.now()};
  try{const ok=await rpc({type:'remember',...saved,requirePersist});if(requirePersist&&!ok)throw Error('작업이 삭제되었거나 편집 결과를 저장하지 못했습니다.');pageCache=(pageCache||[]).filter(x=>x.sourceURL!==saved.sourceURL);pageCache.push(saved);return ok;}catch(error){if(requirePersist)throw error;return false;}
+}
+function pendingTranslationState(result){
+ const count=result.regions?.filter(r=>r.translationVerificationFailed&&!r.translation?.trim()).length;
+ return count?`부분 번역 · 미번역 ${count}곳`:'';
 }
 const draftState=result=>result.regions.length?`직접 편집 · ${result.regions.length}개 영역`:'미번역 · 편집 준비됨';
 async function openEditor(key){
@@ -563,7 +567,7 @@ async function run(keys){
      }
     }
     if(stopped)break;
-    displayEntry=e;e.completionState=e.result.manualDraft?draftState(e.result):e.result.ocrWarnings?.length?`완료 · 원문 확인 필요 ${e.result.ocrWarnings.length}곳`:e.result.nameWarnings?.length?'완료 · 명칭 확인 필요':e.result.regions.length?'완료':'글자 없음 · 원본 유지';
+    displayEntry=e;e.completionState=e.result.manualDraft?draftState(e.result):pendingTranslationState(e.result)||(e.result.ocrWarnings?.length?`완료 · 원문 확인 필요 ${e.result.ocrWarnings.length}곳`:e.result.nameWarnings?.length?'완료 · 명칭 확인 필요':e.result.regions.length?'완료':'글자 없음 · 원본 유지');
     const displayStart=Date.now();let applied=false;
     while(active()&&!applied){
      displayBusy=true;

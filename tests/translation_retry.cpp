@@ -6,6 +6,16 @@ int main(){
  std::map<std::string,int> completed;std::map<std::string,int> calls;
  translation_retry::resolve(rows,[&](const json& batch,bool finalRetry){assert(!finalRetry);++calls[batch.dump()];if(batch.size()>2)return batch;for(const auto& r:batch)++completed[r.at("id")];return json::array();});
  assert(completed.size()==9);for(const auto& item:completed)assert(item.second==1);for(const auto& item:calls)assert(item.second==1);
+ std::set<std::string> rejected,accepted;
+ translation_retry::resolve(rows,[&](const json& batch,bool){
+  json retry=json::array();
+  for(const auto& row:batch){
+   if(row.at("id")=="0"||row.at("id")=="1")retry.push_back(row);
+   else assert(accepted.insert(row.at("id").get<std::string>()).second);
+  }
+  return retry;
+ },&rejected);
+ assert((rejected==std::set<std::string>{"0","1"})&&accepted.size()==7);
  int attempt=0;translation_retry::resolve(json::array({rows[0]}),[&](const json& batch,bool finalRetry){assert(finalRetry==(attempt==1));return ++attempt==1?batch:json::array();});assert(attempt==2);
  bool failed=false;try{translation_retry::resolve(json::array({rows[0]}),[](const json& b,bool){return b;});}catch(const std::exception&){failed=true;}assert(failed);
  assert(translation_retry::budget(json::array({rows[0]}))==256);rows[0]["text"]=std::string(5000,'a');assert(translation_retry::budget(rows)==2048);

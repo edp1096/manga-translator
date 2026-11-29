@@ -100,11 +100,21 @@ inline uint32_t name_codepoint(const std::string& text,size_t position){
 }
 inline bool name_word_character(uint32_t value){return (value>='a'&&value<='z')||(value>='A'&&value<='Z')||(value>='0'&&value<='9')||value=='_'||(value>=0xc0&&value<=0x36f);}
 inline bool has_kana(const std::string& source){for(size_t position=0;position<source.size();++position){const auto value=name_codepoint(source,position);if(value>=0x3040&&value<=0x30ff)return true;}return false;}
+// A middle dot, punctuation and Japanese particles may delimit a katakana
+// name. Long vowels, iteration signs and half-width voicing marks continue it.
+inline bool katakana_word_character(uint32_t c){
+ return (c>=0x30a1&&c<=0x30fa)||(c>=0x30fc&&c<=0x30ff)||
+        (c>=0x31f0&&c<=0x31ff)||(c>=0xff66&&c<=0xff9f)||c==0x3099||c==0x309a;
+}
+inline bool same_name_word(uint32_t a,uint32_t b){
+ return (name_word_character(a)&&name_word_character(b))||
+        (katakana_word_character(a)&&katakana_word_character(b));
+}
 inline bool name_boundaries(const std::string& text,size_t position,const std::string& term){
  if(term.empty())return false;
- if(position&&name_word_character(name_codepoint(term,0))){size_t previous=position-1;while(previous&&(static_cast<unsigned char>(text[previous])&0xc0)==0x80)--previous;if(name_word_character(name_codepoint(text,previous)))return false;}
+ if(position){size_t previous=position-1;while(previous&&(static_cast<unsigned char>(text[previous])&0xc0)==0x80)--previous;if(same_name_word(name_codepoint(text,previous),name_codepoint(term,0)))return false;}
  size_t last=term.size()-1;while(last&&(static_cast<unsigned char>(term[last])&0xc0)==0x80)--last;
- return !name_word_character(name_codepoint(term,last))||!name_word_character(name_codepoint(text,position+term.size()));
+ return !same_name_word(name_codepoint(term,last),name_codepoint(text,position+term.size()));
 }
 inline bool name_space(uint32_t c){return (c>=9&&c<=13)||c==32||c==0x85||c==0xa0||c==0x1680||(c>=0x2000&&c<=0x200a)||c==0x2028||c==0x2029||c==0x202f||c==0x205f||c==0x3000;}
 inline size_t name_character_bytes(uint32_t c){return c<128?1:c<0x800?2:3;}

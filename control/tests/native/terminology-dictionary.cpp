@@ -28,6 +28,18 @@ int main(){
  assert(only_names_changed("여전사가 왔다.","발큐리아가 왔다.","戦乙女が来た。",dictionary));
  assert(!only_names_changed("여전사가 왔다.","발큐리아가 떠났다.","戦乙女が来た。",dictionary));
  assert(mentioned_names("戦乙女Mr.",dictionary).size()==1);
+ auto kana=checked_dictionary({{"entries",json::array({
+  {{"kind","term"},{"source","ジャン"},{"translation","쟝"}},
+  {{"source","アン"},{"translation","앤"},{"aliases",json::array({{{"source","ｱﾝ"},{"translation","앤"}}})}}
+ })},{"honorifics",json::array({{{"source","ちゃん"},{"translation","짱"}}})}},"Korean");
+ for(const auto* text:{"週ジャンプ","スジャン","ジャンー","ジャンㇰ","アンケート","ｱﾝｹｰﾄ","ｻｱﾝ","ｱﾝﾞ"})
+  assert(expected_names(text,kana).empty());
+ assert(consistent_names("週ジャンプ","주간 점프",kana));
+ assert(!consistent_names("ジャンが来た","점프가 왔다",kana));
+ assert(expected_names("「ジャン」がジャン・アンと会う",kana).size()==3);
+ assert(expected_names("アンちゃん",kana).at(0).at("required")=="앤짱");
+ assert(expected_names("ｱﾝは",kana).size()==1);
+ assert(expected_names("ヴァルキュリアス",dictionary).empty());
  auto english=input;english["target"]="English";english["entries"]=json::array({{{"kind","term"},{"source","戦乙女"},{"translation","Valkyrie"}},{{"kind","person"},{"source","アン"},{"translation","Ann"}}});english["honorifics"]=json::array({{{"source","ちゃん"},{"translation",""}}});
  const auto english_dictionary=checked_dictionary(english,"English");
  assert(consistent_names("アンちゃん","Ann",english_dictionary));
