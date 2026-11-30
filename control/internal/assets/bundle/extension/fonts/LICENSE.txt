@@ -6,6 +6,35 @@ Licensed under the SIL Open Font License 1.1.
 Original families: 학교안심 바른돋움 R, 학교안심 날개 R, 학교안심 바른바탕 R, 학교안심 여행 R, 학교안심 투호 R, 학교안심 민들레홀씨 R, 학교안심 돌담 M, 학교안심 소나기 R, 학교안심 산뜻바탕 M, 솔뫼 김대건 Medium.
 솔뫼 김대건 Medium original copyright: COPYRIGHT (C) SUMMITDESIGN ALL RIGHT RESERVED.
 
+HakgyoansimSowooju-Regular: Copyright © 2026 by KERIS. All rights reserved.
+HakgyoansimSowooju-SemiBold: Copyright © 2026 by KERIS. All rights reserved.
+HakgyoansimGeurimilgi-Regular: Copyright © KERIS. All rights reserved.
+HakgyoansimJayeonR: Copyright (c) 2025 by KERIS. All rights reserved.
+HakgyoansimBamhaneul-Regular: Copyright © 2026 by KERIS. All rights reserved.
+HakgyoansimDunggeunmiso-Regular: Copyright © KERIS. All rights reserved.
+HakgyoansimDunggeunmiso-Bold: Copyright © KERIS. All rights reserved.
+TTHakgyoansimEunhasuR: Copyright © KERIS. All rights reserved.
+HakgyoansimNadeuri-Light: Copyright © KERIS. All rights reserved.
+HakgyoansimNadeuri-Bold: Copyright © KERIS. All rights reserved.
+HakgyoansimSaekyeonpilR: Copyright (c) 2025 by KERIS. All rights reserved.
+HakgyoansimSantteutdotumM: Copyright © KERIS. All rights reserved.
+HakgyoansimOcarinaR: Copyright (c) 2025 by KERIS. All rights reserved.
+HakgyoansimJayusiganR: Copyright (c) 2025 by KERIS. All rights reserved.
+HakgyoansimSusukkangL: Copyright (c) 2025 by KERIS. All rights reserved.
+HakgyoansimManitoR: Copyright (c) 2025 by KERIS. All rights reserved.
+HakgyoansimChaekgalpiR: Copyright (c) 2025 by KERIS. All rights reserved.
+HakgyoansimBoadmarkerR: Copyright (c) 2025 by KERIS. All rights reserved.
+HakgyoansimBadasseugi-Light: Copyright © KERIS. All rights reserved.
+HakgyoansimBadasseugiTTF-B: Copyright © KERIS. All rights reserved.
+HakgyoansimYieodalligiL: Copyright (c) 2025 by KERIS. All rights reserved.
+HakgyoansimBandalL: Copyright (c) 2025 by KERIS. All rights reserved.
+
+HakgyoansimBunpilR: Copyright © KERIS. All rights reserved.
+HakgyoansimSangjangR: Copyright (c) 2025 by KERIS. All rights reserved.
+HakgyoansimGodeunjemokM: Copyright © KERIS. All rights reserved.
+HakgyoansimGodeunjemokB: Copyright © KERIS. All rights reserved.
+HakgyoansimSiganpyoR: Copyright (c) 2025 by KERIS. All rights reserved.
+
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
 -----------------------------------------------------------
 

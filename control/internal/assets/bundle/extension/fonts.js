@@ -1,12 +1,15 @@
 /* Font sources and notices are included in fonts/. */
 (() => {
 if(globalThis.MangaFonts)return;
-const catalog={dialogue:'바른돋움',reflective:'날개',narration:'바른바탕',shout:'여행',impact:'투호',handwritten:'민들레홀씨',stone:'돌담',shower:'소나기',serif:'산뜻바탕',kimdaegeon:'솔뫼 김대건',yeonsung:'배민 연성',heejoy:'히조이체',euljiro:'배민 을지로',anjunggeun:'독립서체 안중근'};
+const catalog={dialogue:'바른돋움',reflective:'날개',narration:'바른바탕',shout:'여행',impact:'투호',handwritten:'민들레홀씨',stone:'돌담',shower:'소나기',serif:'산뜻바탕',kimdaegeon:'솔뫼 김대건',yeonsung:'배민 연성',heejoy:'히조이체',euljiro:'배민 을지로',anjunggeun:'독립서체 안중근',
+ sowooju:'소우주', picturediary:'그림일기', nature:'자연', nightsky:'밤하늘', roundsmile:'둥근미소', milkyway:'은하수', outing:'나들이', colorpencil:'색연필',
+ cleansans:'산뜻돋움', ocarina:'오카리나', freetime:'자유시간', sussticks:'수수깡', manito:'마니또', bookmark:'책갈피', boardmarker:'보드마카', dictation:'받아쓰기', relay:'이어달리기', crescent:'반달',
+ chalk:'분필',certificate:'상장',straighttitle:'곧은제목',timetable:'시간표'};
 const groups=[
- {title:'돋움체',ids:['dialogue']},
- {title:'바탕체',ids:['narration','serif']},
- {title:'손글씨체',ids:['reflective','handwritten','stone','yeonsung','heejoy']},
- {title:'강조·효과음체',ids:['shout','impact','kimdaegeon','shower','euljiro','anjunggeun']},
+ {title:'돋움체',ids:['dialogue','sowooju','cleansans','ocarina','chalk','roundsmile']},
+ {title:'바탕체',ids:['narration','serif','nature','certificate']},
+ {title:'손글씨체',ids:['reflective','outing','picturediary','colorpencil','milkyway','nightsky','handwritten','stone','freetime','sussticks','manito','dictation','relay','crescent','yeonsung','heejoy']},
+ {title:'강조·효과음체',ids:['shout','bookmark','boardmarker','straighttitle','timetable','impact','kimdaegeon','shower','euljiro','anjunggeun']},
 {title:'추가 글꼴',ids:[]}
 ];
 const addedFonts=new Map();
@@ -34,9 +37,11 @@ function populate(select){
  select.value=[...select.options].some(option=>option.value===selected)?selected:'auto';
 }
 const ttf=new Set(['euljiro','yeonsung','heejoy','anjunggeun']);
+const boldFiles=new Set(['heejoy','sowooju','roundsmile','outing','dictation','straighttitle']);
 function fileName(id,weight=400,font=addedFonts.get(id)){
  if(font&&isAdded(id)&&['ttf','otf'].includes(font.format))return 'added/'+id.slice(6)+'.'+font.format;
- return id==='heejoy'&&weight===700?'heejoy-bold.ttf':id+(ttf.has(id)?'.ttf':'.woff');
+ const face=weight===700&&boldFiles.has(id)?id+'-bold':id;
+ return face+(ttf.has(id)?'.ttf':'.woff');
 }
 function label(id){return ttf.has(id)||isAdded(id)?catalog[id]:'학교안심 '+catalog[id];}
 const impactCandidates=['impact','kimdaegeon','shower','euljiro','anjunggeun'];
@@ -47,28 +52,44 @@ let loader,revision=0;const pending=new Map(),loaded=new Set();
 const roles=Object.freeze({dialogue:'일반 대사',narration:'독백·서술',shout:'강조·외침',impact:'강한 효과음'});
 const defaultPolicy=Object.freeze(Object.fromEntries(Object.keys(roles).map(role=>[role,{font:'auto',bold:['shout','impact'].includes(role)}])));
 function normalizePolicy(input){return Object.fromEntries(Object.keys(roles).map(role=>{const p=input?.[role];return [role,{font:p?.font==='default'||Object.hasOwn(catalog,p?.font)?p.font:'auto',bold:typeof p?.bold==='boolean'?p.bold:defaultPolicy[role].bold}];}));}
-const workPolicyVersion=3;
-const workPresets=Object.freeze({general:'일반',drama:'극화',slice:'생활만화'});
+const workPolicyVersion=4;
+// Each call gives settings and the editor independent, editable role rules.
+function roleRule(fallback,bold=false,candidates=[]){return {fallback,bold,candidates:[...candidates]};}
+const workSets={
+ general:{label:'일반',dialogue:'dialogue',narration:'reflective',shout:'shout',dialogueOptions:['cleansans'],shoutOptions:['straighttitle'],narrationOptions:narrationCandidates.filter(id=>!['dialogue','narration','reflective'].includes(id)),effects:originalWorkImpactCandidates},
+ drama:{label:'극화',dialogue:'narration',narration:'serif',shout:'narration',dialogueOptions:['serif'],shoutOptions:['certificate','nature'],narrationOptions:['narration'],effects:['kimdaegeon','anjunggeun']},
+ slice:{label:'생활만화',dialogue:'reflective',narration:'heejoy',shout:'reflective',dialogueOptions:['yeonsung'],narrationOptions:['yeonsung','reflective','handwritten'],shoutOptions:['yeonsung'],impact:'euljiro',effects:['shower','impact']},
+ clean:{label:'단정한 대사',dialogue:'sowooju',shout:'sowooju',narration:'picturediary',
+  dialogueOptions:['cleansans','chalk'],shoutOptions:['straighttitle','boardmarker'],narrationOptions:['dictation']},
+ lyrical:{label:'서정적인 극화',dialogue:'serif',shout:'nature',shoutBold:false,narration:'nightsky',
+  dialogueOptions:['narration'],shoutOptions:['certificate','boardmarker'],narrationOptions:['stone']},
+ rounded:{label:'둥근 생활만화',dialogue:'roundsmile',shout:'roundsmile',narration:'milkyway',
+  dialogueOptions:['freetime'],shoutOptions:['dictation','timetable'],narrationOptions:['reflective']},
+ sketch:{label:'손글씨 생활만화',dialogue:'outing',shout:'outing',narration:'colorpencil',
+  dialogueOptions:['sussticks'],shoutOptions:['bookmark','timetable'],narrationOptions:['handwritten']}
+};
+const workPresets=Object.freeze(Object.fromEntries(Object.entries(workSets).map(([id,set])=>[id,set.label])));
 function presetPolicy(preset){
- if(!Object.hasOwn(workPresets,preset))return null;
- const dialogue={general:'dialogue',drama:'narration',slice:'reflective'}[preset];
- const narration={general:'reflective',drama:'serif',slice:'heejoy'}[preset];
- const narrationOptions=preset==='drama'?['narration']:preset==='slice'?['yeonsung','reflective','handwritten']:narrationCandidates.filter(id=>!['dialogue','narration','reflective'].includes(id));
- const shout={general:'shout',drama:'narration',slice:'reflective'}[preset];
- const effect=preset==='slice'?'euljiro':'impact';
- const effectOptions={general:originalWorkImpactCandidates,drama:['kimdaegeon','anjunggeun'],slice:['shower','impact']}[preset];
+ if(!Object.hasOwn(workSets,preset))return null;
+ const set=workSets[preset];
  return {version:workPolicyVersion,preset,roles:{
-  dialogue:{fallback:dialogue,bold:false,candidates:preset==='slice'?['yeonsung']:[]},
-  narration:{fallback:narration,bold:false,candidates:narrationOptions},
-  shout:{fallback:shout,bold:true,candidates:preset==='slice'?['yeonsung']:[]},
-  impact:{fallback:effect,bold:true,candidates:[...effectOptions]}
+  dialogue:roleRule(set.dialogue,false,set.dialogueOptions),
+  narration:roleRule(set.narration,false,set.narrationOptions),
+  shout:roleRule(set.shout,set.shoutBold??true,set.shoutOptions),
+  impact:roleRule(set.impact||'impact',true,set.effects||['shower','kimdaegeon'])
  }};
 }
-function usesPreviousRoleDefault(input,role,rule){
+function usesPreviousRoleDefault(input,role,rule,current){
  const {preset,version}=input,{fallback,candidates}=rule;
  if(!Array.isArray(candidates))return false;
  if(version===undefined&&preset==='slice'&&role==='dialogue')return fallback==='yeonsung'&&candidates.length===0;
- if(version>=workPolicyVersion||preset==='general')return false;
+ // Fill only formerly empty default lists. A current-version empty list is intentional.
+ if((version??0)<4&&current.candidates.length&&candidates.length===0&&
+    fallback===current.fallback&&rule.bold===current.bold){
+  if(['clean','lyrical','rounded','sketch'].includes(preset)&&role!=='impact')return true;
+  if(['general','drama'].includes(preset)&&['dialogue','shout'].includes(role))return true;
+ }
+ if(version>=3||!['drama','slice'].includes(preset))return false;
  if(role==='shout')return fallback==='shout'&&candidates.length===0;
  return role==='impact'&&fallback==='impact'&&candidates.length===originalWorkImpactCandidates.length&&
   originalWorkImpactCandidates.every(id=>candidates.includes(id));
@@ -81,7 +102,7 @@ function normalizeWorkPolicy(input){
   const r=input.roles?.[role],d=defaults.roles[role];
   if(!r)continue;
   // Migrate old preset defaults while retaining custom weights and font selections.
-  const previousDefault=usesPreviousRoleDefault(input,role,r);
+  const previousDefault=usesPreviousRoleDefault(input,role,r,d);
   const fallback=!previousDefault&&(r.fallback==='default'||valid(r.fallback))?r.fallback:d.fallback;
   defaults.roles[role]={
    fallback,
@@ -138,7 +159,7 @@ async function ensure(result,light=result._fontLight===true){
    try{
     const faces=[];
     const added=addedFonts.get(id);
-    for(const weight of id==='heejoy'?[400,700]:[added?.weight||400]){
+    for(const weight of boldFiles.has(id)?[400,700]:[added?.weight||400]){
      const data=await loader(id,weight),bytes=typeof data==='string'?Uint8Array.from(atob(data.slice(data.indexOf(',')+1)),c=>c.charCodeAt(0)):data;
      faces.push(await new FontFace('MangaSchool_'+id,bytes,{weight:String(weight)}).load());
     }
@@ -163,7 +184,7 @@ function css(size,region){const id=region?._fontId;return loaded.has(id)?`${weig
 // Source-image shape matching is conservative: ambiguity retains the existing
 // typography policy. This is not a semantic guess from the translated sentence.
 function sourceKey(r){
- const key=[4,r.text,r.bbox,r.fontStyle?.role,r.type];
+ const key=[5,r.text,r.bbox,r.fontStyle?.role,r.type];
  const rule=workPolicy?.[category(r)];
  if(rule)key.push(rule.fallback,rule.candidates);
  return JSON.stringify(key);
@@ -224,7 +245,12 @@ function templateShapes(text,aspect,ids){
  const vertical=aspect<.7,cols=Math.max(1,Math.ceil(Math.sqrt(chars.length*Math.max(.1,Math.min(10,aspect))))),rows=Math.ceil(chars.length/cols),c=document.createElement('canvas');c.width=cols*48+16;c.height=rows*48+16;const ctx=c.getContext('2d'),out=[];
  for(const id of ids)for(const weight of [400,700]){ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle='#111';ctx.font=`${weight} 40px "MangaSchool_${id}"`;ctx.textAlign='center';ctx.textBaseline='middle';
   for(let i=0;i<chars.length;i++){const x=vertical?cols-1-Math.floor(i/rows):i%cols,y=vertical?i%rows:Math.floor(i/cols);const ch=chars[i];
-   const sample=(hangulPrototypes.has(id)||isAdded(id))&&/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(ch)?hangulSample[i%hangulSample.length]:ch;ctx.fillText(sample,8+x*48+24,8+y*48+24);}
+   const needsPrototype=hangulPrototypes.has(id)||isAdded(id)
+    ? /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(ch)
+    : !ttf.has(id)&&/\p{Script=Han}/u.test(ch);
+   // The bundled school faces have Kana but no Han. System fallback glyphs
+   // would give unrelated faces the very same reference strokes.
+   ctx.fillText(needsPrototype?hangulSample[i%hangulSample.length]:ch,8+x*48+24,8+y*48+24);}
   const features=shapeDescriptor(ctx.getImageData(0,0,c.width,c.height).data,c.width,c.height,chars.length);if(features)out.push({id,features});
  }
  c.width=c.height=0;if(shapeTemplates.size>=64)shapeTemplates.clear();shapeTemplates.set(key,out);return out;

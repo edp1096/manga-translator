@@ -83,3 +83,48 @@ const generalUpdated=f.normalizeWorkPolicy(oldPreset('general'));
 assert.equal(generalUpdated.roles.shout.fallback,'shout');
 assert.deepEqual(Array.from(generalUpdated.roles.impact.candidates),originalImpact.candidates);
 console.log('PASS genre-specific emphasis/effects, migration of original defaults and preservation of custom rules');
+
+const candidateSets={
+ clean:[['cleansans','chalk'],['straighttitle','boardmarker'],['dictation']],
+ lyrical:[['narration'],['certificate','boardmarker'],['stone']],
+ rounded:[['freetime'],['dictation','timetable'],['reflective']],
+ sketch:[['sussticks'],['bookmark','timetable'],['handwritten']]
+};
+const fixedSets={
+ clean:['sowooju','sowooju','picturediary',true],
+ lyrical:['serif','nature','nightsky',false],
+ rounded:['roundsmile','roundsmile','milkyway',true],
+ sketch:['outing','outing','colorpencil',true]
+};
+for(const [preset,[dialogue,shout,narration,shoutBold]] of Object.entries(fixedSets)){
+ const profile=f.presetPolicy(preset);
+ f.configure({},profile);
+ for(const [role,id,bold] of [['dialogue',dialogue,false],['shout',shout,shoutBold],['narration',narration,false]]){
+  const candidates=candidateSets[preset][['dialogue','shout','narration'].indexOf(role)];
+  const rule=profile.roles[role];
+  assert.deepEqual(Array.from(rule.candidates),candidates);
+  const previous={preset,version:3,roles:{[role]:{...rule,candidates:[]}}};
+  assert.deepEqual(Array.from(f.normalizeWorkPolicy(previous).roles[role].candidates),candidates);
+  previous.roles[role].bold=!bold;
+  assert.deepEqual(Array.from(f.normalizeWorkPolicy(previous).roles[role].candidates),[]);
+  previous.roles[role]={...rule,candidates:['stone','heejoy']};
+  assert.deepEqual(Array.from(f.normalizeWorkPolicy(previous).roles[role].candidates),['stone','heejoy']);
+  previous.version=profile.version;previous.roles[role]={...rule,candidates:[]};
+  assert.deepEqual(Array.from(f.normalizeWorkPolicy(previous).roles[role].candidates),[]);
+  assert.equal(f.choice(row(role),'Korean'),id);
+  assert.equal(f.weight(row(role)),bold?700:400);
+  assert.equal(f.choice(row(role),'Korean',true),'default');
+ }
+ assert.equal(f.choice({...row('impact'),type:'effect'},'Korean'),'impact');
+ profile.roles.impact.candidates.length=0;
+ assert.equal(f.presetPolicy(preset).roles.impact.candidates.length,2);
+}
+const crypto=require('node:crypto');
+const fontDir=path.resolve(__dirname,'../extension/fonts'),sources=JSON.parse(fs.readFileSync(path.join(fontDir,'sources.json')));
+for(const id of Object.keys(f.catalog))for(const weight of [400,700]){
+ const file=f.fileName(id,weight),bytes=fs.readFileSync(path.join(fontDir,file));
+ const hash=crypto.createHash('sha256').update(bytes).digest('hex');
+ assert.equal(hash,sources[path.parse(file).name].sha256,file);
+}
+for(const id of ['sowooju','roundsmile','outing','dictation','straighttitle'])assert.notEqual(f.fileName(id,400),f.fileName(id,700));
+console.log('PASS four work sets, stable dialogue roles, actual face files and source checksums');

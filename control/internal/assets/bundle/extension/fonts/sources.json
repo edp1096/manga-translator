@@ -76,5 +76,135 @@
   "heejoy-bold": {
     "source": "https://heejoykim.com/font-assets/heejoy/1.002/HEEJOY-1.002.zip",
     "sha256": "3c02c73c0da70cc79de61635f474ba5f66efaf70d1241538c94a6bd690c4e343"
+  },
+  "sowooju": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202611260000000000001",
+    "sha256": "77bf394656de3390c341fcce8aa20f51f379b7d263cd776446f10f77fd64af47",
+    "name": "학교안심 소우주"
+  },
+  "sowooju-bold": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202611260000000000001",
+    "sha256": "2fc1242568be743bdd20b027f45b48d4f9dde0e64b1e932a6fa1d418c92645f2"
+  },
+  "picturediary": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202408200000000000001",
+    "sha256": "7688423624917f7fe314f221c4bd84eb9b7976ee0c0f9f55fd2b8ba63db9b4a7",
+    "name": "학교안심 그림일기"
+  },
+  "nature": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202508260000000000003",
+    "sha256": "35e871dda6a493ed254cbdb8c980cce3a33ed915a8563eeb9f06cccb49df3364",
+    "name": "학교안심 자연"
+  },
+  "nightsky": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202610270000000000003",
+    "sha256": "e037217dd4f1b3a0f571f9447f8f6036fbdfe45c7781535a4b2a840e4db96aa2",
+    "name": "학교안심 밤하늘"
+  },
+  "roundsmile": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202408200000000000003",
+    "sha256": "1cb2109c67d9523dfe721c71dcb8d119655bbdeda46f809765fefbf437fc86ba",
+    "name": "학교안심 둥근미소"
+  },
+  "roundsmile-bold": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202408200000000000003",
+    "sha256": "acf8e476cc24e68dcc30d6c3169c99cb07d3e8635e42d86596b95d003e1c7373"
+  },
+  "milkyway": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202312110000000000014",
+    "sha256": "a478878d3fb8d4296bdf6055c2ee5728d861179d532561b0e26858286c257b92",
+    "name": "학교안심 은하수"
+  },
+  "outing": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202408200000000000002",
+    "sha256": "7e9053ef277e30112b38d917c4a5529cba035441523fa5d98a805fb0caa281f2",
+    "name": "학교안심 나들이"
+  },
+  "outing-bold": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202408200000000000002",
+    "sha256": "39cf3054cc42f527ac452eda29a0f8a352921a4c075b386b63805b65cd1d19ab"
+  },
+  "colorpencil": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202510270000000000005",
+    "sha256": "7fd0d597ef65f5620a6cc39b77bf0f1c297a2a4c5cf6dc463ccc370f2df686c8",
+    "name": "학교안심 색연필"
+  },
+  "cleansans": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202301090000000000001",
+    "sha256": "28dcca99e986df4ff752736d07bc20cbca6751bea31d78f3e55e9e20d3709447",
+    "name": "학교안심 산뜻돋움"
+  },
+  "ocarina": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202510270000000000006",
+    "sha256": "29c314cff6013e97bc9e5bccdb04fcfe5bf50b7243a147e1e3d5e606ea01a5b2",
+    "name": "학교안심 오카리나"
+  },
+  "freetime": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202508260000000000004",
+    "sha256": "407bc5d50e7da78737ea9ee7ba092ce1ae20053989908f17243971cde6f0c45a",
+    "name": "학교안심 자유시간"
+  },
+  "sussticks": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202508260000000000007",
+    "sha256": "553999141037586965ef2c1b22b991e7bced5b5e072e55bee8b3966ac87e8bea",
+    "name": "학교안심 수수깡"
+  },
+  "manito": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202510270000000000004",
+    "sha256": "b2e9c274833cd4e29e0cbca62cb676dd67044942fd89bc322c5d846937810620",
+    "name": "학교안심 마니또"
+  },
+  "bookmark": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202509240000000000001",
+    "sha256": "f8b0e40b7708304cb53e59f0fce4fd345d3dca2e20dc86e54a5536e36bc4e28f",
+    "name": "학교안심 책갈피"
+  },
+  "boardmarker": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202510270000000000002",
+    "sha256": "0fa4c91f53a76849666129d3bbeae9238dd542aca7cf8a0604cd783d096efd8e",
+    "name": "학교안심 보드마카"
+  },
+  "dictation": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202408200000000000004",
+    "sha256": "ff4aa71ac235be92d794d463132371eabbf3441f1d169c7aa0746c4c764cc0e6",
+    "name": "학교안심 받아쓰기"
+  },
+  "dictation-bold": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202408200000000000004",
+    "sha256": "4d355158448d6b475f161f785273094fcbda4a60a0b63c742a8c43e8d02a1811"
+  },
+  "relay": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202509240000000000007",
+    "sha256": "b8d1828cac1ca04f348055047cda6ec887d49add1be71b3619e4649b4288986f",
+    "name": "학교안심 이어달리기"
+  },
+  "crescent": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202508260000000000001",
+    "sha256": "0118d90e7198cfe56a43f47e6ec84d4651ce7e708a275c5f3cd70a6f1065fdce",
+    "name": "학교안심 반달"
+  },
+  "chalk": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202301060000000000005",
+    "sha256": "042af9b8d6effd1b19c8e4da30edb07b5bf9592560b345cfd190ca1fdca87a71",
+    "name": "학교안심 분필"
+  },
+  "certificate": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202509240000000000004",
+    "sha256": "a59aca61d4c142a3d555505bdbffe1c18e3c50f5a20502d1e0ce5246f16f197f",
+    "name": "학교안심 상장"
+  },
+  "straighttitle": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202301120000000000001",
+    "sha256": "9aef36df9810e7f1570552ca20c7403349d4d9967372a000196a2318398a3efe",
+    "name": "학교안심 곧은제목"
+  },
+  "straighttitle-bold": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202301120000000000001",
+    "sha256": "ac5599b01b819106bdeebc686abb749536501ecd1b86d5e4218b1f4bd319f197"
+  },
+  "timetable": {
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202508260000000000006",
+    "sha256": "942e59ca373058c4e4fc01c3eb9c021f20aaf4c1fd435d096a66d0276e63fb63",
+    "name": "학교안심 시간표"
   }
 }
