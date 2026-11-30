@@ -3,6 +3,11 @@
 
 int main() {
  using namespace context_translation;
+ assert(!usage_note("ご近所の奥様が来た").empty());
+ assert(usage_note("部長に頼んだ").empty());
+ assert(usage_note("うわついた話だ")==usage_note("浮ついた態度だ"));
+ assert(!usage_note("彼に一服盛られた").empty());
+ assert(usage_note("一服しませんか").empty());
  assert(polarity("いやおまえが強いんじゃいっ")=="affirmative");
  assert(reversed("affirmative","아니, 네가 강한 게 아니야."));
  assert(!reversed("affirmative","아니, 네가 강한 거라고!"));

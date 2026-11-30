@@ -15,6 +15,15 @@ assert.deepEqual(ids([first, {...second, text: first.text + '！'}]), []);
 assert.deepEqual(ids([first, {...second, type: 'effect'}]), []);
 assert.deepEqual(ids([line(1, 'はい', '네'), line(2, 'ええ', '네')]), []);
 assert.deepEqual(ids([line(1, '鍛え抜いた身体は全ての防御を貫通する', '보아라!'), line(2, '見よ', '보아라.')]), [1, 2]);
+assert(scope.senseReviewCandidate(line(7,'奥さんにそんな...','부장님한테 그런...')));
+assert(!scope.senseReviewCandidate(line(8,'奥さんにそんな...','부인한테 그런...')));
+assert(!scope.senseReviewCandidate(line(8,'奥さんと部長が言ってた','부인과 부장님이 말했어')));
+assert(!scope.senseReviewCandidate({...line(8,'奥さん','부장님'),textEdited:true}));
+const priorPage={index:0,result:{regions:[line(1,'隣の村へ','옆 마을로'),line(2,'急いで','서둘러'),line(3,'ドン','쾅','effect')],translationOrder:{after:[2,1,3]}}};
+const currentPage={index:1,result:{target:'Korean',regions:[line(11,'風が止まった','바람이 멎었다.')]},job:'other'};
+scope.entries.push(priorPage,currentPage);
+assert.deepEqual([...scope.previousDialogue(currentPage)],['急いで','隣の村へ']);
+priorPage.pendingJob='unconfirmed';assert.deepEqual([...scope.previousDialogue(currentPage)],[]);delete priorPage.pendingJob;
 (async () => {
  const calls = [];
  scope.rpc = async message => {
@@ -40,4 +49,13 @@ assert.deepEqual(ids([line(1, '鍛え抜いた身体は全ての防御を貫通�
  await scope.repairDialogue(entry);
  assert.deepEqual(calls, ['contextReview', 'contextApply']);
  assert.equal(entry.result.regions[1], second);
+ const requests=[];
+ scope.rpc=async message=>{requests.push(message);return [];};
+ await scope.repairDialogue(currentPage);
+ assert.equal(requests.length,0);
+ await scope.repairDialogue(currentPage,true);
+ assert.equal(requests.length,1);assert(requests[0].screenMeaning);
+ assert.deepEqual([...requests[0].previousPage],['急いで','隣の村へ']);
+ currentPage.result.models={translation:'plamo-3-translate'};
+ await scope.repairDialogue(currentPage,true);assert.equal(requests.length,1);
 })().catch(error => {console.error(error); process.exitCode = 1;});

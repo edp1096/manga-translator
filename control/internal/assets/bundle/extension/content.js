@@ -263,22 +263,53 @@ function suspectDialogue(result){
  }
  return suspects;
 }
-async function repairDialogue(entry){
- if(lightweightDisplay||entry.result?.target!=='Korean'||entry.result.manualDraft)return;
+// These cues select lines for a source-based review. They never choose Korean wording.
+function senseReviewCandidate(row){
+ if(row.type!=='text'||row.manual||row.manualRecognition||row.textEdited||row.contextEdit||row.nameEdit||
+    row.ocrUnreliable||row.ocrTruncated||!row.translation?.trim()||!row.text)return false;
+ const source=row.text.normalize('NFKC').replace(/\s+/gu,''),korean=row.translation;
+ const kin=/(?:奥(?:さん|様|さま)|女房|妻|嫁|夫婦|旦那|主人|父(?:さん|様|親)|母(?:さん|様|親)|兄(?:さん|貴)|姉(?:さん|貴)|妹|弟)/u;
+ const office=/(?:部長|課長|社長|会長|局長|係長|店長|所長|上司)/u;
+ if(kin.test(source)&&!office.test(source)&&/(?:부장|과장|사장|회장|국장|계장|점장|소장|상사)님/u.test(korean))return true;
+ if(office.test(source)&&!kin.test(source)&&/(?:아내|남편|아버님|어머님|사모님|부인께)/u.test(korean))return true;
+ // Figurative predicates and reproaches often survive as grammatical Korean
+ // with a different action, or with the subject and object exchanged.
+ return /(?:こと|事)(?:ばかり|ばっかり|ばっか)(?:言|云|い[うっわ])|一服(?:を)?盛|(?:ツバ|つば|唾)(?:を)?つけ|口(?:を)?滑ら|手(?:を)?焼(?:い|く)|足(?:を)?引っ張|顔(?:を)?立て/u.test(source);
+}
+function previousDialogue(entry){
+ const index=entries.indexOf(entry),previous=index>0?entries[index-1]:null;
+ if(!previous?.result||previous.index+1!==entry.index||previous.pendingJob||previous.result.manualDraft)return [];
+ const result=previous.result,byId=new Map(result.regions.map(r=>[r.id,r]));
+ const order=result.translationOrder?.after;
+ const rows=Array.isArray(order)&&order.length?order.map(id=>byId.get(id)):result.regions;
+ return rows.filter(r=>r?.type==='text'&&!r.ocrTruncated&&!r.ocrUnreliable&&!r.manual&&!r.textEdited&&
+  typeof r.text==='string'&&r.text.length<=100&&/\p{L}/u.test(r.text)).slice(-4).map(r=>r.text);
+}
+async function repairDialogue(entry,fresh=false){
+ if(lightweightDisplay||entry.result?.target!=='Korean'||entry.result.manualDraft||entry.result.models?.translation?.startsWith('plamo'))return;
  const job=entry.job,identity=pageIdentity();
  const current=before=>entry.job===job&&entry.result===before&&entries.includes(entry)&&pageIdentity()===identity&&!entry.applyingEdit;
  const before=entry.result,suspects=suspectDialogue(before);
- if(!suspects.size)return;
- const rows=before.regions.filter(row=>suspects.has(row.id)&&
+ const eligible=before.regions.filter(row=>!row.manual&&!row.textEdited&&!row.manualRecognition);
+ const duplicates=eligible.filter(row=>suspects.has(row.id)&&
   !(row.duplicateReview?.source===row.text&&row.duplicateReview.translation===row.translation));
- if(!rows.length)return;
- const ids=new Set(rows.map(row=>row.id));
+ const priority=eligible.filter(senseReviewCandidate);
+ const meanings=fresh?eligible.filter(row=>senseReviewCandidate(row)||(row.type==='text'&&!row.nameEdit&&!row.contextEdit&&
+  !row.ocrTruncated&&!row.ocrUnreliable&&row.translation?.trim()&&/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(row.text)&&
+  (row.text.match(/\p{L}/gu)||[]).length>=4)):priority;
+ if(!duplicates.length&&!meanings.length)return;
  try{
-  const proposals=await rpc({type:'contextReview',id:job,result:{regions:rows},automatic:true,duplicateIds:[...ids]});
-  if(!current(before))return;
-  const changes=proposals.filter(proposal=>proposal.apply&&ids.has(proposal.id));
-  if(!changes.length)return;
-  const response=await rpc({type:'contextApply',id:job,changes});
+  const changes=new Map();
+  for(const [rows,meaningOnly] of [[duplicates,false],[meanings,true]]){
+   if(!rows.length)continue;
+   const ids=new Set(rows.map(row=>row.id));
+   const proposals=await rpc({type:'contextReview',id:job,result:{regions:rows},automatic:true,
+    meaningOnly,previousPage:meaningOnly?previousDialogue(entry):[],screenMeaning:meaningOnly&&fresh,priorityIds:meaningOnly?priority.map(row=>row.id):[],duplicateIds:meaningOnly?[]:[...ids]});
+   if(!current(before))return;
+   for(const proposal of proposals)if(proposal.apply&&ids.has(proposal.id))changes.set(proposal.id,proposal);
+  }
+  if(!changes.size)return;
+  const response=await rpc({type:'contextApply',id:job,changes:[...changes.values()]});
   if(!current(before)||!response.applied||!response.result)return;
   entry.result=response.result;entry.presentationBase=null;
   const cached=pageCache?.find(item=>item.id===job);
@@ -459,7 +490,7 @@ async function reviewContext(keys,namesOnly=false){
    nameMessage=`문맥 재번역 중 · ${index+1}/${selected.length}장`;status(nameMessage);
    const before=entry.result,job=entry.job;
    try{
-    const changes=await rpc({type:'contextReview',id:job,result:before,namesOnly});
+    const changes=await rpc({type:'contextReview',id:job,result:before,namesOnly,previousPage:namesOnly?[]:previousDialogue(entry)});
     if(stopped||pageIdentity()!==identity)break;
     if(entry.result!==before||entry.job!==job){++conflicts;continue;}
     if(!Array.isArray(changes))throw Error('문맥 재번역 응답을 읽지 못했습니다.');
@@ -556,7 +587,7 @@ async function run(keys){
        const [original,cleaned]=await Promise.all(['original.png','cleaned.png'].map(name=>rpc({type:'asset',id:e.pendingJob,name})));
        if(!active()){stopped=true;break;}
        Object.assign(e,{job:e.pendingJob,result:response.result,original,cleaned,bubbles:undefined,restoration:undefined,restored:undefined});
-       await repairDialogue(e);
+       await repairDialogue(e,true);
        if(!active()){stopped=true;break;}
        remember(e);break;
       }

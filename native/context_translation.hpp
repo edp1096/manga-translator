@@ -7,10 +7,31 @@ inline const std::string korean =
  " 일본어 만화를 한국어로 옮겨라. 일본어 어순과 조사를 그대로 옮기기보다 실제로 읽히는 짧은 한국어 대사를 써라. "
  "앞뒤 원문은 연결과 화자·청자 파악에만 사용한다. normalizedSpeech와 sentenceBoundaries가 있으면 해당 원문의 발음이나 문장 경계를 보조한다. 각각 해당 id의 분량만 반환하라. "
  "일반 대사의 です・ます는 자연스러운 한국어 존댓말로 옮겨라. 화자가 바뀌면 각 줄의 높임을 따르고, 공손한 말이라는 이유만으로 격식을 지나치게 높이지 마라. "
- "직책과 가족 호칭, 졸린 발음과 그 말의 뜻, 자기 독백과 상대에게 하는 명령을 구분한다. 첫머리의 감탄이나 응답을 문장의 부정으로 해석하지 마라. "
+ "sourceUsage가 있으면 단어의 용법을 참고하되 문맥에 맞는 뜻만 대사로 옮기고 사전의 지정 표기를 지켜라. 원문에 없는 직책을 만들어 붙이지 마라. 직책과 가족 호칭, 졸린 발음과 그 말의 뜻, 자기 독백과 상대에게 하는 명령을 구분한다. 첫머리의 감탄이나 응답을 문장의 부정으로 해석하지 마라. "
  "관용구·비유·농담은 앞말에 대해 실제 전달하는 의미로 옮긴다. 행위, 긍정과 부정, 숫자, 조건, 이미 확인된 이름과 용어를 유지하라. "
  "이어지는 두 문장이 OCR에서 붙어 있으면 각각의 서술어를 찾아 문장 경계를 살려라. 앞 문장을 다음 기술명의 일부로 합치지 마라. 한국어에서 잘 안 쓰는 한자 말은 쉬운 말로 풀어 써라. \"~처럼 말하네\"라는 비유가 앞말을 받고 있으면 비교 대상과 비유를 같이 살려라. 원문에 없는 영어 괄호·감정·설명을 붙이지 마라.";
 
+// Japanese source-side usage notes. They disambiguate the headword, while
+// the translator still chooses the Korean wording, particles and register.
+inline std::string usage_note(const std::string& text){
+ struct Usage {std::vector<std::string> forms;const char* note;};
+ static const Usage usages[]={
+  {{"奥さん","奥さま","奥様"},"남의 아내를 가리키거나 기혼 여성을 부르는 호칭. 상대와의 관계에 맞춰 옮긴다."},
+  {{"うわつい","浮つい","浮付い","うわつく","浮つく"},"들뜨거나 마음이 붕 떠서 진지함·실속이 부족하다는 뜻. 말에 쓰이면 실속 없는 소리나 뜬구름 잡는 얘기를 가리킨다."},
+  {{"一服盛","一服を盛","一服もられ"},"누군가 몰래 먹을 것에 약이나 독을 넣는다는 뜻. 수동태를 억지로 만들지 말고, 한국어에서는 가해자의 행동을 능동문으로 옮겨도 된다."},
+  {{"唾つけ","唾をつけ","ツバつけ","ツバをつけ","つばつけ","つばをつけ"},"상처나 치료 이야기에서 이 표현은 침을 바르다는 뜻이다. 물건이나 권리를 남보다 먼저 차지하는 이야기에서는 찜하다는 뜻이다. 무엇을 하는 장면인지 contextOnly를 확인하라."},
+  {{"手を焼い","手を焼く"},"扱いに困り苦労する意味と、実際に手をやけどする意味がある。場面で区別する。"},
+  {{"口を滑ら","口をすべら"},"言うつもりのなかったことをうっかり言ってしまうこと。"},
+  {{"顔を立て"},"人の面目や立場を保つようにすること。"},
+  {{"足を引っ張","足を引っぱ"},"進行や成功を妨げる意味と、実際に足を引く意味がある。場面で区別する。"}
+ };
+ std::string notes;
+ for(const auto& usage:usages)if(std::any_of(usage.forms.begin(),usage.forms.end(),[&](const std::string& form){return text.find(form)!=std::string::npos;})){
+  if(!notes.empty())notes+=' ';
+  notes+=usage.note;
+ }
+ return notes;
+}
 inline bool ends_with(const std::string& text,const std::string& tail) {
  return text.size()>=tail.size()&&text.compare(text.size()-tail.size(),tail.size(),tail)==0;
 }

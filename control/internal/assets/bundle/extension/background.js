@@ -165,13 +165,13 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         // Fingerprint the visible rows and glossary so editing either re-enables it.
         let memoKey,signature;
         if(msg.automatic){
-          memoKey='dialogueReview:'+msg.id;
-          const input=JSON.stringify([rows,context.work?.id,context.work?.revision]);
+          memoKey=(msg.meaningOnly?'dialogueSenseReview:':'dialogueReview:')+msg.id;
+          const input=JSON.stringify([rows,msg.screenMeaning,msg.priorityIds,msg.previousPage,context.work?.id,context.work?.revision]);
           const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(input));
           signature=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
           if((await chrome.storage.session.get(memoKey))[memoKey]===signature)return [];
         }
-        const proposals=await languagePost(`/api/jobs/${msg.id}/context-review`,{result:{regions:rows},dictionary:dictionary||{},namesOnly:msg.namesOnly===true,...(msg.automatic?{duplicateIds:msg.duplicateIds}:{})});
+        const proposals=await languagePost(`/api/jobs/${msg.id}/context-review`,{result:{regions:rows},dictionary:dictionary||{},namesOnly:msg.namesOnly===true,meaningOnly:msg.meaningOnly===true,previousPage:msg.previousPage||[],screenMeaning:msg.screenMeaning===true,priorityIds:msg.priorityIds||[],...(msg.automatic?{duplicateIds:msg.duplicateIds}:{})});
         if((await nameContext(sender.tab.url,'Korean')).work?.revision!==context.work?.revision)throw Error('명칭 사전이 바뀌었습니다. 다시 실행하세요.');
         if(memoKey&&!proposals.some(change=>change.apply))await chrome.storage.session.set({[memoKey]:signature}).catch(()=>{});
         return proposals;
