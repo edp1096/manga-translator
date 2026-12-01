@@ -56,3 +56,12 @@ assert.equal(groups.length,1);assert.equal(groups[0].translation,'백호 일당'
 assert(context.MangaGlossary.publisherTitle('『山の道』 作者 ｜ 出版社',['山の道']));
 assert(!context.MangaGlossary.publisherTitle('『山の道 外伝』 作者 ｜ 出版社',['山の道']));
 assert(!context.MangaGlossary.publisherTitle('山の道2 ｜ 出版社',['山の道']));
+
+const seeded=names.validate({...fixture,entries:[{kind:'term',source:'ツツ',translation:'작품 표기'}]});
+assert.deepEqual(Array.from(seeded.entries.filter(x=>x.kind==='interjection'),x=>x.translation),['우웃','크윽','커헉','끄윽','끄억','으아악','끄아아악']);
+seeded.entries=seeded.entries.filter(x=>x.source!=='グッ');
+const payload=names.dictionary(seeded);
+assert.deepEqual(Array.from(payload.interjections,x=>x.source),['ウッ','ゲベ','ンゲ','グゲ','ウギィッ','グゲェェーッ']);
+assert(!payload.entries.some(x=>x.kind==='interjection'));
+assert.equal(names.entries({target:'English',entries:[]}).length,0);
+console.log('PASS interjection defaults, work precedence, persistent removal and target isolation');

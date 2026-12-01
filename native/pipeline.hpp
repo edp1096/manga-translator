@@ -445,9 +445,13 @@ struct NativePipeline{
  }
  json translate(const json& regions,const std::string& target,const json& dictionary=json::object(),json* warnings=nullptr,json* styles=nullptr,bool contextual=false,const std::set<int>* targets=nullptr,std::set<std::string>* reviewed=nullptr,std::set<std::string>* rejected=nullptr,const json& previousPage=nullptr,const context_translation::UsageRules* reviewRules=nullptr,const json& speechRules=nullptr){
   std::array<std::vector<json>,2> groups;std::map<std::string,json> resolved;
+  json translations=json::object();
   contextual=contextual&&target=="Korean"&&!uses_plamo();
-  for(size_t i=0;i<regions.size();++i){const auto& r=regions[i];if(!nonblank(r.at("text"))||r.value("ocrTruncated",false)||r.value("ocrUnreliable",false))continue;const auto id=std::to_string(r.at("id").get<int>());resolved[id]=contextual_dictionary(r.at("text"),dictionary,regions,i);if(warnings&&!resolved.at(id).value("_uncertainParts",json::array()).empty())warnings->push_back({{"region",r.at("id")},{"message","인물 이름인지 확실하지 않아 이름 표기를 강제하지 않았습니다."}});json row={{"id",id},{"text",r.at("text")}};if(resolved.at(id).contains("_columnReading"))row.update(resolved.at(id).at("_columnReading"));if(contextual&&r.contains("priorRegister"))row["priorRegister"]=r.at("priorRegister");if(styles)row["textKind"]=translation_output::effect(r)?"effect":"dialogue";if(r.contains("horizontalReading")){const auto& a=r.at("horizontalReading");if(a.value("version",0)==1&&a.value("method",std::string{})=="horizontal-pronunciation-lines"&&a.at("text")==r.at("text")&&a.at("sourceBox")==r.at("bbox")){row["text"]=a.at("mainText");row["pronunciation"]=a.at("reading");}}if(dictionary.contains("entries"))row["requiredNames"]=expected_names(r.at("text"),resolved.at(id));if(contextual&&translation_output::effect(r))row["effectContext"]=true;groups[translation_output::effect(r)?1:0].push_back(std::move(row));}
-  json translations=json::object();if(groups[0].empty()&&groups[1].empty())return translations;
+  for(size_t i=0;i<regions.size();++i){const auto& r=regions[i];if(!nonblank(r.at("text"))||r.value("ocrTruncated",false)||r.value("ocrUnreliable",false))continue;const auto id=std::to_string(r.at("id").get<int>());
+   const auto fixed=interjection_translation(r,dictionary);
+   if(!fixed.empty()){translations[id]=fixed;continue;}
+   resolved[id]=contextual_dictionary(r.at("text"),dictionary,regions,i);if(warnings&&!resolved.at(id).value("_uncertainParts",json::array()).empty())warnings->push_back({{"region",r.at("id")},{"message","인물 이름인지 확실하지 않아 이름 표기를 강제하지 않았습니다."}});json row={{"id",id},{"text",r.at("text")}};if(resolved.at(id).contains("_columnReading"))row.update(resolved.at(id).at("_columnReading"));if(contextual&&r.contains("priorRegister"))row["priorRegister"]=r.at("priorRegister");if(styles)row["textKind"]=translation_output::effect(r)?"effect":"dialogue";if(r.contains("horizontalReading")){const auto& a=r.at("horizontalReading");if(a.value("version",0)==1&&a.value("method",std::string{})=="horizontal-pronunciation-lines"&&a.at("text")==r.at("text")&&a.at("sourceBox")==r.at("bbox")){row["text"]=a.at("mainText");row["pronunciation"]=a.at("reading");}}if(dictionary.contains("entries"))row["requiredNames"]=expected_names(r.at("text"),resolved.at(id));if(contextual&&translation_output::effect(r))row["effectContext"]=true;groups[translation_output::effect(r)?1:0].push_back(std::move(row));}
+  if(groups[0].empty()&&groups[1].empty())return translations;
   const auto orderedDialogue=contextual?groups[0]:std::vector<json>{};
   if(contextual){
    const auto loadedRules=reviewRules?context_translation::UsageRules{}:usage_rules();
@@ -692,6 +696,7 @@ struct NativePipeline{
   }
   for(const auto& row:saved)if(row.at("id").is_number_integer()&&ordered.insert(row.at("id").get<int>()).second)source.push_back(row);
   std::map<int,const json*> candidates;std::set<int> targets;
+  json changes=json::array();
   const bool namesOnly=input.value("namesOnly",false);
   for(const auto& row:visible){
    if(!row.contains("id")||!row.at("id").is_number_integer()||row.value("manual",false)||row.contains("manualRecognition"))continue;
@@ -702,10 +707,15 @@ struct NativePipeline{
    if(row.value("textEdited",false)||(current!=r->second.at("translation")&&!marker("contextEdit")&&!marker("nameEdit")))continue;
    const auto text=row.at("text").get<std::string>();
    if(text.size()>1200||current.size()>1500)continue;
+   const auto fixed=interjection_translation(r->second,dictionary);
+   if(!fixed.empty()){
+    if(fixed!=current)changes.push_back({{"id",id},{"text",text},{"before",current},{"translation",fixed},{"apply",true}});
+    continue;
+   }
    if(namesOnly&&mentioned_names(text,dictionary).empty()&&!partial_person_edit(row,dictionary))continue;
    candidates[id]=&row;targets.insert(id);
   }
-  json changes=json::array();if(targets.empty())return changes;
+  if(targets.empty())return changes;
   if(namesOnly){
    json rows=json::array();
    for(const auto& item:candidates)rows.push_back(*item.second);
@@ -855,6 +865,18 @@ struct NativePipeline{
    require(region.contains("text")&&region.at("text").is_string()&&region.contains("translation")&&region.at("translation").is_string(),"Invalid dialogue text");
    require(region.at("text").get_ref<const std::string&>().size()<=12000&&region.at("translation").get_ref<const std::string&>().size()<=16000,"Dialogue is too long");
    if(region.value("ocrTruncated",false)||!nonblank(region.at("translation")))continue;
+   const auto fixed=interjection_translation(page?context.at(pageIndex.at(region.at("id").get<int>())):region,dictionary);
+   if(!fixed.empty()){
+    if(region.value("manual",false)||region.contains("manualRecognition")||region.value("textEdited",false)||region.value("ocrUnreliable",false))continue;
+    ++checked;
+    const auto before=region.at("translation").get<std::string>();
+    if(fixed!=before){
+     const auto previous=region.value("nameEdit",json::object());
+     region["nameEdit"]={{"before",previous.value("after",std::string{})==before?previous.value("before",before):before},{"after",fixed},{"work",dictionary.value("id",std::string{})},{"revision",dictionary.value("revision",std::string{})}};
+     region["translation"]=fixed;++changed;
+    }
+    continue;
+   }
    if(partial_person_edit(region,dictionary)){
     region["translation"]=region.at("nameEdit").at("before").get<std::string>();
     region.erase("nameEdit");restored.insert(index);++changed;

@@ -85,13 +85,13 @@ assert.deepEqual(Array.from(generalUpdated.roles.impact.candidates),originalImpa
 console.log('PASS genre-specific emphasis/effects, migration of original defaults and preservation of custom rules');
 
 const candidateSets={
- clean:[['sowooju','cleansans'],['straighttitle','boardmarker'],['dictation']],
+ clean:[['cleansans','ocarina'],['boardmarker','straighttitle'],['freetime','dictation']],
  lyrical:[['narration'],['certificate','boardmarker'],['stone']],
  rounded:[['freetime'],['dictation','timetable'],['reflective']],
  sketch:[['sussticks'],['bookmark','timetable'],['handwritten']]
 };
 const fixedSets={
- clean:['chalk','sowooju','picturediary',true],
+ clean:['chalk','ocarina','picturediary',true],
  lyrical:['serif','nature','nightsky',false],
  rounded:['roundsmile','roundsmile','milkyway',true],
  sketch:['outing','outing','colorpencil',true]
@@ -103,7 +103,7 @@ for(const [preset,[dialogue,shout,narration,shoutBold]] of Object.entries(fixedS
   const candidates=candidateSets[preset][['dialogue','shout','narration'].indexOf(role)];
   const rule=profile.roles[role];
   assert.deepEqual(Array.from(rule.candidates),candidates);
-  const oldFallback=preset==='clean'&&role==='dialogue'?'sowooju':rule.fallback;
+  const oldFallback=preset==='clean'&&['shout','dialogue'].includes(role)?'sowooju':rule.fallback;
   const previous={preset,version:3,roles:{[role]:{...rule,fallback:oldFallback,candidates:[]}}};
   assert.equal(f.normalizeWorkPolicy(previous).roles[role].fallback,id);
   assert.deepEqual(Array.from(f.normalizeWorkPolicy(previous).roles[role].candidates),candidates);
@@ -117,9 +117,9 @@ for(const [preset,[dialogue,shout,narration,shoutBold]] of Object.entries(fixedS
   assert.equal(f.weight(row(role)),bold?700:400);
   assert.equal(f.choice(row(role),'Korean',true),'default');
  }
- assert.equal(f.choice({...row('impact'),type:'effect'},'Korean'),'impact');
+ assert.equal(f.choice({...row('impact'),type:'effect'},'Korean'),preset==='clean'?'shower':'impact');
  profile.roles.impact.candidates.length=0;
- assert.equal(f.presetPolicy(preset).roles.impact.candidates.length,2);
+ assert.equal(f.presetPolicy(preset).roles.impact.candidates.length,preset==='clean'?3:2);
 }
 const cleanDialogue=(version,fallback,candidates)=>f.normalizeWorkPolicy({
  preset:'clean',version,roles:{dialogue:{fallback,candidates,bold:true}}
@@ -127,7 +127,7 @@ const cleanDialogue=(version,fallback,candidates)=>f.normalizeWorkPolicy({
 for(const oldCandidates of [['cleansans','chalk'],['chalk','cleansans']]){
  const migrated=cleanDialogue(4,'sowooju',oldCandidates);
  assert.equal(migrated.fallback,'chalk');
- assert.deepEqual(Array.from(migrated.candidates),['sowooju','cleansans']);
+ assert.deepEqual(Array.from(migrated.candidates),['cleansans','ocarina']);
  assert.equal(migrated.bold,true);
 }
 for(const [version,fallback,candidates] of [
@@ -147,3 +147,13 @@ for(const id of Object.keys(f.catalog))for(const weight of [400,700]){
 }
 for(const id of ['sowooju','roundsmile','outing','dictation','straighttitle'])assert.notEqual(f.fileName(id,400),f.fileName(id,700));
 console.log('PASS four work sets, stable dialogue roles, actual face files and source checksums');
+
+const previousClean={version:5,preset:'clean',roles:{
+ dialogue:{fallback:'chalk',bold:false,candidates:['sowooju','cleansans']},
+ shout:{fallback:'sowooju',bold:true,candidates:['straighttitle','boardmarker']},
+ narration:{fallback:'picturediary',bold:false,candidates:['dictation']},
+ impact:{fallback:'impact',bold:true,candidates:['shower','kimdaegeon']}
+}};
+assert.deepEqual(f.normalizeWorkPolicy(previousClean),f.presetPolicy('clean'));
+previousClean.roles.shout={fallback:'stone',bold:false,candidates:['impact']};
+assert.deepEqual(JSON.parse(JSON.stringify(f.normalizeWorkPolicy(previousClean).roles.shout)),previousClean.roles.shout);

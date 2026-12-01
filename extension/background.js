@@ -115,7 +115,7 @@ async function discoverNames(msg,sender){
  if(!title)throw Error('작품명을 입력하세요.');
  if(MangaReaders.pageIdentity(tab.url)!==MangaReaders.pageIdentity(msg.pageURL))throw Error('만화 탭 주소가 바뀌었습니다.');
  const known=new Set(msg.reserved||[]);
- for(const r of work?.entries||[]){
+ for(const r of MangaNames.entries(work||{target:'Korean'})){
   for(const term of [r.source,r.familySource,r.givenSource,r.matchReading&&r.reading,...(r.aliases||[]).map(a=>a.source)])if(term)known.add(term);
  }
  const plan=msg.analysis;
@@ -141,7 +141,7 @@ async function discoverNames(msg,sender){
   }
  }
  const proposals=[...verified,...local.filter(e=>!known.has(e.source))];
- const existing=work?MangaNames.entries(work):MangaNames.defaultHonorifics('Korean');
+ const existing=MangaNames.entries(work||{target:'Korean'});
  const entries=proposals.slice(0,Math.max(0,500-existing.length));
  const covered=new Set(entries.flatMap(e=>[e.source,...(e.aliases||[]).map(a=>a.source)]));
  const counts={official:Math.min(entries.length,verified.length),library:Math.max(0,entries.length-verified.length),limited:proposals.length-entries.length,
@@ -271,14 +271,14 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       case 'namesDiscover':return discoverNames(msg,sender);
       case 'contextReview':{
         if(!/^[0-9a-f-]+$/.test(msg.id)||!sender.tab?.url)throw Error('저장된 만화 페이지에서 실행하세요.');
-        const context=await nameContext(sender.tab.url,'Korean'),dictionary=MangaNames.dictionary(context.work);
+        const context=await nameContext(sender.tab.url,'Korean'),dictionary=MangaNames.dictionary(context.work,context.target);
         const rows=msg.result.regions.map(({id,text,translation,manual,manualRecognition,textEdited,nameEdit,contextEdit})=>({id,text,translation,manual,manualRecognition,textEdited,nameEdit,contextEdit}));
         // Only memoize a completed automatic review with no applicable changes.
         // Fingerprint the visible rows and glossary so editing either re-enables it.
         let memoKey,signature;
         if(msg.automatic){
           memoKey=(msg.meaningOnly?'dialogueSenseReview:':'dialogueReview:')+msg.id;
-          const input=JSON.stringify([rows,msg.screenMeaning,msg.priorityIds,msg.previousPage,context.work?.id,context.work?.revision]);
+          const input=JSON.stringify([rows,msg.screenMeaning,msg.priorityIds,msg.previousPage,context.work?.id,context.work?.revision,dictionary?.interjections]);
           const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(input));
           signature=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
           if((await chrome.storage.session.get(memoKey))[memoKey]===signature)return [];
@@ -302,8 +302,8 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       }
       case 'namesSuggest':return (await api('/api/names/suggest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:msg.source,translation:msg.translation}),timeout:90000})).json();
       case 'namesCorrect':{
-        const context=await nameContext(sender.tab?.url||''),dictionary=MangaNames.dictionary(context.work);
-        if(!dictionary?.entries.length)throw Error('현재 번역 언어의 명칭 사전을 먼저 저장하세요.');
+        const context=await nameContext(sender.tab?.url||''),dictionary=MangaNames.dictionary(context.work,context.target);
+        if(!context.work||!(dictionary?.entries.length||dictionary?.interjections?.length))throw Error('현재 번역 언어의 명칭 사전을 먼저 저장하세요.');
         if((msg.result?.target||'Korean')!==context.target)throw Error('결과와 명칭 사전의 번역 언어가 다릅니다.');
         if(msg.revision&&dictionary.revision!==msg.revision)throw Error('작업 중 명칭 사전이 바뀌었습니다. 다시 실행하세요.');
         const response=await (await api('/api/names/correct',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({result:msg.result,dictionary}),timeout:120000})).json();
@@ -361,11 +361,11 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       case 'submit':{
         if(msg.type==='createDraft'&&(await(await api('/api/ping')).json()).manualDraftVersion!==1)throw Error('번역 전 편집을 지원하는 최신 관리 앱으로 실행하세요.');
         const blob=await (await fetch(msg.data)).blob(), form=new FormData();
-        const options=await settings(),target=options.target,context=await nameContext(sender.tab?.url||'',target),dictionary=MangaNames.dictionary(context.work);
+        const options=await settings(),target=options.target,context=await nameContext(sender.tab?.url||'',target),dictionary=MangaNames.dictionary(context.work,context.target);
         if(msg.type==='submit')await checkDialectSupport(dictionary);
         form.append('contextFonts',String(target==='Korean'&&!options.lightweightDisplay));form.append('contextReview',String(target==='Korean'&&!options.lightweightDisplay));form.append('image',blob,'page.png');form.append('target',target);form.append('pageURL',(sender.tab?.url||'').slice(0,8192));form.append('title',(sender.tab?.title||'').slice(0,1024));if(typeof msg.sourceURL==='string'&&msg.sourceURL.length<=8192)form.append('sourceURL',msg.sourceURL);if(Number.isInteger(msg.page)&&msg.page>0)form.append('page',String(msg.page));
         if(msg.type==='createDraft')form.append('draft','true');
-        if(dictionary?.entries.length||dictionary?.dialects)form.append('dictionary',JSON.stringify(dictionary));
+        if(dictionary?.entries.length||dictionary?.interjections?.length||dictionary?.dialects)form.append('dictionary',JSON.stringify(dictionary));
         return (await api('/api/jobs',{method:'POST',body:form})).json();
       }
       case 'status':return (await api(`/api/jobs/${msg.id}`)).json();
@@ -376,7 +376,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         const payload={box:msg.box,rotation:msg.rotation,type:msg.regionType};
         let pageURL=saved.pageURL;
         if(!pageURL)try{pageURL=(await chrome.tabs.get(saved.tabId)).url;}catch{}
-        if(pageURL){const context=await nameContext(pageURL,saved.result?.target||'Korean');payload.dictionary=MangaNames.dictionary(context.work);}
+        if(pageURL){const context=await nameContext(pageURL,saved.result?.target||'Korean');payload.dictionary=MangaNames.dictionary(context.work,context.target);}
         await checkDialectSupport(payload.dictionary);
         return (await api(`/api/jobs/${msg.id}/recognize-region`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),timeout:240000})).json();
       }

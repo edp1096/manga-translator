@@ -40,6 +40,20 @@ int main(){
  assert(expected_names("アンちゃん",kana).at(0).at("required")=="앤짱");
  assert(expected_names("ｱﾝは",kana).size()==1);
  assert(expected_names("ヴァルキュリアス",dictionary).empty());
+ auto reactions=checked_dictionary({{"entries",json::array()},{"interjections",json::array({
+  {{"source","ウッ"},{"translation","우웃"}},{{"source","ツツ"},{"translation","치잇"}},{{"source","グッ"},{"translation","크윽"}},
+  {{"source","ゲベ"},{"translation","커헉"}},{{"source","ンゲ"},{"translation","끄윽"}},{{"source","グゲ"},{"translation","끄억"}},
+  {{"source","ウギィッ"},{"translation","으아악"}},{{"source","グゲェェーッ"},{"translation","끄아아악"}}
+ })}},"Korean");
+ assert(checked_dictionary(reactions,"Korean")==reactions);
+ auto react=[&](const std::string& text,const std::string& type="text"){return interjection_translation({{"text",text},{"type",type}},reactions);};
+ assert(react("ウッ!!")=="우웃!!"&&react("ツツ...!!")=="치잇...!!"&&react("グッ…")=="크윽…");
+ assert(react("ゲベ!!")=="커헉!!"&&react("ンゲ…")=="끄윽…"&&react("グゲッ").empty()&&react("グゲ！")=="끄억！");
+ assert(react("ウギィッ!!")=="으아악!!"&&react("グゲェェーッ…！")=="끄아아악…！");
+ assert(react("「ウッ！」")=="「우웃！」");
+ for(const auto* line:{"ウッド","グッズ","ツツジ","グッと握る","ウッ、痛い","グッ グッ","…"})assert(react(line).empty());
+ assert(react("グッ…","effect").empty());
+ assert(expected_names("グッ",reactions).empty());
  auto english=input;english["target"]="English";english["entries"]=json::array({{{"kind","term"},{"source","戦乙女"},{"translation","Valkyrie"}},{{"kind","person"},{"source","アン"},{"translation","Ann"}}});english["honorifics"]=json::array({{{"source","ちゃん"},{"translation",""}}});
  const auto english_dictionary=checked_dictionary(english,"English");
  assert(consistent_names("アンちゃん","Ann",english_dictionary));

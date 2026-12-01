@@ -49,8 +49,17 @@ inline json checked_dictionary(const json& input,const std::string& language){
   if(item.contains("aliases")){require(item.at("aliases").is_array()&&item.at("aliases").size()<=20,"Too many character aliases");for(const auto& alias:item.at("aliases")){const auto source=name_string(alias,"source"),target=name_string(alias,"translation");register_mapping(source,target);entry["aliases"].push_back({{"source",source},{"translation",target}});}}
   saved["entries"].push_back(std::move(entry));
  }
+ if(input.contains("interjections")){
+  const auto& sounds=input.at("interjections");
+  require(sounds.is_array()&&sounds.size()+saved.at("entries").size()<=500,"Too many dictionary entries");
+  for(const auto& item:sounds){
+   const auto source=name_string(item,"source"),translation=name_string(item,"translation");
+   register_mapping(source,translation);
+   saved["interjections"].push_back({{"source",source},{"translation",translation}});
+  }
+ }
  if(input.contains("honorifics")){
-  require(input.at("honorifics").is_array()&&input.at("honorifics").size()+saved["entries"].size()<=500,"Too many dictionary entries");std::set<std::string> signatures;
+  require(input.at("honorifics").is_array()&&input.at("honorifics").size()+saved.at("entries").size()+input.value("interjections",json::array()).size()<=500,"Too many dictionary entries");std::set<std::string> signatures;
   for(const auto& item:input.at("honorifics")){
    const auto source=name_string(item,"source"),target=name_string(item,"translation"),source_position=item.value("sourcePosition",std::string("suffix")),position=item.value("position",std::string("suffix"));
    require(!source.empty()&&(source_position=="prefix"||source_position=="suffix")&&(position=="prefix"||position=="suffix"),"Invalid honorific rule");
@@ -132,6 +141,26 @@ inline bool name_boundaries(const std::string& text,size_t position,const std::s
  return !same_name_word(name_codepoint(term,last),name_codepoint(text,position+term.size()));
 }
 inline bool name_space(uint32_t c){return (c>=9&&c<=13)||c==32||c==0x85||c==0xa0||c==0x1680||(c>=0x2000&&c<=0x200a)||c==0x2028||c==0x2029||c==0x202f||c==0x205f||c==0x3000;}
+// A voiced reaction occupies the whole dialogue region. Retain the author's punctuation.
+inline std::string interjection_translation(const json& row,const json& dictionary){
+ const auto terms=dictionary.find("interjections");
+ if(terms==dictionary.end()||terms->empty())return {};
+ const auto proof=row.find("textVerification");
+ if(row.value("type",std::string{})!="text"&&(proof==row.end()||!proof->is_object()||proof->value("role",std::string{})!="DIALOGUE"))return {};
+ const auto& text=row.at("text").get_ref<const std::string&>();
+ auto surrounding=[](uint32_t c){return name_space(c)||c=='!'||c=='?'||c=='.'||c==','||c==0x2025||c==0x2026||
+  c==0xff01||c==0xff1f||c==0x3001||c==0x3002||(c>=0x300c&&c<=0x300f);};
+ size_t first=text.size(),end=0;
+ for(size_t i=0;i<text.size();){
+  const auto c=name_codepoint(text,i);const auto next=i+name_character_bytes(c);
+  if(!surrounding(c)){first=std::min(first,i);end=next;}
+  i=next;
+ }
+ if(end==0)return {};
+ const auto word=text.substr(first,end-first);
+ for(const auto& term:*terms)if(term.at("source")==word)return text.substr(0,first)+term.at("translation").get<std::string>()+text.substr(end);
+ return {};
+}
 inline std::string compact_name_space(const std::string& text){
  std::string out;for(size_t i=0;i<text.size();){const auto c=name_codepoint(text,i);if(name_space(c)){i+=name_character_bytes(c);continue;}out+=text[i++];}return out;
 }

@@ -52,15 +52,15 @@ let loader,revision=0;const pending=new Map(),loaded=new Set();
 const roles=Object.freeze({dialogue:'일반 대사',narration:'독백·서술',shout:'강조·외침',impact:'강한 효과음'});
 const defaultPolicy=Object.freeze(Object.fromEntries(Object.keys(roles).map(role=>[role,{font:'auto',bold:['shout','impact'].includes(role)}])));
 function normalizePolicy(input){return Object.fromEntries(Object.keys(roles).map(role=>{const p=input?.[role];return [role,{font:p?.font==='default'||Object.hasOwn(catalog,p?.font)?p.font:'auto',bold:typeof p?.bold==='boolean'?p.bold:defaultPolicy[role].bold}];}));}
-const workPolicyVersion=5;
+const workPolicyVersion=6;
 // Each call gives settings and the editor independent, editable role rules.
 function roleRule(fallback,bold=false,candidates=[]){return {fallback,bold,candidates:[...candidates]};}
 const workSets={
  general:{label:'일반',dialogue:'dialogue',narration:'reflective',shout:'shout',dialogueOptions:['cleansans'],shoutOptions:['straighttitle'],narrationOptions:narrationCandidates.filter(id=>!['dialogue','narration','reflective'].includes(id)),effects:originalWorkImpactCandidates},
  drama:{label:'극화',dialogue:'narration',narration:'serif',shout:'narration',dialogueOptions:['serif'],shoutOptions:['certificate','nature'],narrationOptions:['narration'],effects:['kimdaegeon','anjunggeun']},
  slice:{label:'생활만화',dialogue:'reflective',narration:'heejoy',shout:'reflective',dialogueOptions:['yeonsung'],narrationOptions:['yeonsung','reflective','handwritten'],shoutOptions:['yeonsung'],impact:'euljiro',effects:['shower','impact']},
- clean:{label:'단정한 대사',dialogue:'chalk',shout:'sowooju',narration:'picturediary',
-  dialogueOptions:['sowooju','cleansans'],shoutOptions:['straighttitle','boardmarker'],narrationOptions:['dictation']},
+ clean:{label:'단정한 대사',dialogue:'chalk',shout:'ocarina',narration:'picturediary',impact:'shower',
+  dialogueOptions:['cleansans','ocarina'],shoutOptions:['boardmarker','straighttitle'],narrationOptions:['freetime','dictation'],effects:['impact','kimdaegeon','anjunggeun']},
  lyrical:{label:'서정적인 극화',dialogue:'serif',shout:'nature',shoutBold:false,narration:'nightsky',
   dialogueOptions:['narration'],shoutOptions:['certificate','boardmarker'],narrationOptions:['stone']},
  rounded:{label:'둥근 생활만화',dialogue:'roundsmile',shout:'roundsmile',narration:'milkyway',
@@ -82,6 +82,12 @@ function presetPolicy(preset){
 function usesPreviousRoleDefault(input,role,rule,current){
  const {preset,version}=input,{fallback,candidates}=rule;
  if(!Array.isArray(candidates))return false;
+ if(preset==='clean'&&(version??0)<6){
+  const previous={dialogue:['chalk','sowooju','cleansans'],shout:['sowooju','straighttitle','boardmarker'],narration:['picturediary','dictation'],impact:['impact','shower','kimdaegeon']};
+  const [base,...options]=previous[role];
+  if(fallback===base&&candidates.length===options.length&&options.every(id=>candidates.includes(id)))return true;
+  if((version??0)<4&&role==='shout'&&fallback===base&&!candidates.length&&rule.bold===current.bold)return true;
+ }
  if(preset==='clean'&&role==='dialogue'){
   if(version>=5||fallback!=='sowooju')return false;
   if((version??0)<4)return candidates.length===0&&rule.bold===current.bold;
