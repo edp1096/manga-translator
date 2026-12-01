@@ -651,7 +651,7 @@
       ]
     }
   ],
-  "version": "0.6.13",
+  "version": "0.6.14",
   "artifacts": [
     {
       "id": "ort-linux-arm64",

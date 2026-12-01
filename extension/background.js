@@ -65,7 +65,41 @@ async function checkDialectSupport(dictionary){
 async function nameTargets(url){const context=await nameContext(url);if(!context.work)return [];const stored=await MangaJobCache.pages(),server=(await settings()).server;return Object.entries(stored).filter(([key,value])=>key.startsWith('page:')&&value?.server===server&&Date.now()-value.updated<86400000&&MangaNames.forURL(context.works,key.slice(5),context.target)?.id===context.work.id).flatMap(([key,value])=>(value.items||[]).filter(item=>item.result&&!item.pendingJob&&(item.result.target||'Korean')===context.target).map(item=>({cacheKey:key,pageURL:key.slice(5),sourceURL:item.sourceURL,key:item.key,id:item.id,result:item.result})));}
 function rememberNameTarget(msg,sender){const task=cacheWrites.catch(()=>{}).then(async()=>{const context=await nameContext(sender.tab?.url||'');if(!context.work||MangaNames.forURL(context.works,msg.target.pageURL,context.target)?.id!==context.work.id||(msg.target.result?.target||'Korean')!==context.target||(msg.result?.target||'Korean')!==context.target)throw Error('다른 작품의 결과에는 적용할 수 없습니다.');const key=pageCacheKey(msg.target.pageURL),saved=(await chrome.storage.local.get(key))[key];if(saved?.server!==(await settings()).server)return false;const item=saved.items?.find(item=>item.id===msg.target.id&&item.sourceURL===msg.target.sourceURL);if(!item||JSON.stringify(item.result)!==JSON.stringify(msg.target.result))return false;item.result=msg.result;item.updated=Date.now();saved.updated=Date.now();await MangaLibrary.remember(item);await MangaJobCache.writePage(key,saved).catch(error=>console.warn('명칭 표시 캐시:',error.message));const tabs=await chrome.tabs.query({});for(const tab of tabs)if(tab.id!==sender.tab?.id&&tab.url&&pageCacheKey(tab.url)===key)chrome.tabs.sendMessage(tab.id,{type:'namesApplied',id:item.id,sourceURL:item.sourceURL,before:msg.target.result,result:msg.result}).catch(()=>{});return true;});cacheWrites=task;return task;}
 let nameWrites=Promise.resolve();
-function saveNames(work,guard){const task=nameWrites.catch(()=>{}).then(async()=>{const validated=MangaNames.validate(work),saved=await nameContext('');if(guard){const recent=MangaNames.forURL(saved.works,guard.url,work.target);if((recent?.revision||'')!==guard.revision)throw Error('명칭 사전이 바뀌었습니다. 다시 생성하세요.');}const others=saved.works.filter(item=>item.id!==validated.id).map(item=>({...item,scopes:(item.scopes||[]).filter(scope=>(item.target||'Korean')!==validated.target||!validated.scopes.includes(scope))}));if(others.length>=100)throw Error('작품 사전은 100개까지 저장할 수 있습니다.');const works=[...others,validated];await chrome.storage.local.set({nameWorks:works});return{works,work:validated};});nameWrites=task;return task;}
+async function requestWorkTitles(works,edit){
+ const rows=works.map(w=>({id:w.id,title:w.title,scopes:w.scopes||[],...(edit?.id===w.id&&typeof edit.previous==='string'?{previous:edit.previous}:{})}));
+ const options=rows.length?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({works:rows})}:{};
+ const response=await MangaLibrary.request('/work-titles',options);
+ const result=await response.json();
+ if(!result||Array.isArray(result)||typeof result!=='object'||Object.values(result).some(title=>typeof title!=='string'))throw Error('작품 이름을 공유하려면 최신 관리 앱에 연결하세요.');
+ return result;
+}
+function applyWorkTitles(works,titles){
+ return works.map(work=>{const title=MangaNames.sharedTitle(work.scopes,titles);return title&&title!==work.title?{...work,title}:work;});
+}
+function refreshWorkTitles(register=false){
+ const task=nameWrites.catch(()=>{}).then(async()=>{
+  const {works}=await nameContext('');
+  const titles=await requestWorkTitles(register?works.filter(w=>w.scopes?.length):[]);
+  const updated=applyWorkTitles(works,titles);
+  if(updated.some((w,i)=>w!==works[i]))await chrome.storage.local.set({nameWorks:updated});
+  return {titles,works:updated};
+ });
+ nameWrites=task;return task;
+}
+function saveNames(work,guard,titleEdit){
+ const task=nameWrites.catch(()=>{}).then(async()=>{
+  const validated=MangaNames.validate(work),saved=await nameContext('');
+  if(guard){const recent=MangaNames.forURL(saved.works,guard.url,work.target);if((recent?.revision||'')!==guard.revision)throw Error('명칭 사전이 바뀌었습니다. 다시 생성하세요.');}
+  const others=saved.works.filter(item=>item.id!==validated.id).map(item=>({...item,scopes:(item.scopes||[]).filter(scope=>(item.target||'Korean')!==validated.target||!validated.scopes.includes(scope))}));
+  if(others.length>=100)throw Error('작품 사전은 100개까지 저장할 수 있습니다.');
+  let works=[...others,validated],warning='';
+  if(titleEdit&&(validated.scopes.length||saved.works.find(w=>w.id===validated.id)?.scopes?.length)){
+   try{works=applyWorkTitles(works,await requestWorkTitles(works,{id:validated.id,previous:titleEdit.previous}));}
+   catch(e){if(typeof titleEdit.previous==='string')throw e;warning='관리 앱 연결 후 작품 이름이 동기화됩니다.';}
+  }
+  await chrome.storage.local.set({nameWorks:works});return {works,work:works.at(-1),warning};
+ });nameWrites=task;return task;
+}
 const languagePost=async(path,payload)=>await(await api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),timeout:240000})).json();
 async function libraryNames(url,mode='',chapters){
  const params=new URLSearchParams({pageURL:url});
@@ -208,7 +242,8 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         return result[0]?.result||null;
       }
       case 'namesContext':return nameContext(/^https?:/.test(sender.tab?.url||'')?sender.tab.url:msg.pageURL||'');
-      case 'namesSave':return saveNames(msg.work);
+      case 'namesSave':return saveNames(msg.work,null,msg.titleEdit);
+      case 'namesWorkTitles':return refreshWorkTitles(msg.register===true);
       case 'nameCorrectionScope':{const scope=msg.scope==='work'?'work':'chapter';await chrome.storage.local.set({nameCorrectionScope:scope});return scope;}
       case 'namesTargets':return nameTargets(sender.tab?.url||'');
       case 'namesRememberTarget':return rememberNameTarget(msg,sender);
@@ -387,6 +422,7 @@ chrome.runtime.onMessageExternal.addListener((msg,sender,respond)=>{
    await chrome.tabs.create({url:chrome.runtime.getURL('connect.html')+'?request='+encodeURIComponent(nonce)});
    return {installed:true,connected:false,pending:true};
   }
+  if(msg.type==='control-sync-work-titles'){await refreshWorkTitles(msg.register!==false);return true;}
   if(msg.type==='control-read'){
    const u=new URL(msg.url);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)throw Error('잘못된 회차 주소');
    const tab=await chrome.tabs.create({url:'about:blank'});await chrome.storage.session.set({['libraryTarget:'+tab.id]:{url:MangaReaders.pageIdentity(u.href),target:msg.target}});await chrome.tabs.update(tab.id,{url:u.href});return true;

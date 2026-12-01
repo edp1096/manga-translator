@@ -357,7 +357,7 @@ func (m *Manager) Handler() http.Handler {
 		if !m.controlAccess(w, r) {
 			return
 		}
-		if r.URL.Path != "/api/extension/pair" && !strings.HasPrefix(r.URL.Path, "/api/library/presentation/") && r.Method != "GET" && r.Method != "HEAD" {
+		if r.URL.Path != "/api/extension/pair" && r.URL.Path != "/api/library/work-titles" && !strings.HasPrefix(r.URL.Path, "/api/library/presentation/") && r.Method != "GET" && r.Method != "HEAD" {
 			if r.Header.Get("Origin") != "http://"+r.Host || r.Header.Get("X-Manga-Control") != "1" {
 				respond(w, map[string]string{"error": "관리 화면에서 요청하세요"}, 403)
 				return

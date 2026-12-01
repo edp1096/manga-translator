@@ -99,6 +99,7 @@ func libraryWork(raw string) string {
 type LibraryChapter struct {
 	GroupID    string    `json:"groupID,omitempty"`
 	GroupTitle string    `json:"groupTitle,omitempty"`
+	WorkTitle  string    `json:"workTitle,omitempty"`
 	URL        string    `json:"url"`
 	Work       string    `json:"work"`
 	Title      string    `json:"title"`
@@ -127,10 +128,11 @@ func (m *Manager) Library(query string) (LibraryList, error) {
 	if e != nil {
 		return out, e
 	}
-	out.Groups, e = readLibraryGroups(m.root)
+	metadata, e := readLibraryGroupFile(m.root)
 	if e != nil {
 		return out, e
 	}
+	out.Groups = metadata.Groups
 	linked := map[string]LibraryGroup{}
 	for _, g := range out.Groups {
 		for _, source := range g.Sources {
@@ -181,8 +183,10 @@ func (m *Manager) Library(query string) (LibraryList, error) {
 		if g, ok := linked[c.Work]; ok {
 			c.GroupID = g.ID
 			c.GroupTitle = g.Title
+		} else {
+			c.WorkTitle = metadata.Titles[workTitleKey(c.Work)]
 		}
-		if query == "" || strings.Contains(strings.ToLower(c.GroupTitle+" "+c.Title+" "+c.URL+" "+c.Work+" "+c.Target), query) {
+		if query == "" || strings.Contains(strings.ToLower(c.GroupTitle+" "+c.WorkTitle+" "+c.Title+" "+c.URL+" "+c.Work+" "+c.Target), query) {
 			out.Chapters = append(out.Chapters, *c)
 		}
 	}
