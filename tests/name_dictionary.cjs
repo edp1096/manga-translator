@@ -58,10 +58,24 @@ assert(!context.MangaGlossary.publisherTitle('『山の道 外伝』 作者 ｜ 
 assert(!context.MangaGlossary.publisherTitle('山の道2 ｜ 出版社',['山の道']));
 
 const seeded=names.validate({...fixture,entries:[{kind:'term',source:'ツツ',translation:'작품 표기'}]});
-assert.deepEqual(Array.from(seeded.entries.filter(x=>x.kind==='interjection'),x=>x.translation),['우웃','크윽','커헉','끄윽','끄억','으아악','끄아아악']);
+assert.deepEqual(Array.from(seeded.entries.filter(x=>x.kind==='interjection'),x=>x.translation),['우웃','크윽','커헉','끄윽','끄억','으아악','끄아아악','아파']);
 seeded.entries=seeded.entries.filter(x=>x.source!=='グッ');
 const payload=names.dictionary(seeded);
-assert.deepEqual(Array.from(payload.interjections,x=>x.source),['ウッ','ゲベ','ンゲ','グゲ','ウギィッ','グゲェェーッ']);
-assert(!payload.entries.some(x=>x.kind==='interjection'));
+assert.deepEqual(Array.from(payload.interjections,x=>x.source),['ウッ','ゲベ','ンゲ','グゲ','ウギィッ','グゲェェーッ','いって','ナメんな']);
+assert(!payload.entries.some(x=>names.dialogueKind(x.kind)));
+assert.equal(payload.interjections.find(x=>x.source==='ナメんな').kind,'command');
+const oldCommand={...fixture,version:2,interjectionDefaults:3,entries:[{id:'interjection:ナメんな',kind:'interjection',source:'ナメんな',translation:'우습게 보지 마'}]};
+const classified=names.validate(oldCommand);assert.equal(classified.entries.length,1);assert.equal(classified.entries[0].kind,'command');assert.equal(classified.entries[0].translation,'우습게 보지 마');
+assert.equal(names.validate({...classified,entries:[]}).entries.length,0);
+assert.equal(names.validate({...classified,entries:[{...classified.entries[0],kind:'interjection'}]}).entries[0].kind,'interjection');
 assert.equal(names.entries({target:'English',entries:[]}).length,0);
+const previous={...fixture,version:2,interjectionDefaults:1,entries:[{kind:'interjection',source:'グッ',translation:'힘줘'}]};
+const migratedDefaults=names.validate(previous);
+assert.deepEqual(Array.from(migratedDefaults.entries,r=>[r.source,r.translation]),[['グッ','힘줘'],['いって','아파'],['ナメんな','얕보지 마']]);
+assert.equal(migratedDefaults.interjectionDefaults,names.interjectionDefaultsVersion);
+assert(!names.dictionary({...migratedDefaults,entries:[]}).interjections.length);
+const override={...previous,entries:[{kind:'interjection',source:'いって',translation:'아야'}]};
+assert.deepEqual(Array.from(names.dictionary(override).interjections,r=>r.translation),['아야','얕보지 마']);
+const customThreat={...previous,interjectionDefaults:2,entries:[{kind:'term',source:'ナメんな',translation:'우습게 보지 마'}]};
+assert.deepEqual(Array.from(names.validate(customThreat).entries,r=>[r.source,r.translation]),[['ナメんな','우습게 보지 마']]);
 console.log('PASS interjection defaults, work precedence, persistent removal and target isolation');

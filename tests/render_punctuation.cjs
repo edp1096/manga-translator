@@ -1,14 +1,45 @@
-const path=require('path'),{chromium}=require(process.env.MANGA_PLAYWRIGHT||'playwright');
-(async()=>{const browser=await chromium.launch({channel:process.env.MANGA_BROWSER_CHANNEL||'chromium',headless:true});try{const page=await browser.newPage();await page.addScriptTag({path:path.resolve(__dirname,'../extension/render.js')});const report=await page.evaluate(()=>{
- const check=(x,m)=>{if(!x)throw Error(m)},row={id:1,type:'text',mode:'replace',text:'...',translation:'...',bbox:[100,100,128,214],box:[100,100,140,214],detectorConfidence:.55,fontSize:20},result={width:480,height:640,regions:[row]};
- row.punctuationMismatch={version:1,method:'non-dot-connected-strokes',id:1,sourceText:'...',sourceBox:[100,100,128,214],sourceConfidence:.55,imageWidth:480,imageHeight:640,evidence:[80,128,176].map(threshold=>({threshold,totalInk:1000,componentInk:800,componentBox:[105,104,120,209]}))};
- const before=JSON.stringify(result),shown=MangaRender.presentation(result,'auto',null);
- check(shown.regions[0].mode==='tooltip','Mismatch was overwritten');check(JSON.stringify(result)===before,'Source mutated');check(JSON.stringify(MangaRender.editedBase(shown,result))===before,'Automatic guard leaked into edit');
- let cases=1;for(const change of ['manual','layoutOverride','displayOverride','sourceText','sourceBox','confidence','imageSize','evidence','id','method','normalDots']){
-  const r=structuredClone(result),x=r.regions[0],p=x.punctuationMismatch;
-  if(['manual','layoutOverride','displayOverride'].includes(change))x[change]=true;
-  else if(change==='sourceText')x.text='Corrected';else if(change==='sourceBox')p.sourceBox[0]++;else if(change==='confidence')p.sourceConfidence=.9;else if(change==='imageSize')p.imageWidth++;
-  else if(change==='evidence')p.evidence[0].threshold=79;else if(change==='id')p.id=2;else if(change==='method')p.method='unknown';else p.evidence.forEach(e=>e.componentBox=[105,104,115,114]);
-  check(MangaRender.presentation(r,'auto',null).regions[0].mode==='replace','Invalid or overridden evidence applied: '+change);cases++;
- }
- return{cases,originalRetained:true,explicitEditsPreserved:true};});console.log(JSON.stringify({ok:true,browser:browser.version(),...report}));}finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1});
+const path=require('node:path');
+const {chromium}=require(process.env.MANGA_PLAYWRIGHT||'playwright');
+(async()=>{
+ const browser=await chromium.launch({channel:process.env.MANGA_BROWSER_CHANNEL||'chromium',headless:true});
+ try{
+  const page=await browser.newPage();
+  for(const file of ['polygon.js','render.js'])await page.addScriptTag({path:path.resolve(__dirname,'../extension',file)});
+  await page.evaluate(async()=>{
+   const check=(value,message)=>{if(!value)throw Error(message);};
+   const width=160,height=100,box=[80,20,100,60];
+   const row={id:1,type:'text',mode:'replace',text:'？！',translation:'어떻게?!',bbox:box,box:[62,8,125,70],fontSize:16};
+   const result={width,height,regions:[row]};
+   for(const text of ['??',' ? ! ','！？','⁉','…','⋯','「！」','。']){
+    for(const mode of ['replace','white','tooltip','restore']){
+     const source={...result,regions:[{...row,text,mode}]};
+     for(const light of [false,true]){
+      const shown=MangaRender.presentation(source,'white',null,'restore',null,light,true);
+      check(!shown.regions.length&&!MangaRender.tooltipRegions(shown).length,'Visible '+text+' in '+mode);
+      check(shown.preservedRegions.length===1&&MangaRender.prepare(shown)===shown,'Duplicate protection');
+      check(source.regions.length===1&&!source.preservedRegions,'Source modified');
+     }
+    }
+   }
+   for(const text of ['',' ','어?!','3!','あ…','ー','A?'])check(!MangaRender.originalPunctuation({...row,text}),'Lost text '+text);
+   for(const flag of ['manual','textEdited','layoutOverride','displayOverride','manualRecognition'])
+    check(!MangaRender.originalPunctuation({...row,[flag]:true}),'Lost explicit edit '+flag);
+   check(MangaRender.originalPunctuation({...row,automaticForced:true,layoutOverride:true,displayOverride:true}),'Old forced restoration visible');
+   check(MangaRender.prepare({...result,regions:[{...row,punctuationMismatch:{version:1}}]}).regions.length===0,'Legacy fallback visible');
+
+   const source=document.createElement('canvas');source.width=width;source.height=height;
+   const c=source.getContext('2d');c.fillStyle='white';c.fillRect(0,0,width,height);c.fillStyle='black';c.fillRect(80,20,20,40);
+   const clean=document.createElement('canvas');clean.width=width;clean.height=height;const g=clean.getContext('2d');g.fillStyle='white';g.fillRect(0,0,width,height);
+   const target=document.createElement('canvas');
+   const pixels=()=>target.getContext('2d').getImageData(80,20,20,40).data;
+   await MangaRender.render(target,result,source.toDataURL(),clean.toDataURL());check(pixels().every((v,i)=>v===(i%4===3?255:0)),'Source pixels changed');
+   const peer={...row,id:2,text:'待って!',translation:'기다려!',bbox:[50,10,96,65],box:[1,4,65,65]};
+   const mixed={...result,regions:[peer,row]};
+   await MangaRender.render(target,mixed,source.toDataURL(),clean.toDataURL());check(pixels().every((v,i)=>v===(i%4===3?255:0)),'Neighbor erased punctuation');
+   check(MangaRender.prepare(mixed).regions[0].translation==='기다려!','Lost adjacent dialogue');
+   const manual={...peer,manual:true,displayOverride:true,mode:'white',whiteScope:'box',bbox:box,box:[74,15,110,65],translation:'A'};
+   await MangaRender.render(target,{...result,regions:[row,manual]},source.toDataURL(),clean.toDataURL());check(pixels().some((v,i)=>i%4!==3&&v===255),'Explicit manual overlay blocked');
+  });
+  console.log('PASS punctuation-only original pixels, overlapping cleanup, all display modes, edit guards and mixed dialogue');
+ }finally{await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

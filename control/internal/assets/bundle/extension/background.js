@@ -369,6 +369,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         return (await api('/api/jobs',{method:'POST',body:form})).json();
       }
       case 'status':return (await api(`/api/jobs/${msg.id}`)).json();
+      case 'exposure':return (await api('/api/jobs/'+encodeURIComponent(msg.id)+'/exposure',{method:'POST',timeout:180000})).json();
       case 'bubbles':try{return await(await MangaLibrary.request('/bubbles/'+msg.id)).json();}catch{return (await api(`/api/jobs/${msg.id}/bubbles`,{method:'POST'})).json();}
       case 'recognizeRegion':{
         if(!/^[0-9a-f-]+$/.test(msg.id))throw Error('잘못된 작업 ID입니다.');

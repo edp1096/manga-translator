@@ -2,6 +2,18 @@
 #include "ocr_boundary.hpp"
 
 namespace ocr_punctuation {
+// Common standalone reaction marks have no words to translate. The raw OCR
+// and detector geometry remain available for guarding neighbouring dialogue.
+inline bool reaction_only(const std::string& text){
+ static const std::u32string marks=U"!?.:;,'\"-()[]{}！？．，：；、。・･…⋯‥⁇⁈⁉‼‽¿¡「」『』“”‘’（）【】―—〜～";
+ bool found=false;
+ for(uint32_t c:codepoints(text)){
+  if(c==0x20||c==0x3000||(c>=9&&c<=13)||c==0xa0||(c>=0x2000&&c<=0x200a))continue;
+  if(marks.find(static_cast<char32_t>(c))==std::u32string::npos)return false;
+  found=true;
+ }
+ return found;
+}
 inline json stroke(const PageImage& image,Box box,int threshold){
  const auto outer=expand_box(box,24,image.width,image.height);const int w=outer[2]-outer[0],h=outer[3]-outer[1];
  std::vector<uint8_t> dark(size_t(w)*h),seen(dark.size());

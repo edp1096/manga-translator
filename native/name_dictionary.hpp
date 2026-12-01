@@ -55,7 +55,9 @@ inline json checked_dictionary(const json& input,const std::string& language){
   for(const auto& item:sounds){
    const auto source=name_string(item,"source"),translation=name_string(item,"translation");
    register_mapping(source,translation);
-   saved["interjections"].push_back({{"source",source},{"translation",translation}});
+   json term={{"source",source},{"translation",translation}};
+   if(item.value("kind",std::string{})=="command")term["kind"]="command";
+   saved["interjections"].push_back(std::move(term));
   }
  }
  if(input.contains("honorifics")){
@@ -141,12 +143,31 @@ inline bool name_boundaries(const std::string& text,size_t position,const std::s
  return !same_name_word(name_codepoint(term,last),name_codepoint(text,position+term.size()));
 }
 inline bool name_space(uint32_t c){return (c>=9&&c<=13)||c==32||c==0x85||c==0xa0||c==0x1680||(c>=0x2000&&c<=0x200a)||c==0x2028||c==0x2029||c==0x202f||c==0x205f||c==0x3000;}
-// A voiced reaction occupies the whole dialogue region. Retain the author's punctuation.
+inline bool dialogue_region(const json& row){
+ const auto proof=row.find("textVerification");
+ return row.value("type",std::string{})=="text"||(proof!=row.end()&&proof->is_object()&&proof->value("role",std::string{})=="DIALOGUE");
+}
+// Commands can occur inside an utterance. Keep their registered senses separate
+// from required names so the model can inflect them or choose a literal reading.
+inline json command_glosses(const json& row,const json& dictionary){
+ json hits=json::array();const auto terms=dictionary.find("interjections");
+ if(terms==dictionary.end()||!dialogue_region(row))return hits;
+ const auto& text=row.at("text").get_ref<const std::string&>();
+ for(const auto& term:*terms){
+  if(term.value("kind",std::string{})!="command")continue;
+  const auto& source=term.at("source").get_ref<const std::string&>();
+  if(source.empty())continue;
+  for(auto at=text.find(source);at!=std::string::npos;at=text.find(source,at+source.size())){
+   if(name_boundaries(text,at,source)){hits.push_back({{"original",source},{"meaning",term.at("translation")}});break;}
+  }
+ }
+ return hits;
+}
+// A standalone reaction or command retains the original punctuation.
 inline std::string interjection_translation(const json& row,const json& dictionary){
  const auto terms=dictionary.find("interjections");
  if(terms==dictionary.end()||terms->empty())return {};
- const auto proof=row.find("textVerification");
- if(row.value("type",std::string{})!="text"&&(proof==row.end()||!proof->is_object()||proof->value("role",std::string{})!="DIALOGUE"))return {};
+ if(!dialogue_region(row))return {};
  const auto& text=row.at("text").get_ref<const std::string&>();
  auto surrounding=[](uint32_t c){return name_space(c)||c=='!'||c=='?'||c=='.'||c==','||c==0x2025||c==0x2026||
   c==0xff01||c==0xff1f||c==0x3001||c==0x3002||(c>=0x300c&&c<=0x300f);};

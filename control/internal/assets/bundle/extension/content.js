@@ -11,7 +11,14 @@ let pageCache=null,exportPosition=null,pendingFontPreferences;
 const overlayInstance=crypto.randomUUID();
 let tooltipClipSequence=0;
 let entries=[],running=false,stopped=false,showOriginal=false,message='이미지를 탐지하세요.',scannedURL=pageIdentity();
-let editOpening=false;
+let editOpening=false,coverScanning=false,coverMode='off',coverIdentity;
+const coverKey=identity=>'cover-mode:'+identity;
+function normalizedCover(mode){return ['chest','body','manual'].includes(mode)?mode:'off';}
+function setCover(mode){
+ mode=normalizedCover(mode);if(coverMode===mode)return;const previous=coverMode;coverMode=mode;if(coverScanning&&!['chest','body'].includes(mode))stopped=true;
+ for(const e of entries)if(e.original&&e.cleaned&&e.result&&(MangaRender.exposureBoxes(e.result,previous).length||MangaRender.exposureBoxes(e.result,mode).length))overlay(e).catch(error=>status(error.message));
+}
+chrome.storage?.onChanged?.addListener((changes,area)=>{const change=changes[coverKey(pageIdentity())];if(area==='local'&&change)setCover(change.newValue);});
 let forceTooltipRestoration=false;
 let lightweightDisplay=false,displayMode='auto',outsideTextMode='tooltip',displayRevision=0,displayBusy=false,displayMessage='',displayPaused=false,displayTask=null,displayTimer=0,exporting=false,pendingDisplayMode;
 let nameMessage='',nameBusy=false;
@@ -141,7 +148,7 @@ function currentPageKey(){
  }
  return best;
 }
-function snapshot(){return {contextCount:contextSuggestions.filter(p=>p.identity===pageIdentity()).length,message,running,editing:editOpening||entries.some(e=>e.applyingEdit),nameMessage,nameBusy,displayMode,outsideTextMode,lightweightDisplay,forceTooltipRestoration,displayBusy:displayBusy||!!displayTask,displayMessage,displayPaused,forceFailures:forceTooltipRestoration&&!lightweightDisplay?entries.reduce((n,e)=>n+(e.forceFailed||0),0):0,pageURL:location.href,pageIdentity:pageIdentity(),reader:reader?.name,items:entries.map(e=>({key:e.key,index:e.index,sourceURL:e.sourceURL||urlOf(e.img),state:e.state,done:!!e.result&&(!e.result.manualDraft||e.result.regions.some(r=>r.translation?.trim())),error:e.error,preview:e.readerPage?(e.readerPreview||MangaReaders.placeholder(e.index)):(e.sourceURL||urlOf(e.img)),title:e.title||e.img?.alt||`이미지 ${e.index+1}`,sourceWarnings:e.result?.ocrWarnings||[],width:e.readerWidth||e.img?.naturalWidth||e.img?.width||0,height:e.readerHeight||e.img?.naturalHeight||e.img?.height||0}))};}
+function snapshot(){return {coverMode,contextCount:contextSuggestions.filter(p=>p.identity===pageIdentity()).length,message,running,editing:editOpening||entries.some(e=>e.applyingEdit),nameMessage,nameBusy,displayMode,outsideTextMode,lightweightDisplay,forceTooltipRestoration,displayBusy:displayBusy||!!displayTask,displayMessage,displayPaused,forceFailures:forceTooltipRestoration&&!lightweightDisplay?entries.reduce((n,e)=>n+(e.forceFailed||0),0):0,pageURL:location.href,pageIdentity:pageIdentity(),reader:reader?.name,items:entries.map(e=>({key:e.key,index:e.index,sourceURL:e.sourceURL||urlOf(e.img),state:e.state,done:!!e.result&&(!e.result.manualDraft||e.result.regions.some(r=>r.translation?.trim())),error:e.error,preview:e.readerPage?(e.readerPreview||MangaReaders.placeholder(e.index)):(e.sourceURL||urlOf(e.img)),title:e.title||e.img?.alt||`이미지 ${e.index+1}`,sourceWarnings:e.result?.ocrWarnings||[],width:e.readerWidth||e.img?.naturalWidth||e.img?.width||0,height:e.readerHeight||e.img?.naturalHeight||e.img?.height||0}))};}
 function readerScan(options={}){
  const previous=new Map(entries.map(e=>[e.sourceURL,e]));
  const next=reader.pages().map(page=>{
@@ -159,6 +166,8 @@ async function scan(options={}){
  if(editOpening||entries.some(e=>e.applyingEdit))return snapshot();
  if(running&&!options.loading)return snapshot();
  const samePage=scannedURL===pageIdentity();scannedURL=pageIdentity();if(!samePage){pageCache=null;for(const e of entries){e.overlay?.remove();e.resizeObserver?.disconnect();}entries=[];reader=globalThis.MangaReaders?.create({fetchImage:url=>rpc({type:'fetchImage',url}),metadata:command=>rpc({type:'readerMetadata',command}),capture:captureReader,onWait:text=>status(text),cancelled:()=>running&&stopped})||null;}
+ const identity=pageIdentity();
+ if(coverIdentity!==identity){const key=coverKey(identity),value=await chrome.storage?.local?.get?.(key)||{};if(pageIdentity()!==identity)return snapshot();coverIdentity=identity;setCover(value[key]);}
  const settings=options.settings||await rpc({type:'settings'});
  const fontPolicyChanged=applyFontPreferences(settings);
  setDisplayModes(settings.displayMode,settings.outsideTextMode,!!fontPolicyChanged,settings.lightweightDisplay,settings.forceTooltipRestoration);
@@ -191,7 +200,7 @@ async function scan(options={}){
  entries.forEach((e,index)=>{e.index=index;place(e);if(e.cachedRestore&&!e.restoring&&Date.now()>=(e.restoreRetryAt||0))restoreEntry(e);});
  queueDisplay();status(`${entries.length}장 불러옴 · 번역할 이미지를 선택하세요.`);return snapshot();
 }
-async function preload(){
+async function preload(checkEnd=false){
  if(reader)return preloadReader();
  if(running)return;running=true;stopped=false;
  const startX=scrollX,initialURL=pageIdentity();
@@ -212,6 +221,7 @@ async function preload(){
    const after=Math.max(document.documentElement.scrollHeight,document.body.scrollHeight)-innerHeight;
    if(scrollY>=after-5){bottomHits++;await sleep(700);if(bottomHits>=2)break;}else bottomHits=0;
   }
+  if(checkEnd&&!stopped&&pageIdentity()===initialURL&&bottomHits<2)throw Error('목록 끝을 확인하지 못했습니다. 페이지를 더 불러온 뒤 다시 검사하세요.');
  }finally{
   document.documentElement.style.scrollBehavior=scrollStyle;running=false;
   await scan({append:pageIdentity()===initialURL,settings});
@@ -290,7 +300,7 @@ async function repairDialogue(entry,fresh=false){
  const job=entry.job,identity=pageIdentity();
  const current=before=>entry.job===job&&entry.result===before&&entries.includes(entry)&&pageIdentity()===identity&&!entry.applyingEdit;
  const before=entry.result,suspects=suspectDialogue(before);
- const eligible=before.regions.filter(row=>!row.manual&&!row.textEdited&&!row.manualRecognition);
+ const eligible=before.regions.filter(row=>!MangaRender.originalPunctuation(row)&&!row.manual&&!row.textEdited&&!row.manualRecognition);
  const duplicates=eligible.filter(row=>suspects.has(row.id)&&
   !(row.duplicateReview?.source===row.text&&row.duplicateReview.translation===row.translation));
  const priority=eligible.filter(senseReviewCandidate);
@@ -339,6 +349,46 @@ function pendingTranslationState(result){
  return count?`부분 번역 · 미번역 ${count}곳`:'';
 }
 const draftState=result=>result.regions.length?`직접 편집 · ${result.regions.length}개 영역`:'미번역 · 편집 준비됨';
+async function createPageDraft(e,identity){
+   const data=await readImage(e);
+   if(identity!==pageIdentity()||!entries.includes(e))throw Error('페이지가 바뀌었습니다. 목록을 새로고침하세요.');
+   const draft=await rpc({type:'createDraft',data,sourceURL:e.sourceURL||urlOf(e.img),page:e.index+1});
+   if(!draft.id||!draft.result?.manualDraft||!Array.isArray(draft.result.regions)||draft.result.regions.length)throw Error('빈 편집 작업 응답이 올바르지 않습니다. 관리 앱을 최신 빌드로 실행하세요.');
+   const [original,cleaned]=await Promise.all(['original.png','cleaned.png'].map(name=>rpc({type:'asset',id:draft.id,name})));
+   if(identity!==pageIdentity()||!entries.includes(e))throw Error('페이지가 바뀌었습니다. 목록을 새로고침하세요.');
+   Object.assign(e,{job:draft.id,result:draft.result,original,cleaned,error:null,bubbles:undefined,restoration:undefined,restored:undefined});
+   e.state=draftState(e.result);await remember(e);
+}
+async function inspectChapter(){
+ if(running||exporting||editOpening||displayBusy||entries.some(e=>e.applyingEdit))throw Error('진행 중인 작업이 끝난 뒤 검사하세요.');
+ if(!['chest','body'].includes(coverMode))throw Error('이 회차의 가림 범위를 고르세요.');
+ const identity=pageIdentity();if(identity!==scannedURL||!entries.length)await scan();
+ if(identity!==scannedURL||identity!==pageIdentity()||!entries.length)throw Error('페이지 목록을 먼저 새로고침하세요.');
+ stopped=false;const position=reader?.position(),scroll=[scrollX,scrollY];
+ if(!reader){try{await preload(true);}finally{if(identity===pageIdentity())scrollTo({left:scroll[0],top:scroll[1],behavior:'instant'});}}
+ if(stopped||pageIdentity()!==identity)return;
+ const pages=entries.slice();running=true;stopped=false;let done=0,masked=0;
+ try{
+  for(const e of pages){
+   if(stopped||identity!==pageIdentity()||!entries.includes(e))break;
+   status('노출 가림 검사 · '+(done+1)+'/'+pages.length+'장');
+   if(e.restoring)await cachedRestoreQueue;else if(e.cachedRestore)await restoreEntry(e);
+   if(!e.result)await createPageDraft(e,identity);
+   const job=e.job,result=e.result;
+   if(result.exposure?.version!==1){
+    const data=await rpc({type:'exposure',id:job});
+    if(identity!==pageIdentity()||!entries.includes(e)||e.result!==result||e.job!==job)break;
+    if(data?.version!==1||data.width!==result.width||data.height!==result.height||!Array.isArray(data.chest)||!Array.isArray(data.body))throw Error('가림 영역 응답이 잘못되었습니다.');
+    result.exposure=data;e.presentationBase=null;
+    try{await remember(e,true);}catch(error){delete result.exposure;throw error;}
+   }
+   if(MangaRender.exposureBoxes(result,coverMode).length)masked++;
+   if(e.original&&e.cleaned)await overlay(e);done++;
+  }
+  if(identity===pageIdentity())status('이 회차 검사 '+(done===pages.length?'완료':'중지')+' · '+done+'/'+pages.length+'장 · 가림 '+masked+'장');
+ }catch(error){status('이 회차 검사 중단 · '+(done+1)+'페이지 · '+error.message);}
+ finally{running=false;if(reader&&position!=null&&identity===pageIdentity())await reader.restore(position);queueDisplay();}
+}
 async function openEditor(key){
  if(editOpening)throw Error('편집 화면을 준비하고 있습니다.');
  if(running||exporting||nameBusy)throw Error('진행 중인 작업이 끝난 뒤 편집하세요.');
@@ -349,16 +399,9 @@ async function openEditor(key){
  try{
   if(!e.result){
    e.state='편집용 원본 준비';status(`${e.index+1}번 ${e.state}`);
-   const data=await readImage(e);
-   if(identity!==pageIdentity()||!entries.includes(e))throw Error('페이지가 바뀌었습니다. 목록을 새로고침하세요.');
-   const draft=await rpc({type:'createDraft',data,sourceURL:e.sourceURL||urlOf(e.img),page:e.index+1});
-   if(!draft.id||!draft.result?.manualDraft||!Array.isArray(draft.result.regions)||draft.result.regions.length)throw Error('빈 편집 작업 응답이 올바르지 않습니다. 관리 앱을 최신 빌드로 실행하세요.');
-   const [original,cleaned]=await Promise.all(['original.png','cleaned.png'].map(name=>rpc({type:'asset',id:draft.id,name})));
-   if(identity!==pageIdentity()||!entries.includes(e))throw Error('페이지가 바뀌었습니다. 목록을 새로고침하세요.');
-   Object.assign(e,{job:draft.id,result:draft.result,original,cleaned,error:null,bubbles:undefined,restoration:undefined,restored:undefined});
-   e.state=draftState(e.result);remember(e);
+   await createPageDraft(e,identity);
   }
-  await rpc({type:'edit',id:e.job,key:e.key,displayMode:lightweightDisplay?'auto':displayMode,outsideTextMode:lightweightDisplay?'tooltip':outsideTextMode,forceTooltipRestoration,lightweightDisplay});
+  await rpc({type:'edit',id:e.job,key:e.key,coverMode,displayMode:lightweightDisplay?'auto':displayMode,outsideTextMode:lightweightDisplay?'tooltip':outsideTextMode,forceTooltipRestoration,lightweightDisplay});
  }catch(error){if(!e.result)e.state=priorState;throw error;}
  finally{editOpening=false;queueDisplay();}
 }
@@ -413,6 +456,7 @@ async function capture(img){
  try{await clone.decode();await sleep(200);const rect=clone.getBoundingClientRect();const shot=await MangaRender.image(await rpc({type:'capture'}));const ratio=shot.width/innerWidth;const c=document.createElement('canvas');c.width=Math.round(rect.width*ratio);c.height=Math.round(rect.height*ratio);c.getContext('2d').drawImage(shot,rect.x*ratio,rect.y*ratio,c.width,c.height,0,0,c.width,c.height);return c.toDataURL('image/png');}
  finally{cover.remove();}
 }
+const hasCover=e=>coverMode!=='off'&&e.result&&MangaRender.exposureBoxes(e.result,coverMode).length>0;
 function place(e){
  if(!e.overlay)return;
  if(e.readerPage){
@@ -422,9 +466,9 @@ function place(e){
   const r=reader.bounds?.(e.readerPage)||node.getBoundingClientRect(),anchor=node.parentElement,ar=anchor.getBoundingClientRect();if(!r.width||!r.height||!ar.width||!ar.height){e.overlay.style.display='none';return;}
   if(getComputedStyle(anchor).position==='static')anchor.style.position='relative';if(e.overlay.parentElement!==anchor)anchor.append(e.overlay);
   const sx=ar.width/(anchor.offsetWidth||ar.width),sy=ar.height/(anchor.offsetHeight||ar.height);
-  Object.assign(e.overlay.style,{left:(r.left-ar.left)/sx+'px',top:(r.top-ar.top)/sy+'px',width:r.width/sx+'px',height:r.height/sy+'px',display:showOriginal?'none':'block',pointerEvents:'none'});return;
+  Object.assign(e.overlay.style,{left:(r.left-ar.left)/sx+'px',top:(r.top-ar.top)/sy+'px',width:r.width/sx+'px',height:r.height/sy+'px',display:showOriginal&&!hasCover(e)?'none':'block',pointerEvents:'none'});return;
  }
- const r=e.img.getBoundingClientRect();Object.assign(e.overlay.style,{left:`${r.left+scrollX}px`,top:`${r.top+scrollY}px`,width:`${r.width}px`,height:`${r.height}px`,display:showOriginal||r.width===0||(e.sourceURL&&urlOf(e.img)!==e.sourceURL)?'none':'block'});
+ const r=e.img.getBoundingClientRect();Object.assign(e.overlay.style,{left:`${r.left+scrollX}px`,top:`${r.top+scrollY}px`,width:`${r.width}px`,height:`${r.height}px`,display:showOriginal&&!hasCover(e)||r.width===0||(e.sourceURL&&urlOf(e.img)!==e.sourceURL)?'none':'block'});
 }
 
 async function overlay(e){
@@ -438,7 +482,8 @@ async function overlay(e){
  const cleaned=e.cleaned||await rpc({type:'asset',id:job,name:'cleaned.png'});
  if(e.renderEpoch!==epoch||e.job!==job||e.result!==result||displayRevision!==revision)return;
  const canvas=document.createElement('canvas');
- try{await MangaRender.render(canvas,shown,original,cleaned,e.restored);
+ try{if(showOriginal&&hasCover(e)){canvas.width=result.width;canvas.height=result.height;const ctx=canvas.getContext('2d');ctx.drawImage(await MangaRender.image(original),0,0);MangaRender.paintExposure(ctx,result,coverMode);}
+ else await MangaRender.render(canvas,shown,original,cleaned,e.restored,coverMode);
  if(e.renderEpoch!==epoch||e.job!==job||e.result!==result||displayRevision!==revision)return;
  e.original=original;e.cleaned=cleaned;if(fontChanged)remember(e);
  if(!e.overlay){e.overlay=document.createElement('div');e.overlay.dataset.mangaTranslatorOverlay=overlayInstance;e.overlay.style.cssText='position:absolute;z-index:999;pointer-events:auto;display:none';e.canvas=document.createElement('canvas');e.canvas.style.cssText='display:block;width:100%;height:100%';e.overlay.append(e.canvas);document.body.append(e.overlay);e.resizeObserver=new ResizeObserver(()=>place(e));if(e.img)e.resizeObserver.observe(e.img);}
@@ -449,7 +494,7 @@ async function overlay(e){
  e.overlay.querySelectorAll('[data-tip],[data-manga-tooltip-geometry]').forEach(n=>n.remove());
  const svgNS='http://www.w3.org/2000/svg',tooltipGeometry=document.createElementNS(svgNS,'svg');
  tooltipGeometry.dataset.mangaTooltipGeometry='';tooltipGeometry.setAttribute('aria-hidden','true');tooltipGeometry.style.cssText='position:absolute;width:0;height:0;pointer-events:none';
- const tooltipRegions=MangaRender.tooltipRegions(shown);
+ const tooltipRegions=showOriginal&&hasCover(e)?[]:MangaRender.tooltipRegions(shown);
  const tooltipArea=region=>(region.bbox[2]-region.bbox[0])*(region.bbox[3]-region.bbox[1]);
  tooltipRegions.sort((left,right)=>tooltipArea(right)-tooltipArea(left));
  for(const r of tooltipRegions){
@@ -586,6 +631,10 @@ async function run(keys){
       if(response.status==='done'){
        const [original,cleaned]=await Promise.all(['original.png','cleaned.png'].map(name=>rpc({type:'asset',id:e.pendingJob,name})));
        if(!active()){stopped=true;break;}
+       if(e.original===original&&e.result){
+        if(e.result.exposure)response.result.exposure=e.result.exposure;
+        if(e.result.coverEdits)response.result.coverEdits=e.result.coverEdits;
+       }
        Object.assign(e,{job:e.pendingJob,result:response.result,original,cleaned,bubbles:undefined,restoration:undefined,restored:undefined});
        await repairDialogue(e,true);
        if(!active()){stopped=true;break;}
@@ -637,6 +686,11 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
    if(m.action==='scan'||(m.action==='status'&&!running&&!entries.length))await scan();
    if(m.action==='status'&&!running)for(const e of entries)if(e.cachedRestore&&!e.restoring&&Date.now()>=(e.restoreRetryAt||0))restoreEntry(e);
    if(m.action==='status')queueDisplay();
+   if(m.action==='coverMode'){
+    if(running||exporting)throw Error('진행 중인 작업이 끝난 뒤 바꾸세요.');
+    const mode=normalizedCover(m.mode);await chrome.storage.local.set({[coverKey(pageIdentity())]:mode});setCover(mode);
+   }
+   if(m.action==='coverScan'&&!coverScanning){coverScanning=true;inspectChapter().catch(error=>status(error.message)).finally(()=>{coverScanning=false;});}
    if(m.action==='displayMode'){
     if(exporting)throw Error('저장이 끝난 뒤 표시 방식을 바꾸세요.');
     const mode=await rpc({type:'displayMode',mode:m.mode});setDisplayMode(mode);queueDisplay();
@@ -664,7 +718,7 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
    if(m.action==='preload')preload().catch(e=>status(e.message));
    if(m.action==='run'){displayPaused=false;run(m.keys||[]).catch(e=>status(e.message));}
    if(m.action==='stop'){stopped=true;displayPaused=true;clearTimeout(displayTimer);displayMessage='표시 적용 중지 · 다시 적용으로 계속';status('중지 요청됨 · 현재 서버 작업은 보존합니다.');}
-   if(m.action==='toggle'){showOriginal=!showOriginal;entries.forEach(place);}
+   if(m.action==='toggle'){showOriginal=!showOriginal;for(const e of entries){if(hasCover(e)&&e.original&&e.cleaned)overlay(e).catch(error=>status(error.message));else place(e);}}
    if(m.action==='locate'){
     const e=entries.find(e=>e.key===m.key)||entries.find(e=>!e.readerPage&&m.sourceURL&&urlOf(e.img)===m.sourceURL);
     if(!e)throw Error('해당 이미지를 찾지 못했습니다. 새로고침을 눌러주세요.');
@@ -681,10 +735,10 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
     if(running)throw Error('작업이 끝난 뒤 저장하세요.');
     const e=entries.find(e=>e.key===m.key);if(!e)throw Error('목록의 이미지를 찾지 못했습니다.');
     const original=e.original||await readImage(e,false);let data=original,kind='original',warning='';
-    if(!e.error&&e.result?.regions.length){try{
+    if(e.result&&(!e.error&&e.result.regions.length||MangaRender.exposureBoxes(e.result,coverMode).length)){try{
      const cleaned=e.cleaned||await rpc({type:'asset',id:e.job,name:'cleaned.png'});
-     await globalThis.MangaFonts?.ensure(e.result,lightweightDisplay);const canvas=document.createElement('canvas');await MangaRender.render(canvas,presentation(e),original,cleaned,e.restored);data=canvas.toDataURL('image/png');kind='translated';
-    }catch(error){warning='번역 이미지 렌더링 실패 · 원본 저장: '+error.message;}}
+     await globalThis.MangaFonts?.ensure(e.result,lightweightDisplay);const canvas=document.createElement('canvas');await MangaRender.render(canvas,presentation(e),original,cleaned,e.restored,coverMode);data=canvas.toDataURL('image/png');kind='translated';
+    }catch(error){if(MangaRender.exposureBoxes(e.result,coverMode).length)throw error;warning='번역 이미지 렌더링 실패 · 원본 저장: '+error.message;}}
     return {data,kind,warning,state:e.state};
    }
    if(m.action==='edit')await openEditor(m.key);
@@ -696,7 +750,7 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
  if(m.type==='getEditState'){
   const e=entries.find(e=>e.key===m.key&&e.job===m.id);
   if(!e?.result||e.applyingEdit||pageIdentity()!==scannedURL){reply({error:'원본 페이지 연결이 변경되었거나 편집을 적용 중입니다.'});return;}
-  reply({pageURL:location.href,result:presentation(e),baseResult:e.result,geometry:e.bubbles,restoration:e.restoration,displayMode:lightweightDisplay?'auto':displayMode,outsideTextMode:lightweightDisplay?'tooltip':outsideTextMode,forceTooltipRestoration,lightweightDisplay});return;
+  reply({coverMode,pageURL:location.href,result:presentation(e),baseResult:e.result,geometry:e.bubbles,restoration:e.restoration,displayMode:lightweightDisplay?'auto':displayMode,outsideTextMode:lightweightDisplay?'tooltip':outsideTextMode,forceTooltipRestoration,lightweightDisplay});return;
  }
  if(m.type==='applyEdited'){
   const e=entries.find(e=>e.key===m.key);

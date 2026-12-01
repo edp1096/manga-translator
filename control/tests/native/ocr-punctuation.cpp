@@ -1,6 +1,9 @@
 #include "../../../native/ocr_punctuation.hpp"
 #include <cassert>
-int main(){PageImage image{480,640,std::vector<uint8_t>(480*640*3,255)};Box box{100,100,128,214};Region region{0,0,.55f,box,{},0};json row={{"id",1},{"type","text"},{"text","..."},{"bbox",box},{"detectorConfidence",.55}};
+int main(){
+ for(const char* text:{"?","??"," ? ! ","！？","⁉","…","⋯","「？！」","　!!"})assert(ocr_punctuation::reaction_only(text));
+ for(const char* text:{"","　","え?!","뭐?!","42!","ー","A?"})assert(!ocr_punctuation::reaction_only(text));
+ PageImage image{480,640,std::vector<uint8_t>(480*640*3,255)};Box box{100,100,128,214};Region region{0,0,.55f,box,{},0};json row={{"id",1},{"type","text"},{"text","..."},{"bbox",box},{"detectorConfidence",.55}};
  auto black=[&](int x0,int y0,int x1,int y1){for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++)for(int c=0;c<3;c++)image.rgb[(y*480+x)*3+c]=0;};
  black(105,104,120,209);auto p=ocr_punctuation::proof(image,row,{region});assert(!p.is_null());size_t tests=1;
  auto tagged=row;tagged["punctuationMismatch"]=p;assert(ocr_punctuation::matches(tagged,480,640));tests++;

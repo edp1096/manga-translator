@@ -14,14 +14,19 @@ async function submit(target,expected){stored.target=target;const response=await
 (async()=>{
  for(const language of ['Korean','English','Chinese','Japanese']){
   const req=await submit(language,null);
-  assert.deepEqual(req.dictionary?.interjections?.map(r=>r.translation)||[],language==='Korean'?['우웃','치잇','크윽','커헉','끄윽','끄억','으아악','끄아아악']:[]);
+  assert.deepEqual(req.dictionary?.interjections?.map(r=>r.translation)||[],language==='Korean'?['우웃','치잇','크윽','커헉','끄윽','끄억','으아악','끄아아악','아파','얕보지 마']:[]);
  }
  stored.nameWorks=[{...legacy,scopes:['https://reader.test/other']}];await submit('Korean',null);
  stored.nameWorks=[legacy];const migrated=await submit('Korean','legacy');assert.equal(migrated.dictionary.entries[0].translation,'사사키 티롤');await submit('English',null);
  const english={...legacy,version:2,id:'english',target:'English',entries:[{kind:'term',source:'戦乙女',translation:'Valkyrie',reading:'ヴァルキュリア',matchReading:true}]};stored.nameWorks=[legacy,english];await submit('English','english');await submit('Korean','legacy');await submit('Chinese',null);
  stored.nameWorks=[{...legacy,version:2,entries:[]}];await submit('Korean','legacy');
  stored.nameWorks=[{...legacy,version:2,entries:[{kind:'honorific',source:'ちゃん',translation:'짱'}]}];await submit('Korean','legacy');
- stored.nameWorks=[{...legacy,version:2,interjectionDefaults:1,entries:[]}];await submit('Korean',null);
+ stored.nameWorks=[{...legacy,version:2,interjectionDefaults:1,entries:[]}];
+ const upgraded=await submit('Korean','legacy');
+ assert.deepEqual(upgraded.dictionary.interjections.map(r=>[r.source,r.translation]),[['いって','아파'],['ナメんな','얕보지 마']]);
+ stored.nameWorks=[{...legacy,version:2,interjectionDefaults:2,entries:[]}];
+ const recent=await submit('Korean','legacy');assert.equal(recent.dictionary.interjections[0].kind,'command');assert.deepEqual(recent.dictionary.interjections.map(r=>[r.source,r.translation]),[['ナメんな','얕보지 마']]);
+ stored.nameWorks=[{...legacy,version:2,interjectionDefaults:3,entries:[]}];await submit('Korean',null);
  stored.nameWorks=[legacy,english];stored.target='Korean';switchTargetOnRead=true;assert.equal((await send()).ok,true);assert.equal(stored.target,'English');assert.equal(requests.at(-1).target,'Korean');assert.equal(requests.at(-1).dictionary.id,'legacy');
  console.log('PASS language-specific submission defaults, unrelated/missing-language/empty/honorific-only dictionaries, legacy matching dictionary and target-switch race ('+requests.length+' requests)');
 })().catch(error=>{console.error(error);process.exitCode=1;});

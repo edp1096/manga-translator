@@ -2,11 +2,11 @@
 // Never retain a full per-job editing snapshot in extension storage.
 (()=>{
  const valid=id=>typeof id==='string'&&/^[0-9a-f-]{36}$/.test(id);
- function preferences(value){return {displayMode:value.displayMode==='white'?'white':'auto',outsideTextMode:['white','restore'].includes(value.outsideTextMode)?value.outsideTextMode:'tooltip',lightweightDisplay:value.lightweightDisplay===true,forceTooltipRestoration:value.forceTooltipRestoration===true};}
+ function preferences(value){return {coverMode:['chest','body','manual'].includes(value.coverMode)?value.coverMode:'off',displayMode:value.displayMode==='white'?'white':'auto',outsideTextMode:['white','restore'].includes(value.outsideTextMode)?value.outsideTextMode:'tooltip',lightweightDisplay:value.lightweightDisplay===true,forceTooltipRestoration:value.forceTooltipRestoration===true};}
  async function route(id,sender){
   if(!valid(id))throw Error('잘못된 작업 ID입니다.');
   try{const url=new URL(sender.url||''),editor=new URL(chrome.runtime.getURL('editor.html')),tab=url.searchParams.get('tab'),key=url.searchParams.get('key');
-   if(url.protocol===editor.protocol&&url.host===editor.host&&url.pathname===editor.pathname&&url.searchParams.get('job')===id&&tab!==null&&Number.isInteger(Number(tab))&&Number(tab)>=0&&key&&key.length<=256)return {tabId:Number(tab),key,...preferences({displayMode:url.searchParams.get('mode'),outsideTextMode:url.searchParams.get('outside'),lightweightDisplay:url.searchParams.get('light')==='1',forceTooltipRestoration:url.searchParams.get('force')==='1'})};
+   if(url.protocol===editor.protocol&&url.host===editor.host&&url.pathname===editor.pathname&&url.searchParams.get('job')===id&&tab!==null&&Number.isInteger(Number(tab))&&Number(tab)>=0&&key&&key.length<=256)return {tabId:Number(tab),key,...preferences({coverMode:url.searchParams.get('cover'),displayMode:url.searchParams.get('mode'),outsideTextMode:url.searchParams.get('outside'),lightweightDisplay:url.searchParams.get('light')==='1',forceTooltipRestoration:url.searchParams.get('force')==='1'})};
   }catch{}
   const saved=(await chrome.storage.local.get('edit:'+id))['edit:'+id];
   if(saved)return saved;
@@ -15,7 +15,7 @@
  async function open(msg,sender){
   if(!valid(msg.id)||!Number.isInteger(sender.tab?.id)||typeof msg.key!=='string'||!msg.key||msg.key.length>256)throw Error('페이지의 편집 버튼으로 열어주세요.');
   const url=new URL(chrome.runtime.getURL('editor.html')),prefs=preferences(msg);
-  for(const [key,value]of Object.entries({job:msg.id,tab:sender.tab.id,key:msg.key,mode:prefs.displayMode,outside:prefs.outsideTextMode,light:prefs.lightweightDisplay?'1':'0',force:prefs.forceTooltipRestoration?'1':'0'}))url.searchParams.set(key,String(value));
+  for(const [key,value]of Object.entries({job:msg.id,tab:sender.tab.id,key:msg.key,cover:prefs.coverMode,mode:prefs.displayMode,outside:prefs.outsideTextMode,light:prefs.lightweightDisplay?'1':'0',force:prefs.forceTooltipRestoration?'1':'0'}))url.searchParams.set(key,String(value));
   await chrome.tabs.create({windowId:sender.tab.windowId,url:url.href});return true;
  }
  async function load(id,sender){

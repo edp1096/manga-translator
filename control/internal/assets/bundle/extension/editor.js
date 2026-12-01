@@ -4,7 +4,7 @@ const rpc=async msg=>{const r=await chrome.runtime.sendMessage(msg);if(!r?.ok)th
 MangaRender.setAssetLoader((id,name)=>rpc({type:'asset',id,name}));
 globalThis.MangaFonts?.setLoader((id,weight)=>rpc({type:'font',id,weight}));
 let result,baseResult,original,cleaned,restored,restoration,selected=0,showOriginal=false,drawSeq=0;
-let lightweightDisplay=false;
+let lightweightDisplay=false,coverMode='off';
 const selectedIds=new Set();let selectionAnchor=null;
 let recognitionPending=null;
 let busy=false,bubbleGeometry,displayGeometry,displayMode,outsideTextMode;
@@ -17,7 +17,7 @@ async function draw(){
  const seq=++drawSeq;await globalThis.MangaFonts?.analyze(result,original,displayGeometry,lightweightDisplay);await globalThis.MangaFonts?.ensure(result,lightweightDisplay);if(seq!==drawSeq)return;
  result=MangaRender.presentation(MangaRender.editedBase(result,baseResult),displayMode,displayGeometry,outsideTextMode,restoration,lightweightDisplay,forceTooltipRestoration);
  const canvas=document.createElement('canvas');
- if(showOriginal){canvas.width=result.width;canvas.height=result.height;canvas.getContext('2d').drawImage(await MangaRender.image(original),0,0);}else await MangaRender.render(canvas,result,original,cleaned,restored);
+ if(showOriginal){canvas.width=result.width;canvas.height=result.height;const ctx=canvas.getContext('2d');ctx.drawImage(await MangaRender.image(original),0,0);MangaRender.paintExposure(ctx,result,coverMode);}else await MangaRender.render(canvas,result,original,cleaned,restored,coverMode);
  if(seq!==drawSeq)return;fontPreview.update();syncEditMode(result.regions[selected]);$('canvas').width=canvas.width;$('canvas').height=canvas.height;$('canvas').getContext('2d',{willReadFrequently:true}).drawImage(canvas,0,0);if(document.activeElement!==$('rotation'))$('rotation').value=result.regions[selected]?MangaRotation.angle(result.regions[selected]):0;handles();
 }
 function refreshRegions(){
@@ -85,7 +85,7 @@ $('add').onclick=()=>{
  selected=result.regions.length-1;showOriginal=false;$('toggle').textContent='원본 보기';refreshRegions();draw();$('translation').focus();tell('글상자를 추가했습니다. 원문에 맞춰 위치와 크기를 조정한 뒤 영역 재인식·번역을 누르세요.');
 };
 $('delete').onclick=()=>{const removed=result?.regions[selected];if(!removed)return;if(!removed.manual){result.preservedRegions||=[];result.preservedRegions.push({bbox:removed.bbox,text:removed.text});}result.regions.splice(selected,1);selected=Math.max(0,Math.min(selected,result.regions.length-1));refreshRegions();draw();tell('선택한 글상자를 삭제했습니다. 페이지에 적용하면 저장됩니다.');};
-document.addEventListener('keydown',e=>{if(!maskDrawing()&&!busy&&e.key==='Delete'&&!e.target.closest('input,textarea,select,[contenteditable],#overlap-picker')){e.preventDefault();$('delete').click();}});
+document.addEventListener('keydown',e=>{if($('cover-layer').hidden&&!maskDrawing()&&!busy&&e.key==='Delete'&&!e.target.closest('input,textarea,select,[contenteditable],#overlap-picker')){e.preventDefault();$('delete').click();}});
 function handles(){
  $('handles').replaceChildren();if(showOriginal||maskDrawing())return;
  result.regions.forEach((r,i)=>{
@@ -130,9 +130,9 @@ $('select-all').onclick=()=>{if(busy||maskDrawing())return;for(const r of result
 $('select-single').onclick=()=>{selectedIds.clear();select(selected);};
 $('reset').onclick=()=>{if(result.regions[selected]){result.regions[selected].layoutOverride=true;result.regions[selected].box=[...result.regions[selected].bbox];draw();}};
 $('toggle').onclick=()=>{showOriginal=!showOriginal;$('toggle').textContent=showOriginal?'번역 보기':'원본 보기';draw();};
-$('apply').onclick=async()=>{if(busy)return;busy=true;select(selected);tell('페이지에 적용하는 중…');try{const applied=await rpc({type:'apply',id:job,result:MangaRender.editedBase(result,baseResult),previewResult:result});if(applied?.result){forceTooltipRestoration=applied.forceTooltipRestoration===true;lightweightDisplay=applied.lightweightDisplay===true;result=applied.result;baseResult=applied.baseResult;displayGeometry=applied.geometry;displayMode=applied.displayMode;outsideTextMode=applied.outsideTextMode;restoration=applied.restoration;if(restoration?.version===1&&!restored)restored=await rpc({type:'asset',id:job,name:'restored-v1.png'});refreshRegions();await draw();}tell('원본 페이지에 적용했습니다.');}catch(e){tell(e.message);}finally{busy=false;select(selected);}};
+$('apply').onclick=async()=>{if(busy)return;busy=true;select(selected);tell('페이지에 적용하는 중…');try{const applied=await rpc({type:'apply',id:job,result:MangaRender.editedBase(result,baseResult),previewResult:result});if(applied?.result){forceTooltipRestoration=applied.forceTooltipRestoration===true;lightweightDisplay=applied.lightweightDisplay===true;result=MangaRender.prepare(applied.result);baseResult=applied.baseResult;displayGeometry=applied.geometry;displayMode=applied.displayMode;outsideTextMode=applied.outsideTextMode;restoration=applied.restoration;if(restoration?.version===1&&!restored)restored=await rpc({type:'asset',id:job,name:'restored-v1.png'});refreshRegions();await draw();}tell('원본 페이지에 적용했습니다.');}catch(e){tell(e.message);}finally{busy=false;select(selected);}};
 function download(url,name){const a=document.createElement('a');a.href=url;a.download=name;a.click();}
-$('png').onclick=async()=>{try{const c=document.createElement('canvas');await MangaRender.render(c,result,original,cleaned,restored);download(c.toDataURL('image/png'),`translated-${job}.png`);}catch(e){tell(e.message);}};
+$('png').onclick=async()=>{try{const c=document.createElement('canvas');await MangaRender.render(c,result,original,cleaned,restored,coverMode);download(c.toDataURL('image/png'),`translated-${job}.png`);}catch(e){tell(e.message);}};
 $('project').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));download(url,`translation-${job}.json`);setTimeout(()=>URL.revokeObjectURL(url),10000);};
 let fontScope;
 async function updateEditorFonts(){
@@ -148,8 +148,9 @@ async function updateEditorFonts(){
 chrome.storage?.onChanged?.addListener((changes,area)=>{
  if(area==='local'&&result&&(changes.fontPolicy||changes.workFontPolicies))updateEditorFonts().then(changed=>{if(changed)draw();}).catch(()=>{});
 });
-(async()=>{try{let saved;try{saved=await rpc({type:'loadEdit',id:job});}catch(error){saved=(await chrome.storage.local.get('edit:'+job))['edit:'+job];if(!saved)throw error;}if(!saved)throw Error('페이지의 편집 버튼으로 열어주세요.');fontScope={pageURL:saved.pageURL,tabId:saved.tabId};await updateEditorFonts().catch(()=>{});forceTooltipRestoration=saved.forceTooltipRestoration===true;lightweightDisplay=saved.lightweightDisplay===true;result=MangaRender.prepare(saved.result);baseResult=saved.baseResult;displayGeometry=saved.geometry;displayMode=saved.displayMode;outsideTextMode=saved.outsideTextMode;restoration=saved.restoration;[original,cleaned]=await Promise.all(['original.png','cleaned.png'].map(name=>rpc({type:'asset',id:job,name})));if(restoration?.version===1)restored=await rpc({type:'asset',id:job,name:'restored-v1.png'});refreshRegions();await draw();tell(`${result.regions.length}개 영역`);}catch(e){tell(e.message);}})();
+(async()=>{try{let saved;try{saved=await rpc({type:'loadEdit',id:job});}catch(error){saved=(await chrome.storage.local.get('edit:'+job))['edit:'+job];if(!saved)throw error;}if(!saved)throw Error('페이지의 편집 버튼으로 열어주세요.');fontScope={pageURL:saved.pageURL,tabId:saved.tabId};await updateEditorFonts().catch(()=>{});coverMode=saved.coverMode||'off';forceTooltipRestoration=saved.forceTooltipRestoration===true;lightweightDisplay=saved.lightweightDisplay===true;result=MangaRender.prepare(saved.result);baseResult=saved.baseResult;displayGeometry=saved.geometry;displayMode=saved.displayMode;outsideTextMode=saved.outsideTextMode;restoration=saved.restoration;[original,cleaned]=await Promise.all(['original.png','cleaned.png'].map(name=>rpc({type:'asset',id:job,name})));if(restoration?.version===1)restored=await rpc({type:'asset',id:job,name:'restored-v1.png'});refreshRegions();await draw();tell(`${result.regions.length}개 영역`);}catch(e){tell(e.message);}})();
 
+setupCoverEditor();
 setupManualMask();
 setupMarqueeSelection();
 setupOverlapSelection();

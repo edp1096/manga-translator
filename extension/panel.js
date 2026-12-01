@@ -160,6 +160,8 @@ function togglePair(key){
 function selectionState(){
  $('run').disabled=running||saving||displayBusy;$('preload').disabled=running||saving||displayBusy;
  const groups=syncSaveOptions();$('zip').disabled=running||saving||displayBusy||!selected.size||!saveReady;$('save-options-toggle').disabled=saving;$('zip').textContent=`선택 저장 (${groups.length<selected.size?selected.size+'→'+groups.length:selected.size})`;
+ $('cover-mode').disabled=saving||changingDisplay||running;
+ $('cover-scan').disabled=saving||changingDisplay||running||displayBusy||!['chest','body'].includes($('cover-mode').value);
  $('force-tooltip-restoration').disabled=saving||changingDisplay||$('lightweight-display').checked;
  $('lightweight-display').disabled=saving||changingDisplay;$('display-mode').disabled=saving||changingDisplay||$('lightweight-display').checked;$('outside-text-mode').disabled=saving||changingDisplay||$('lightweight-display').checked;$('display-retry').disabled=saving||changingDisplay||running||displayBusy;
  if($('name-scope'))$('name-scope').disabled=running||saving||displayBusy||!nameScopeReady||changingNameScope;
@@ -175,7 +177,7 @@ function display(s){
  namesSummary.textContent='명칭 도구'+(s.nameBusy?' · 적용 중':'');namesSummary.title=s.nameMessage||'';
  running=!!s.running||!!s.editing;
  displayBusy=!!s.displayBusy;
- if(!changingDisplay){$('force-tooltip-restoration').checked=!!s.forceTooltipRestoration;$('lightweight-display').checked=!!s.lightweightDisplay;$('display-mode').value=s.displayMode||'auto';$('outside-text-mode').value=s.outsideTextMode||'tooltip';}
+ if(!changingDisplay){$('cover-mode').value=s.coverMode||'off';$('force-tooltip-restoration').checked=!!s.forceTooltipRestoration;$('lightweight-display').checked=!!s.lightweightDisplay;$('display-mode').value=s.displayMode||'auto';$('outside-text-mode').value=s.outsideTextMode||'tooltip';}
  $('display-status').textContent=s.displayMessage||'';$('display-status').hidden=!s.displayMessage||!s.displayBusy&&!s.displayPaused&&!s.forceFailures;$('display-retry').hidden=!s.displayPaused&&!s.forceFailures;
  if(s.pageURL){loadSaveOptions(s.pageIdentity||s.pageURL);pageURL=s.pageURL;$('page').textContent=new URL(pageURL).hostname;}
  if($('name-status')){
@@ -246,6 +248,8 @@ async function control(action,extra={}){
  }catch(e){noticeUntil=Date.now()+6000;$('status').textContent=e.message;}
 }
 $('preload').onclick=()=>control('preload');
+$('cover-mode').onchange=async()=>{changingDisplay=true;try{await control('coverMode',{mode:$('cover-mode').value});}finally{changingDisplay=false;await control('status');}};
+$('cover-scan').onclick=()=>control('coverScan');
 $('display-mode').onchange=async()=>{const mode=$('display-mode').value;changingDisplay=true;selectionState();try{await control('displayMode',{mode});}finally{changingDisplay=false;await control('status');}};
 $('outside-text-mode').onchange=async()=>{const mode=$('outside-text-mode').value;changingDisplay=true;selectionState();try{await control('outsideTextMode',{mode});}finally{changingDisplay=false;await control('status');}};
 $('display-retry').onclick=()=>control('displayRetry');

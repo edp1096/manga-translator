@@ -47,15 +47,7 @@ function whiteBackground(result,region,geometry){
  return {...background,kind:'bubble'};
 }
 const confirmedPanel=region=>!region.panelCandidate||(region.textVerification?.version===1&&['ocr-consensus','ocr-context'].includes(region.textVerification.method)&&['LABEL','DIALOGUE'].includes(region.textVerification.role)&&Array.isArray(region.textVerification.sources)&&region.textVerification.sources.length>0);
-function punctuationMismatch(region,result){
- const p=region.punctuationMismatch,b=region.bbox;
- if(!p||p.version!==1||p.method!=='non-dot-connected-strokes'||p.id!==region.id||p.sourceText!==region.text||region.type!=='text'||region.textVerification||['manual','layoutOverride','displayOverride','ocrTruncated','truncated','panelCandidate'].some(k=>region[k])||!/^([.．・·…⋯\s])+$/.test(region.text||''))return false;
- if(!Array.isArray(b)||b.length!==4||!b.every(Number.isFinite)||!Array.isArray(p.sourceBox)||p.sourceBox.length!==4||!b.every((v,i)=>v===p.sourceBox[i])||!Number.isFinite(region.detectorConfidence)||Math.abs(region.detectorConfidence-p.sourceConfidence)>.0001||!Number.isFinite(p.sourceConfidence)||p.sourceConfidence<.2||p.sourceConfidence>1)return false;
- if(result&&(p.imageWidth!==result.width||p.imageHeight!==result.height))return false;
- const axis=Math.max(b[2]-b[0],b[3]-b[1]);
- return Array.isArray(p.evidence)&&p.evidence.length===3&&p.evidence.every((e,i)=>{const c=e.componentBox;if(e.threshold!==[80,128,176][i]||!Number.isInteger(e.totalInk)||e.totalInk<16||!Number.isInteger(e.componentInk)||e.componentInk<e.totalInk*.5||e.componentInk>e.totalInk||!Array.isArray(c)||c.length!==4||!c.every(Number.isFinite))return false;const a=c[2]-c[0],b=c[3]-c[1];return Math.min(a,b)>0&&Math.max(a,b)>=axis*.65&&Math.max(a,b)>=Math.min(a,b)*2.5;});
-}
-const whiteCandidate=region=>!region.automaticPunctuation&&confirmedPanel(region)&&['tooltip','replace'].includes(region.mode)&&['text','effect'].includes(region.type)&&!region.manual&&!region.displayOverride&&!region.truncated&&!region.ocrTruncated&&!!region.text?.trim()&&!!region.translation?.trim();
+const whiteCandidate=region=>!originalPunctuation(region)&&!region.automaticPunctuation&&confirmedPanel(region)&&['tooltip','replace'].includes(region.mode)&&['text','effect'].includes(region.type)&&!region.manual&&!region.displayOverride&&!region.truncated&&!region.ocrTruncated&&!!region.text?.trim()&&!!region.translation?.trim();
 const intersection=(left,right)=>Math.max(0,Math.min(left[2],right[2])-Math.max(left[0],right[0]))*Math.max(0,Math.min(left[3],right[3])-Math.max(left[1],right[1]));
 const boxArea=box=>Math.max(0,box[2]-box[0])*Math.max(0,box[3]-box[1]);
 const validBox=(box,result)=>Array.isArray(box)&&box.length===4&&box.every(Number.isFinite)&&box[0]>=0&&box[1]>=0&&box[2]<=result.width&&box[3]<=result.height&&boxArea(box)>0;
@@ -394,7 +386,7 @@ function bubblePresentation(result,mode,geometry){
 }
 // Only previously tooltip-only regular text is eligible. Effects and explicit
 // edits retain their presentation. Geometry is required before ruling out a bubble.
-const outsideCandidate=region=>!region.automaticPunctuation&&confirmedPanel(region)&&region.mode==='tooltip'&&region.type==='text'&&!region.manual&&!region.displayOverride&&!region.truncated&&!region.ocrTruncated&&!!region.text?.trim()&&!!region.translation?.trim();
+const outsideCandidate=region=>!originalPunctuation(region)&&!region.automaticPunctuation&&confirmedPanel(region)&&region.mode==='tooltip'&&region.type==='text'&&!region.manual&&!region.displayOverride&&!region.truncated&&!region.ocrTruncated&&!!region.text?.trim()&&!!region.translation?.trim();
 function outsidePresentation(result,geometry,shrinkForRestoration=false){
  if(!geometry||geometry.width!==result.width||geometry.height!==result.height||!Array.isArray(geometry.bubbles))return result;
  try{for(const bubble of geometry.bubbles){if(!validBox(bubble.bbox,result))return result;whiteMask(bubble);}}catch{return result;}
@@ -727,6 +719,7 @@ function boundaryTooltipArtifact(region,result){
  return Array.isArray(p.strokeEvidence)&&p.strokeEvidence.length===3&&p.strokeEvidence.every((m,i)=>m.threshold===[80,128,176][i]&&Number.isInteger(m.ink)&&m.ink>=16&&Number.isInteger(m.connected)&&m.connected>=m.ink*.98&&m.connected<=m.ink&&Number.isInteger(m.radius)&&m.radius>=1&&m.radius<=radius);
 }
 function tooltipRegions(result){
+ result=prepare(result);
  const visible=result.regions.filter(direct);
  const key=value=>typeof value==='string'?value.trim().normalize('NFC'):'';
  const bounds=box=>Array.isArray(box)&&box.length===4&&box.every(Number.isFinite)&&box[2]>box[0]&&box[3]>box[1];
@@ -828,7 +821,7 @@ function bubbleRestorationCandidate(region,result,geometry){
  return geometry.bubbles.some(b=>{try{return b.confidence>=.85&&b.verifiedWhite===false&&validBox(b.bbox,result)&&whiteMask(b).area<=.4&&coverage(b,result,region.bbox)>=.98;}catch{return false;}});
 }
 // Explicit opt-in fallback. Never changes OCR coordinates or automatic geometry gates.
-function forceCandidate(r){return r.mode==='tooltip'&&r.type==='text'&&!r.manual&&!r.displayOverride&&!r.truncated&&!r.ocrTruncated&&!r.automaticPunctuation&&r.fontStyle?.role!=='impact'&&!['EFFECT','LABEL','UNCERTAIN'].includes(r.textVerification?.role)&&!!r.text?.trim()&&!!r.translation?.trim();}
+function forceCandidate(r){return !originalPunctuation(r)&&r.mode==='tooltip'&&r.type==='text'&&!r.manual&&!r.displayOverride&&!r.truncated&&!r.ocrTruncated&&!r.automaticPunctuation&&r.fontStyle?.role!=='impact'&&!['EFFECT','LABEL','UNCERTAIN'].includes(r.textVerification?.role)&&!!r.text?.trim()&&!!r.translation?.trim();}
 // Detector interaction metadata is only a spatial prior. Actual source pixels
 // and the protected-neighbor mask must independently support every erased stroke.
 async function forceInkMask(result,r,allowed,source,bubble,current=()=>true){
@@ -1237,12 +1230,11 @@ function resolvedDialogueDuplicates(result){
  return drop.size?{...result,regions:rows.filter(r=>!drop.has(r.id)).map(r=>unions.has(r.id)?{...r,sourceInkBounds:unions.get(r.id)}:r)}:result;
 }
 function presentation(result,mode,geometry,outsideMode='tooltip',restoration,lightweight=result._fontLight===true,force=false){
- result=resolvedDialogueDuplicates(result);
+ result=prepare(resolvedDialogueDuplicates(result));
  if(globalThis.MangaFonts)result=MangaFonts.decorate(result,lightweight);
  const previousMeasures=presentationMeasures,previousWraps=presentationWraps,previousSegments=presentationSegments;presentationMeasures=new Map();presentationWraps=new Map();presentationSegments=new Map();
  try{
- const guarded={...result,regions:result.regions.map(r=>punctuationMismatch(r,result)?{...r,mode:'tooltip',automaticPunctuation:true}:r)};
- const shown=bubblePresentation(guarded,mode,geometry);
+ const shown=bubblePresentation(result,mode,geometry);
  let displayed=outsideMode==='restore'?restorationPresentation(shown,geometry,restoration):outsideMode==='white'?outsidePresentation(shown,geometry):shown;
  if(!lightweight&&outsideMode!=='restore'&&shown.regions.some(r=>bubbleRestorationCandidate(r,shown,geometry))){
   const restored=restorationPresentation(shown,geometry,restoration);
@@ -1309,7 +1301,49 @@ function drawRegion(ctx,r){
  let top=y1+(h-layout.height)/2;
  lines.forEach((line,index)=>{const metric=layout.metrics[index],x=(x1+x2+metric.left-metric.right)/2,y=top+(metric.height-metric.ascent-metric.descent)/2+metric.ascent;if(paint.stroke&&outlineWidth(r,size)){ctx.strokeStyle=paint.stroke;ctx.lineWidth=outlineWidth(r,size);ctx.lineJoin='round';ctx.strokeText(line,x,y);}ctx.fillText(line,x,y);top+=metric.height;});ctx.restore();
 }
-function prepare(result){return result;}
+function explicitTextEdit(r){
+ return r.manual||r.manualRecognition||r.textEdited||(!r.automaticForced&&(r.displayOverride||r.layoutOverride));
+}
+function originalPunctuation(r){
+ return !explicitTextEdit(r)&&typeof r.text==='string'&&r.text.trim()!==''&&/^[\p{P}\s⋯～]+$/u.test(r.text);
+}
+function prepare(result){
+ if(!result.regions.some(originalPunctuation))return result;
+ const regions=[],preservedRegions=[...(result.preservedRegions||[])];
+ for(const r of result.regions){
+  if(originalPunctuation(r)){
+   const {id,type,text,bbox,hitMask}=r;
+   preservedRegions.push({id,type,text,bbox,hitMask,sourcePunctuation:true});
+  }else regions.push(r);
+ }
+ return {...result,regions,preservedRegions};
+}
+// Keep automatic erasure and lettering out of retained source glyphs even
+// when a neighbouring replacement uses a padded cleanup rectangle.
+function punctuationProtection(ctx,result){
+ const paths=[];
+ for(const r of result.preservedRegions||[]){
+  if(!r.sourcePunctuation||!validBox(r.bbox,result))continue;
+  const path=new Path2D();path.rect(0,0,result.width,result.height);
+  const [x,y,right,bottom]=r.bbox;
+  if(globalThis.MangaPolygon?.validRegionMask(r,result)){
+   const mask=r.hitMask,sx=result.width/mask.width,sy=result.height/mask.height;
+   for(let i=0;i<mask.runs.length;i+=2){
+    const start=mask.runs[i],length=mask.runs[i+1],col=start%mask.width,row=Math.floor(start/mask.width);
+    const left=Math.max(x,Math.round(col*sx)),top=Math.max(y,Math.round(row*sy));
+    const w=Math.min(right,Math.round((col+length)*sx))-left,h=Math.min(bottom,Math.round((row+1)*sy))-top;
+    if(w>0&&h>0)path.rect(left,top,w,h);
+   }
+  }else path.rect(x,y,right-x,bottom-y);
+  paths.push(path);
+ }
+ let active=false;
+ return enabled=>{
+  if(!paths.length||enabled===active)return;
+  if(enabled){ctx.save();for(const path of paths)ctx.clip(path,'evenodd');}else ctx.restore();
+  active=enabled;
+ };
+}
 const restorationMasks=new WeakMap();
 function restorationMaskCanvas(mask,result){
  if(restorationMasks.has(mask))return restorationMasks.get(mask).canvas;
@@ -1328,29 +1362,82 @@ function restorationMaskOverlaps(mask,result,box){
  for(let y=Math.max(y0,Math.floor(box[1]));y<Math.min(y1,Math.ceil(box[3]));y++)for(let x=Math.max(x0,Math.floor(box[0]));x<Math.min(x1,Math.ceil(box[2]));x++)if(bits[(y-y0)*width+x-x0])return true;
  return false;
 }
-async function render(canvas,result,original,cleaned,restored){
+function exposureBoxes(result,mode){
+ if(!['body','chest','manual'].includes(mode))return [];
+ const auto=result.exposure,edits=result.coverEdits||{},hidden=new Set(Array.isArray(edits.hidden)?edits.hidden:[]);
+ const boxes=auto?.version===1&&auto.width===result.width&&auto.height===result.height&&Array.isArray(auto[mode])?auto[mode]:[];
+ function clipped(box){
+  if(!Array.isArray(box)||box.length!==4||!box.every(Number.isFinite))return null;
+  const b=box.map((v,i)=>Math.min(i%2?result.height:result.width,Math.max(0,Math.round(v))));
+  return b[0]<b[2]&&b[1]<b[3]?b:null;
+ }
+ const rows=[];
+ function append(row,box){
+  const rotation=Number.isFinite(row.rotation)?row.rotation%360:0;
+  rows.push({id:row.id,box,...(row.style?{style:row.style}:{}),...(rotation?{rotation}:{})});
+ }
+ boxes.forEach((source,i)=>{
+  const id=mode+'-'+i,original=clipped(source);
+  if(hidden.has(id)||!original)return;
+  const edit=edits.adjust?.[id];
+  const box=Array.isArray(edit?.sourceBox)&&edit.sourceBox.length===4&&source.every((v,k)=>v===edit.sourceBox[k])&&clipped(edit.box);
+  append(box?{id,rotation:edit.rotation}:{id},box||original);
+ });
+ for(const row of Array.isArray(edits.add)?edits.add:[]){
+  const box=clipped(row?.box);
+  if(box)append(row,box);
+ }
+ return rows;
+}
+function paintExposure(ctx,result,mode){
+ for(const {box,style,rotation=0} of exposureBoxes(result,mode)){
+  const [x,y,right,bottom]=box,w=right-x,h=bottom-y,cx=x+w/2,cy=y+h/2,angle=rotation*Math.PI/180;
+  ctx.save();
+  ctx.translate(cx,cy);ctx.rotate(angle);
+  if(style==='solid'){
+   ctx.fillStyle='#252525';ctx.fillRect(-w/2,-h/2,w,h);
+  }else{
+   const tile=document.createElement('canvas'),block=Math.max(9,Math.ceil(Math.min(w,h)/5));
+   tile.width=Math.max(1,Math.ceil(w/block));tile.height=Math.max(1,Math.ceil(h/block));
+   const sample=tile.getContext('2d');
+   if(rotation){
+    // Sample the same rotated patch that will be covered. Edge cells which
+    // straddle the page stay opaque when the tile is painted back.
+    sample.fillStyle='#252525';sample.fillRect(0,0,tile.width,tile.height);
+    sample.scale(tile.width/w,tile.height/h);sample.translate(w/2,h/2);
+    sample.rotate(-angle);sample.translate(-cx,-cy);sample.drawImage(ctx.canvas,0,0);
+   }else sample.drawImage(ctx.canvas,x,y,w,h,0,0,tile.width,tile.height);
+   ctx.imageSmoothingEnabled=false;ctx.drawImage(tile,-w/2,-h/2,w,h);
+   tile.width=tile.height=0;
+  }
+  ctx.restore();
+ }
+}
+async function render(canvas,result,original,cleaned,restored,coverMode='off'){
+ result=prepare(result);
  if(globalThis.MangaFonts){await MangaFonts.ensure(result);result=MangaFonts.decorate(result);}
  if(globalThis.MangaRotation&&!result._rotationPrepared)result=MangaRotation.apply(result,textLayout,result._fontLight===true);
- prepare(result);
  canvas.width=result.width;canvas.height=result.height;
  // These full-page buffers are copied/exported, not animated. Keep their
  // backing stores off the inference GPU and avoid delayed texture reclamation.
  const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(await image(original),0,0);
+ const protect=punctuationProtection(ctx,result);
  const clean=await image(cleaned);
  const restoring=result.regions.filter(region=>region.mode==='restore'&&!region.manualRestoration&&direct(region));
  if(restoring.length){
   if(!restored)throw Error('복원 이미지가 아직 준비되지 않았습니다. 다시 적용하세요.');
   const restoredImage=await image(restored);
   if(restoredImage.width!==result.width||restoredImage.height!==result.height)throw Error('복원 이미지 크기가 다릅니다.');
-  for(const region of restoring){const mask=region.restorationMask,alpha=restorationMaskCanvas(mask,result),[x0,y0,x1,y1]=mask.bounds;const patch=document.createElement('canvas');patch.width=x1-x0;patch.height=y1-y0;const surface=patch.getContext('2d',{willReadFrequently:true});try{surface.drawImage(restoredImage,x0,y0,patch.width,patch.height,0,0,patch.width,patch.height);surface.globalCompositeOperation='destination-in';surface.drawImage(alpha,0,0);ctx.drawImage(patch,x0,y0);}finally{patch.width=0;patch.height=0;}}
+  for(const region of restoring){protect(!explicitTextEdit(region));const mask=region.restorationMask,alpha=restorationMaskCanvas(mask,result),[x0,y0,x1,y1]=mask.bounds;const patch=document.createElement('canvas');patch.width=x1-x0;patch.height=y1-y0;const surface=patch.getContext('2d',{willReadFrequently:true});try{surface.drawImage(restoredImage,x0,y0,patch.width,patch.height,0,0,patch.width,patch.height);surface.globalCompositeOperation='destination-in';surface.drawImage(alpha,0,0);ctx.drawImage(patch,x0,y0);}finally{patch.width=0;patch.height=0;}}
  }
  // Restore original per region when user chooses tooltip/original mode.
  for(const r of result.regions)if(r.mode==='replace'&&!r.manual&&direct(r)){
+   protect(!explicitTextEdit(r));
    const [x1,y1,x2,y2]=r.bbox;const x=Math.max(0,x1-3),y=Math.max(0,y1-3),w=Math.min(result.width,x2+3)-x,h=Math.min(result.height,y2+3)-y;
    ctx.drawImage(clean,x,y,w,h,x,y,w,h);
  }
- for(const region of result.regions)paintWhite(ctx,result,region);
- for(const r of result.regions)if(r.mode==='restore'&&r.manualRestoration){const ref=checkedManual(r.manualRestoration,result),patch=await manualImage(ref,result),b=ref.mask.bounds;if(patch.width!==b[2]-b[0]||patch.height!==b[3]-b[1])throw Error('수동 복원 이미지 크기가 다릅니다.');const layer=document.createElement('canvas');layer.width=patch.width;layer.height=patch.height;const c=layer.getContext('2d',{willReadFrequently:true});try{c.drawImage(patch,0,0);c.globalCompositeOperation='destination-in';c.drawImage(restorationMaskCanvas(ref.mask,result),0,0);ctx.drawImage(layer,b[0],b[1]);}finally{layer.width=0;layer.height=0;}}
+ for(const region of result.regions)if(region.mode==='white'){protect(!explicitTextEdit(region));paintWhite(ctx,result,region);}
+ for(const r of result.regions)if(r.mode==='restore'&&r.manualRestoration){protect(!explicitTextEdit(r));const ref=checkedManual(r.manualRestoration,result),patch=await manualImage(ref,result),b=ref.mask.bounds;if(patch.width!==b[2]-b[0]||patch.height!==b[3]-b[1])throw Error('수동 복원 이미지 크기가 다릅니다.');const layer=document.createElement('canvas');layer.width=patch.width;layer.height=patch.height;const c=layer.getContext('2d',{willReadFrequently:true});try{c.drawImage(patch,0,0);c.globalCompositeOperation='destination-in';c.drawImage(restorationMaskCanvas(ref.mask,result),0,0);ctx.drawImage(layer,b[0],b[1]);}finally{layer.width=0;layer.height=0;}}
  const sample=document.createElement('canvas');sample.width=sample.height=16;const sampler=sample.getContext('2d',{willReadFrequently:true});sampler.imageSmoothingEnabled=false;
  const painted=result.regions.map(r=>{
   let samples;
@@ -1362,9 +1449,12 @@ async function render(canvas,result,original,cleaned,restored){
   if(!paintOverride(r)&&direct(r)&&!direct(styled))styled._paintStyle={...styled._paintStyle,stroke:null};
   return styled;
  });
- for(const r of painted)drawRegion(ctx,r);
+ protect(false);
+ paintExposure(ctx,result,coverMode);
+ for(const r of painted){protect(!explicitTextEdit(r));drawRegion(ctx,r);}
+ protect(false);
  sample.width=sample.height=0;
  return canvas;
 }
-globalThis.MangaRender={sourceWhiteBackground,resolvedDialogueDuplicates,forceInkMask,forceCandidate,forcePlan,forceRestore,forcePresentation,setAssetLoader,image,render,prepare,direct,tooltipRegions,tooltipClip,tooltipContours,whiteBackground,coverage,whiteCandidate,outsideCandidate,bubbleRestorationCandidate,resolvePaint,paintOverride,presentation,editedBase,textLayout};
+globalThis.MangaRender={originalPunctuation,exposureBoxes,paintExposure,sourceWhiteBackground,resolvedDialogueDuplicates,forceInkMask,forceCandidate,forcePlan,forceRestore,forcePresentation,setAssetLoader,image,render,prepare,direct,tooltipRegions,tooltipClip,tooltipContours,whiteBackground,coverage,whiteCandidate,outsideCandidate,bubbleRestorationCandidate,resolvePaint,paintOverride,presentation,editedBase,textLayout};
 })();

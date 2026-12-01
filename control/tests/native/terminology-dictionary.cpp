@@ -46,6 +46,14 @@ int main(){
   {{"source","ウギィッ"},{"translation","으아악"}},{{"source","グゲェェーッ"},{"translation","끄아아악"}}
  })}},"Korean");
  assert(checked_dictionary(reactions,"Korean")==reactions);
+ auto commands=checked_dictionary({{"entries",json::array()},{"interjections",json::array({
+  {{"kind","command"},{"source","ナメんな"},{"translation","얕보지 마"}},{{"source","ウッ"},{"translation","우웃"}}
+ })}},"Korean");
+ auto gloss=[&](std::string text,std::string type="text"){return command_glosses({{"text",text},{"type",type}},commands);};
+ assert(gloss("ブシの血ナメんな!!").at(0).at("meaning")=="얕보지 마");
+ assert(gloss("ウッ…いたい").empty()&&gloss("ナメんな","effect").empty());
+ assert(interjection_translation({{"text","ナメんな!!"},{"type","text"}},commands)=="얕보지 마!!");
+ assert(interjection_translation({{"text","ブシの血ナメんな!!"},{"type","text"}},commands).empty());
  auto react=[&](const std::string& text,const std::string& type="text"){return interjection_translation({{"text",text},{"type",type}},reactions);};
  assert(react("ウッ!!")=="우웃!!"&&react("ツツ...!!")=="치잇...!!"&&react("グッ…")=="크윽…");
  assert(react("ゲベ!!")=="커헉!!"&&react("ンゲ…")=="끄윽…"&&react("グゲッ").empty()&&react("グゲ！")=="끄억！");

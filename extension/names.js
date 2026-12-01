@@ -2,19 +2,32 @@
 if(globalThis.MangaNames)return;
 const text=(value,limit=180)=>{if(typeof value!=='string')throw Error('이름은 문자열로 입력하세요.');const trimmed=value.trim();if(new TextEncoder().encode(trimmed).length>limit||/[\r\n\t]/.test(trimmed))throw Error('이름 입력이 너무 길거나 줄바꿈이 들어 있습니다.');return trimmed;};
 const languages={Korean:'한국어',English:'영어',Chinese:'중국어',Japanese:'일본어'};
-const kinds={person:'인물',place:'장소',organization:'단체',term:'용어',interjection:'감탄사',honorific:'호칭'};
+const kinds={person:'인물',place:'장소',organization:'단체',term:'용어',interjection:'감탄사',command:'명령·금지 표현',honorific:'호칭'};
 const defaultHonorifics=target=>target==='Korean'?[{source:'ちゃん',translation:'짱'},{source:'さん',translation:'씨'},{source:'くん',translation:'군'},{source:'君',translation:'군'},{source:'様',translation:'님'},{source:'さま',translation:'님'}]:[];
-const interjectionPairs=[['ウッ','우웃'],['ツツ','치잇'],['グッ','크윽'],['ゲベ','커헉'],['ンゲ','끄윽'],['グゲ','끄억'],
- ['ウギィッ','으아악'],['グゲェェーッ','끄아아악']];
-function defaultInterjections(target){
- return target==='Korean'?interjectionPairs.map(([source,translation])=>({id:'interjection:'+source,kind:'interjection',source,translation})):[];
+// Append new defaults in a new batch so deleted entries stay deleted in saved works.
+const dialogueBatches=[
+ [['ウッ','우웃'],['ツツ','치잇'],['グッ','크윽'],['ゲベ','커헉'],['ンゲ','끄윽'],['グゲ','끄억'],['ウギィッ','으아악'],['グゲェェーッ','끄아아악']],
+ [['いって','아파']],
+ [['ナメんな','얕보지 마','command']]
+];
+const interjectionDefaultsVersion=dialogueBatches.length;
+function defaultDialogueEntries(target,since=0){
+ return target==='Korean'?dialogueBatches.slice(since).flat().map(([source,translation,kind='interjection'])=>({id:kind+':'+source,kind,source,translation})):[];
 }
+const dialogueKind=kind=>kind==='interjection'||kind==='command';
+const defaultCommands=new Set(defaultDialogueEntries('Korean').filter(entry=>entry.kind==='command').map(entry=>entry.source));
 function entries(input){
- const output=(input.entries||[]).map(entry=>({...entry,kind:entry.kind||'person'}));
+ const output=(input.entries||[]).map(entry=>{
+  if((input.target||'Korean')==='Korean'&&entry.kind==='interjection'&&entry.id==='interjection:'+entry.source&&defaultCommands.has(entry.source)){
+   return {...entry,id:'command:'+entry.source,kind:'command'};
+  }
+  return {...entry,kind:entry.kind||'person'};
+ });
  for(const rule of input.honorifics||(input.version===2?[]:defaultHonorifics(input.target||'Korean')))output.push({...rule,id:rule.id||'honorific:'+rule.source,kind:'honorific'});
- if(input.interjectionDefaults!==1){
+ const since=Number.isSafeInteger(input.interjectionDefaults)&&input.interjectionDefaults>0?input.interjectionDefaults:0;
+ if(since<interjectionDefaultsVersion){
   const taken=new Set(output.flatMap(e=>[e.source,e.givenSource,e.familySource,e.matchReading&&e.reading,...(e.aliases||[]).map(a=>a.source)]));
-  for(const term of defaultInterjections(input.target||'Korean'))if(output.length<500&&!taken.has(term.source))output.push(term);
+  for(const term of defaultDialogueEntries(input.target||'Korean',since))if(output.length<500&&!taken.has(term.source))output.push(term);
  }
  return output;
 }
@@ -46,7 +59,7 @@ function dialectRules(input,target){
 }
 function validate(input){
  if(!input||typeof input!=='object'||new TextEncoder().encode(JSON.stringify(input)).length>262144)throw Error('사전 형식이 잘못되었거나 크기가 너무 큽니다.');
- const work={version:2,interjectionDefaults:1,id:text(input.id||crypto.randomUUID()),title:text(input.title||'',800),target:input.target||'Korean',revision:text(input.revision||crypto.randomUUID()),scopes:[...new Set((input.scopes||[]).map(value=>identity(value)))],entries:[]};
+ const work={version:2,interjectionDefaults:interjectionDefaultsVersion,id:text(input.id||crypto.randomUUID()),title:text(input.title||'',800),target:input.target||'Korean',revision:text(input.revision||crypto.randomUUID()),scopes:[...new Set((input.scopes||[]).map(value=>identity(value)))],entries:[]};
  const dialects=dialectRules(input.dialects,work.target);if(Object.keys(dialects).length)work.dialects=dialects;
  if([...work.title].length>200)throw Error('작품 이름을 200자 이내로 입력하세요.');
  if(!work.title)throw Error('작품 이름을 입력하세요.');
@@ -66,7 +79,7 @@ function validate(input){
    if(mappings.has(signature))throw Error('같은 호칭이 중복 등록되었습니다: '+entry.source);mappings.set(signature,entry.translation);
    work.entries.push(entry);continue;
   }
-  if(entry.kind==='interjection'){register(entry.source,entry.translation);work.entries.push(entry);continue;}
+  if(dialogueKind(entry.kind)){register(entry.source,entry.translation);work.entries.push(entry);continue;}
   if(original.reference){const source=new URL(original.reference);if(source.protocol!=='https:'||source.username||source.password||source.href.length>1500)throw Error('명칭 출처 주소를 확인하세요.');entry.reference=source.href;}
   register(entry.source,entry.translation);
   if(entry.kind==='person'&&original.contextual===true)entry.contextual=true;
@@ -82,10 +95,11 @@ function validate(input){
 const forURL=(works,url,target='Korean')=>{let scope;try{scope=identity(url);}catch{return undefined;}return (works||[]).find(work=>(work.target||'Korean')===target&&(work.scopes||[]).includes(scope));};
 function dictionary(work,targetLanguage){
  if(!work){
-  const interjections=defaultInterjections(targetLanguage);
-  return interjections.length?{id:'',revision:'interjections-1',target:targetLanguage,entries:[],honorifics:[],interjections}:null;
+  const interjections=defaultDialogueEntries(targetLanguage);
+  return interjections.length?{id:'',revision:'interjections-'+interjectionDefaultsVersion,target:targetLanguage,entries:[],honorifics:[],interjections}:null;
  }
- const saved=validate(work);const {id,title,target,revision}=saved;return {id,...(new TextEncoder().encode(title).length<=300?{title}:{}),target,revision,...(saved.dialects?{dialects:saved.dialects}:{}),interjections:saved.entries.filter(entry=>entry.kind==='interjection'),entries:saved.entries.filter(entry=>entry.kind!=='honorific'&&entry.kind!=='interjection'),honorifics:saved.entries.filter(entry=>entry.kind==='honorific')};}
+ // Both kinds share the legacy standalone-dialogue wire field. The kind selects contextual command handling.
+ const saved=validate(work);const {id,title,target,revision}=saved;return {id,...(new TextEncoder().encode(title).length<=300?{title}:{}),target,revision,...(saved.dialects?{dialects:saved.dialects}:{}),interjections:saved.entries.filter(entry=>dialogueKind(entry.kind)),entries:saved.entries.filter(entry=>entry.kind!=='honorific'&&!dialogueKind(entry.kind)),honorifics:saved.entries.filter(entry=>entry.kind==='honorific')};}
 function undo(result,workId){const copy=structuredClone(result);let changed=0;for(const region of copy.regions||[]){const edit=region.nameEdit;if(edit&&(!workId||edit.work===workId)&&region.translation===edit.after){region.translation=edit.before;delete region.nameEdit;changed++;}}if(changed){delete copy.nameDictionary;delete copy.nameWarnings;}return{result:copy,changed};}
 function titleKey(value){
  const u=new URL(identity(value));const match=u.pathname.match(/^(\/read\/[^/]+)\/ch[0-9]/)||u.pathname.match(/^(?:\/[a-z]{2})?(\/artworks\/[0-9]+)\/?$/);
@@ -93,5 +107,5 @@ function titleKey(value){
  return u.href;
 }
 function sharedTitle(scopes,titles){for(const scope of scopes||[]){const value=titles[titleKey(scope)];if(typeof value==='string'&&value)return value;}return '';}
-globalThis.MangaNames={identity,titleKey,sharedTitle,validate,forURL,dictionary,undo,entries,languages,kinds,defaultHonorifics,dialectSources,dialectTargets};
+globalThis.MangaNames={identity,titleKey,sharedTitle,validate,forURL,dictionary,undo,entries,languages,kinds,dialogueKind,defaultHonorifics,interjectionDefaultsVersion,dialectSources,dialectTargets};
 })();

@@ -5,6 +5,10 @@ int main() {
  using namespace context_translation;
  const auto defaults=read_json(fs::path(__FILE__).parent_path()/"../control/internal/control/ja-ko-usage.json");
  const auto rules=parse_usage(defaults);
+ const auto reproach=usage_note(rules,"言わんこっちゃない");
+ assert(!reproach.empty()&&usage_note(rules,"ほら、言わんこっちゃ...")==reproach);
+ assert(usage_note(rules,"いわんこっちゃないよ")==reproach);
+ assert(usage_note(rules,"ほら、何も言わんといて").empty());
  assert(!usage_note(rules,"うちが言いよることわかる?").empty());
  assert(usage_note(rules,"帰らないうちに連絡して").empty());
  assert(!usage_note(rules,"くらすぞ").empty());

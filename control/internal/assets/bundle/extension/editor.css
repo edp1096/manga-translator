@@ -61,3 +61,11 @@ button:focus-visible,summary:focus-visible{outline:2px solid light-dark(#258e99,
 #overlap-picker button{margin:0;padding:4px 8px;font-size:12px}#overlap-close{background:transparent;color:light-dark(#456,var(--night-secondary))}
 .overlap-row{display:flex;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid light-dark(#e4eaed,var(--night-line))}.overlap-row.current{background:light-dark(#eef6f7,var(--night-raised))}
 .overlap-row label{display:flex;gap:6px;align-items:center;min-width:0;flex:1;margin:0;cursor:pointer}.overlap-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.overlap-row button{flex:none}
+
+#cover-layer{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;z-index:2}
+#cover-layer[hidden]{display:none}
+#cover-hint{display:block}
+
+#cover-geometry:not([hidden]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+#cover-geometry label{min-width:0}
+#cover-geometry input{width:100%;box-sizing:border-box}
