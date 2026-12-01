@@ -4,6 +4,16 @@
 struct Detection{int cls;float score;std::array<int,4> box;std::vector<uint8_t> mask;int mask_side;};
 using nlohmann::json;
 int main(){
+ {
+  nlohmann::json row={{"type","text"},{"text","明どうした"},{"bbox",{0,0,20,20}}};
+  auto& mask=row["hitMask"];mask={{"version",1},{"kind","detector-text-region"},{"width",20},{"height",20},{"imageWidth",200},{"imageHeight",200},{"sourceText",row["text"]},{"sourceBox",row["bbox"]},{"runs",nlohmann::json::array()}};
+  for(int y=1;y<=12;++y){mask["runs"].push_back(y*20+1);mask["runs"].push_back(4);if(y<=4){mask["runs"].push_back(y*20+8);mask["runs"].push_back(4);}}
+  assert(isolated_right_glyph(row));
+  auto equal=row;for(int y=5;y<=12;++y){equal["hitMask"]["runs"].push_back(y*20+8);equal["hitMask"]["runs"].push_back(4);}
+  assert(!isolated_right_glyph(equal));
+  row["text"]="edited";assert(!isolated_right_glyph(row));
+ }
+
  Detection d{1,.8f,{20,20,80,80},std::vector<uint8_t>(100),10};
  d.mask[22]=1;d.mask[23]=1;d.mask[55]=1;d.mask[99]=1;
  const json original={{"id",1},{"type","effect"},{"text","sound"},{"translation","Sound"},{"mode","tooltip"},{"bbox",d.box}};

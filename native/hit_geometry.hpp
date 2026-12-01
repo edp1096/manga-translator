@@ -44,3 +44,40 @@ inline size_t attach_hit_geometry(nlohmann::json& recognized,const Regions& dete
  }
  return attached;
 }
+
+// A short right-hand column beside a longer left-hand column can preserve an
+// OCR line break. This is context for the language model, never a name decision.
+inline bool isolated_right_glyph(const nlohmann::json& row){
+ try{
+  if(row.value("type",std::string{})!="text"||!row.contains("hitMask"))return false;
+  const auto& mask=row.at("hitMask");
+  if(mask.at("version")!=1||mask.at("kind")!="detector-text-region"||
+     mask.at("sourceText")!=row.at("text")||mask.at("sourceBox")!=row.at("bbox"))return false;
+  const int w=mask.at("width"),h=mask.at("height"),iw=mask.at("imageWidth"),ih=mask.at("imageHeight");
+  if(w<3||w>512||h<3||h>512||iw<=0||ih<=0)return false;
+  const auto& runs=mask.at("runs");
+  if(!runs.is_array()||runs.empty()||runs.size()%2||runs.size()>2u*w*h)return false;
+  std::vector<int> top(w,h),bottom(w,-1);
+  for(size_t i=0;i<runs.size();i+=2){
+   if(!runs[i].is_number_integer()||!runs[i+1].is_number_integer())return false;
+   const int at=runs[i],count=runs[i+1];
+   if(at<0||at>=w*h||count<=0||count>w-at%w)return false;
+   for(int x=at%w;x<at%w+count;++x){top[x]=std::min(top[x],at/w);bottom[x]=std::max(bottom[x],at/w);}
+  }
+  struct Column{int first,last,top,bottom;};
+  std::vector<Column> columns;
+  for(int x=0;x<w;++x){
+   if(bottom[x]<0)continue;
+   if(columns.empty()||columns.back().last+1!=x)columns.push_back({x,x,top[x],bottom[x]});
+   auto& col=columns.back();col.last=x;col.top=std::min(col.top,top[x]);col.bottom=std::max(col.bottom,bottom[x]);
+  }
+  if(columns.size()!=2)return false;
+  const auto& left=columns.front();const auto& right=columns.back();
+  const double leftWidth=left.last-left.first+1,rightWidth=right.last-right.first+1;
+  const double rightHeight=right.bottom-right.top+1,leftHeight=left.bottom-left.top+1;
+  const double aspect=(rightHeight*ih/h)/(rightWidth*iw/w);
+  return rightWidth>=3&&leftWidth>=3&&right.first-left.last>=3&&aspect>=0.65&&aspect<=1.65&&
+         leftWidth>=rightWidth*0.65&&leftWidth<=rightWidth*1.6&&leftHeight>=rightHeight*2&&
+         std::abs(left.top-right.top)<=rightHeight*0.5;
+ }catch(const nlohmann::json::exception&){return false;}
+}

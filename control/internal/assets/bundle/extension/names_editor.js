@@ -38,28 +38,151 @@ function readDialects(){
  return Object.fromEntries([...dialectFields].filter(([,select])=>select.value).map(([source,select])=>[source,select.value]));
 }
 function collect(validate=true){const work={version:2,id:selectedId||(validate?crypto.randomUUID():''),title:$('title').value,target:currentTarget,dialects:readDialects(),revision:crypto.randomUUID(),scopes:[...scopes,...(pageURL&&$('bind').checked?[pageURL]:[])],entries:[...$('entries').children].map(readEntry)};return validate?MangaNames.validate(work):work;}
-function show(work,target=currentTarget){selectedId=work?.id||'';currentTarget=work?.target||target;$('target').value=currentTarget;$('dialect-tools').hidden=currentTarget!=='Korean';
+function show(work,target=currentTarget){$('name-proposals').replaceChildren();$('auto-status').textContent='';$('auto-names').hidden=!pageURL||tabId<=0||(work?.target||target)!=='Korean';selectedId=work?.id||'';currentTarget=work?.target||target;$('target').value=currentTarget;$('dialect-tools').hidden=currentTarget!=='Korean';
  for(const [source,select] of dialectFields)select.value=work?.dialects?.[source]||'';
  scopes=[...(work?.scopes||[])];$('title').value=work?.title||'';$('entries').replaceChildren();for(const entry of work?MangaNames.entries(work):MangaNames.defaultHonorifics(currentTarget).map(rule=>({...rule,kind:'honorific'})))entryRow(entry);$('scope-list').replaceChildren(...scopes.map(scope=>{const line=document.createElement('div');line.textContent=scope;return line;}));$('bind').checked=!!pageURL;page=0;$('search').value='';$('filter').value='';$('work').value=selectedId;filterEntries();notice('');}
 function choices(){$('work').replaceChildren(new Option('새 사전',''),...works.map(work=>new Option(work.title+' · '+MangaNames.languages[work.target||'Korean'],work.id)));$('work').value=selectedId;}
-let searchTerm='',searchTitle='';
+function knownSources(){
+ return new Set([...$('entries').children].flatMap(node=>{
+  const entry=fields(node);
+  return [entry.source,entry.familySource,entry.givenSource,entry.matchReading?entry.reading:'',...entry.aliases.split('\n').map(s=>s.split('=')[0])].map(s=>s.trim());
+ }));
+}
+async function findLibraryNames(){
+ await protect(async()=>{
+  const status=$('auto-status'),list=$('name-proposals');
+  list.replaceChildren();
+  if(selectedId&&!scopes.map(MangaNames.identity).includes(MangaNames.identity(pageURL))){
+   status.textContent='현재 작품에 연결된 사전에서 실행하세요.';return;
+  }
+  status.textContent='같은 작품의 저장된 회차를 대조하는 중…';
+  const found=await rpc({type:'namesLibrary',tabId,pageURL}),known=knownSources();
+  const candidates=found.filter(c=>!known.has(c.source));
+  if(!candidates.length){status.textContent='서재에서 새 명칭 후보를 찾지 못했습니다.';return;}
+  status.textContent='서재의 번역 표기입니다. 사전에 넣을 표기를 고른 뒤 저장하세요.';
+  const proposals=new Map();
+  const actions=document.createElement('div'),selected=document.createElement('button'),bulk=document.createElement('button');
+  actions.className='actions proposal-actions';
+  actions.append(selected,bulk);list.append(actions);
+  const repeated=c=>c.pages>=2&&c.variants.length===1;
+  function updateActions(){
+   const remaining=[...proposals.values()],checked=remaining.filter(item=>item.check.checked);
+   selected.textContent=checked.length?'선택 '+checked.length+'개 추가':'선택 추가';
+   selected.disabled=!checked.length||checked.some(item=>!item.variant);
+   const count=remaining.filter(item=>repeated(item.c)).length;
+   bulk.hidden=count===0;bulk.textContent='반복된 단일 표기 '+count+'개 추가';
+   actions.hidden=!remaining.length;
+  }
+  function add(items){
+   if(busy)return;
+   const known=knownSources(),fresh=items.filter(item=>!known.has(item.c.source));
+   if($('entries').childElementCount+fresh.length>500){
+    status.textContent='사전에는 500개까지 저장할 수 있습니다. 선택한 항목 수를 줄이세요.';return;
+   }
+   for(const {c,variant} of fresh){
+    entryRow({kind:variant.reading?'term':'person',source:c.source,translation:variant.translation,reading:variant.reading||'',contextual:true});
+   }
+   for(const {c,row} of items){row.remove();proposals.delete(c.source);}
+   updateActions();filterEntries();
+   status.textContent=fresh.length?fresh.length+'개를 추가했습니다. 사전 저장을 누르면 반영됩니다.':'이미 사전에 있는 명칭입니다.';
+  }
+  selected.onclick=()=>add([...proposals.values()].filter(item=>item.check.checked));
+  bulk.onclick=()=>add([...proposals.values()].filter(item=>repeated(item.c)));
+  for(const c of candidates){
+   const row=document.createElement('div'),check=document.createElement('input'),details=document.createElement('details'),label=document.createElement('summary');
+   row.className='proposal-row';check.type='checkbox';check.setAttribute('aria-label',c.source+' 선택');
+   label.textContent=c.source+' → '+c.variants.map(v=>v.translation).join(' / ')+' · '+c.chapters+'회차 '+c.pages+'페이지';
+   details.append(label);row.append(check,details);
+   const item={c,row,check,variant:c.variants.length===1?c.variants[0]:null};
+   proposals.set(c.source,item);
+   if(c.variants.length>1){
+    const choice=document.createElement('select');
+    choice.setAttribute('aria-label',c.source+' 추가할 표기');choice.add(new Option('추가할 표기 선택',''));
+    c.variants.forEach((v,i)=>choice.add(new Option(v.translation+(v.reading?' · '+v.reading:''),String(i))));
+    choice.hidden=true;row.append(choice);
+    check.onchange=()=>{choice.hidden=!check.checked;updateActions();};
+    choice.onchange=()=>{item.variant=c.variants[choice.value]||null;updateActions();};
+   }else check.onchange=updateActions;
+   for(const v of c.variants){
+    const example=document.createElement('p'),button=document.createElement('button');
+    example.textContent=v.original+' → '+v.rendered+(v.reading?' · 읽기 '+v.reading:'')+' ';
+    button.textContent='이 표기 추가';button.onclick=()=>add([{...item,variant:v}]);
+    const link=document.createElement('a');link.href=v.chapter;link.target='_blank';link.rel='noopener noreferrer';link.textContent='회차 보기';
+    example.append(link,' ',button);details.append(example);
+   }
+   list.append(row);
+  }
+  updateActions();
+ });
+}
+$('library-names').onclick=findLibraryNames;
+let chapterSelection,chaptersLoaded=false;
+$('chapter-picker').addEventListener('toggle',async()=>{
+ if(!$('chapter-picker').open||chaptersLoaded)return;
+ chaptersLoaded=true;
+ const list=$('chapter-list');
+ try{
+  const rows=await rpc({type:'namesChapters',tabId,pageURL});
+  if(!Array.isArray(rows))throw Error('회차 목록을 읽지 못했습니다.');
+  if(!rows.length){list.textContent='이 작품에 저장된 번역 회차가 없습니다. 공식 소개로 검색합니다.';return;}
+  list.replaceChildren();rows.sort((a,b)=>Number(b.current)-Number(a.current)||(a.title||a.url).localeCompare(b.title||b.url,undefined,{numeric:true}));
+  for(const row of rows){
+   const label=document.createElement('label'),box=document.createElement('input');
+   box.type='checkbox';box.checked=row.current;box.value=row.url;
+   const title=row.title?.trim(),fallback=decodeURI(new URL(row.url).pathname.split('/').filter(Boolean).at(-1)||row.url);
+   label.append(box,(row.current?'현재 · ':'')+(title||fallback));label.title=row.url;list.append(label);
+  }
+ }catch(error){chaptersLoaded=false;list.textContent=error.message;}
+});
+$('chapter-list').onchange=()=>{
+ chapterSelection=[...$('chapter-list').querySelectorAll('input:checked')].map(box=>box.value);
+ $('chapter-summary').textContent=chapterSelection.length?chapterSelection.length+'개 선택':'공식 자료만';
+};
 async function discover(){
  const button=$('discover'),state=$('auto-status'),title=$('title').value.trim();
  if(busy||button.disabled)return;
  if(!title){state.textContent='검색할 작품명을 입력하세요.';return;}
- button.disabled=true;state.textContent='저장된 OCR에서 새 용어를 찾고 원작을 확인하는 중…';
+ button.disabled=true;state.textContent='같은 작품의 서재 표기와 공식 출처를 확인하는 중…';
  try{
   await protect(async()=>{
-   const response=await rpc({type:'namesDiscover',tabId,title,source:$('official-source').value.trim()});
-   searchTerm=response.searchTerm||'';searchTitle=response.searchTitle||'';
-   if(response.works){works=response.works;show(response.work);choices();}
-   state.textContent=response.sourceMissing?'검색에서 확인 가능한 원작을 찾지 못했습니다. 공식 출처를 넣어 다시 시도할 수 있습니다.':
-    '명칭 '+response.added+'개 저장 · '+response.unchecked+'개 확인 대기'+(response.started?' · 현재 회차에 적용 중':'');
+   if(selectedId&&!scopes.map(MangaNames.identity).includes(MangaNames.identity(pageURL))){
+    state.textContent='현재 작품에 연결된 사전에서 실행하세요.';return;
+   }
+   const source=$('official-source').value.trim();
+   let analysis;
+   if(!source){
+    const plan=await rpc({type:'namesPlan',tabId,pageURL,chapters:chapterSelection});
+    const pages=[];
+    for(const [index,page] of plan.pages.entries()){
+     state.textContent='선택 회차 명칭 분석 중 · '+(index+1)+' / '+plan.pages.length+'페이지';
+     for(;;){
+      try{
+       const entries=await rpc({type:'namesScanPage',id:page.id});
+       pages.push({...page,entries});break;
+      }catch(error){
+       if(error.message.includes('저장된 번역 작업을 찾지 못했습니다'))break;
+       if(!error.message.includes('서버 409:'))throw error;
+       state.textContent='다른 처리 완료 대기 · '+(index+1)+' / '+plan.pages.length+'페이지';
+       await new Promise(resolve=>setTimeout(resolve,1600));
+      }
+     }
+    }
+    analysis={...MangaGlossary.libraryEntries(plan.names,pages),revision:plan.revision};
+    state.textContent='현재 작품의 공식 소개에서 명칭을 확인하는 중…';
+   }
+   const response=await rpc({type:'namesDiscover',tabId,pageURL,title,source,analysis,reserved:[...knownSources()]});
+   if(response.works){
+    works=response.works;selectedId=response.work.id;scopes=response.work.scopes;choices();
+    for(const entry of response.entries)entryRow(entry);
+    filterEntries();
+   }
+   const kinds=Object.entries(MangaNames.kinds).map(([kind,label])=>[label,(response.entries||[]).filter(e=>e.kind===kind).length]).filter(([,count])=>count);
+   state.textContent=[response.added?'명칭 '+response.added+'개 저장 ('+kinds.map(([label,count])=>label+' '+count).join(' · ')+')':'새로 저장할 명칭이 없습니다.',
+    response.unchecked?'미확인 후보 '+response.unchecked+'개':'',response.started?'현재 회차에 적용 중':'',response.limited?'사전 용량을 넘은 후보 '+response.limited+'개':'',response.warning].filter(Boolean).join(' · ');
   });
  }finally{button.disabled=false;}
 }
 $('discover').onclick=()=>discover();
-$('google-source').onclick=()=>{const title=$('title').value.trim();if(title)window.open('https://www.google.com/search?q='+encodeURIComponent([searchTitle||title,searchTerm].filter(Boolean).join(' ')),'_blank','noopener,noreferrer');};
 async function protect(operation){if(busy)return;busy=true;$('save').disabled=true;$('work').disabled=true;$('target').disabled=true;try{await operation();}catch(error){notice(error.message);}finally{busy=false;$('save').disabled=false;$('work').disabled=false;$('target').disabled=false;}}
 function rememberDraft(){drafts.set(selectedId||'new:'+currentTarget,collect(false));}
 for(const [value,label]of Object.entries(MangaNames.kinds))$('filter').add(new Option(label,value));
@@ -73,7 +196,7 @@ $('import').onclick=()=>$('import-file').click();$('import-file').onchange=()=>p
 $('current-page').textContent=pageURL?'현재 만화: '+pageURL:'만화 패널의 명칭 사전 버튼으로 열면 현재 작품에 연결할 수 있습니다.';
 (async()=>{const context=await rpc({type:'namesContext',pageURL});works=context.works||[];currentTarget=context.target||'Korean';selectedId=context.work?.id||'';choices();show(context.work);
  if(!context.work&&params.get('title'))$('title').value=params.get('title');
- if(pageURL&&Number.isInteger(tabId)&&tabId>0&&currentTarget==='Korean'){$('auto-names').hidden=false;if(params.get('auto')==='1')queueMicrotask(discover);}
+ if(pageURL&&Number.isInteger(tabId)&&tabId>0&&currentTarget==='Korean'){$('auto-names').hidden=false;if(params.get('auto')==='1'){params.delete('auto');history.replaceState(null,'','?'+params);queueMicrotask(discover);}}
  if(Number.isInteger(tabId)&&tabId>0){try{const saved=await rpc({type:'control',tabId,action:'nameRegions'});readingItems=saved?.regions||[];$('reading-tools').hidden=!readingItems.length;for(const [index,item]of readingItems.entries())$('reading-region').add(new Option(item.page+'p · '+item.text.slice(0,50),String(index)));}catch{}}})().catch(error=>notice(error.message));
 $('reading-view').onclick=()=>protect(async()=>{const item=readingItems[Number($('reading-region').value)];if(!item)return;const response=await rpc({type:'nameReading',id:item.id,region:item.region,preview:true});$('reading-preview').src=response.preview;$('reading-status').textContent='원문과 작은 읽기 표기를 확인하세요. 확정 번역은 자동으로 변경되지 않습니다.';});
 $('reading-run').onclick=()=>protect(async()=>{const item=readingItems[Number($('reading-region').value)];if(!item)return;$('reading-status').textContent='후리가나 영역을 분리해 읽는 중…';const response=await rpc({type:'nameReading',id:item.id,region:item.region});$('reading-preview').src=response.preview;$('reading-result').textContent=(response.candidates||[]).map(candidate=>candidate.text).join('\n')||'후리가나 읽기를 찾지 못했습니다.';$('reading-status').textContent='원본과 비교해 확인한 읽기를 항목에 등록하세요. 제안만으로 확정 표기를 바꾸지 않습니다.';});

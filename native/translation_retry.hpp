@@ -7,7 +7,7 @@ namespace translation_retry {
 inline void resolve(const json& batch,const std::function<json(const json&,bool)>& request, std::set<std::string>* rejected=nullptr){
  auto pending=request(batch,false);if(pending.empty())return;
  if(batch.size()==1){
-  if(request(batch,true).empty())return;
+  if(request(pending,true).empty())return;
   const auto id=batch.at(0).at("id").get<std::string>();
   if(!rejected)throw std::runtime_error("Translation/name verification failed after retries for region "+id);
   rejected->insert(id);

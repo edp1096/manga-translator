@@ -17,6 +17,10 @@ int main(){
  },&rejected);
  assert((rejected==std::set<std::string>{"0","1"})&&accepted.size()==7);
  int attempt=0;translation_retry::resolve(json::array({rows[0]}),[&](const json& batch,bool finalRetry){assert(finalRetry==(attempt==1));return ++attempt==1?batch:json::array();});assert(attempt==2);
+ translation_retry::resolve(json::array({rows[0]}),[](json batch,bool finalRetry){
+  if(finalRetry){assert(batch.at(0).at("reviewInstruction")=="preserve register");return json::array();}
+  batch[0]["reviewInstruction"]="preserve register";return batch;
+ });
  bool failed=false;try{translation_retry::resolve(json::array({rows[0]}),[](const json& b,bool){return b;});}catch(const std::exception&){failed=true;}assert(failed);
  assert(translation_retry::budget(json::array({rows[0]}))==256);rows[0]["text"]=std::string(5000,'a');assert(translation_retry::budget(rows)==2048);
  using translation_output::normalize_plamo;

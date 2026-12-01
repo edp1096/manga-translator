@@ -19,6 +19,8 @@ import (
 func (m *Manager) Handler() http.Handler {
 	mux := http.NewServeMux()
 	m.libraryRoutes(mux)
+	m.usageRoutes(mux)
+	m.dialogueStyleRoutes(mux)
 	m.deviceRoutes(mux)
 	mux.HandleFunc("GET /api/jobs/data", func(w http.ResponseWriter, r *http.Request) {
 		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))

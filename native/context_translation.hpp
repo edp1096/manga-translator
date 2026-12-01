@@ -3,34 +3,82 @@
 #include <regex>
 
 namespace context_translation {
+inline const std::string korean_register =
+ " 일본어는 화자가 청자에게 쓰는 종결형의 높임과 그 변화를 살린다. 영어는 요청·명령의 표현, 같은 화자와 청자의 앞뒤 대사와 장면에서 한국어 높임을 정한다. "
+ "sourceRegister는 원문의 청자 어미에서 읽은 높임이다. 호칭·신분·대명사 하나로 높임을 단정하지 않는다. 용법 메모와 사전은 뜻·표기에만 쓰고 예문의 어미를 따라 하지 않는다. "
+ "priorRegister는 기존 독자용 번역의 말투다. 원문에 어긋나지 않으면 뜻을 바로잡으면서 그 말투를 유지하고, 원문의 명확한 높임이 우선한다.";
 inline const std::string korean =
- " 일본어 만화를 한국어로 옮겨라. 일본어 어순과 조사를 그대로 옮기기보다 실제로 읽히는 짧은 한국어 대사를 써라. "
+ " 만화 원문을 한국어로 옮겨라. 일본어 어순과 조사를 그대로 옮기기보다 실제로 읽히는 짧은 한국어 대사를 써라. "
  "앞뒤 원문은 연결과 화자·청자 파악에만 사용한다. normalizedSpeech와 sentenceBoundaries가 있으면 해당 원문의 발음이나 문장 경계를 보조한다. 각각 해당 id의 분량만 반환하라. "
- "일반 대사의 です・ます는 자연스러운 한국어 존댓말로 옮겨라. 화자가 바뀌면 각 줄의 높임을 따르고, 공손한 말이라는 이유만으로 격식을 지나치게 높이지 마라. "
+ "일반 대사의 です・ます는 자연스러운 한국어 존댓말로 옮겨라. 같은 화자와 청자 사이에서는 말투를 이어 가되 관계·상황이 바뀌면 원문의 높임 변화를 따른다. 위협도 공손할 수 있다. 없는 욕을 더하거나 거친 말을 순화하지 마라. "
  "sourceUsage가 있으면 단어의 용법을 참고하되 문맥에 맞는 뜻만 대사로 옮기고 사전의 지정 표기를 지켜라. 원문에 없는 직책을 만들어 붙이지 마라. 직책과 가족 호칭, 졸린 발음과 그 말의 뜻, 자기 독백과 상대에게 하는 명령을 구분한다. 첫머리의 감탄이나 응답을 문장의 부정으로 해석하지 마라. "
  "관용구·비유·농담은 앞말에 대해 실제 전달하는 의미로 옮긴다. 행위, 긍정과 부정, 숫자, 조건, 이미 확인된 이름과 용어를 유지하라. "
  "이어지는 두 문장이 OCR에서 붙어 있으면 각각의 서술어를 찾아 문장 경계를 살려라. 앞 문장을 다음 기술명의 일부로 합치지 마라. 한국어에서 잘 안 쓰는 한자 말은 쉬운 말로 풀어 써라. \"~처럼 말하네\"라는 비유가 앞말을 받고 있으면 비교 대상과 비유를 같이 살려라. 원문에 없는 영어 괄호·감정·설명을 붙이지 마라.";
 
-// Japanese source-side usage notes. They disambiguate the headword, while
-// the translator still chooses the Korean wording, particles and register.
-inline std::string usage_note(const std::string& text){
- struct Usage {std::vector<std::string> forms;const char* note;};
- static const Usage usages[]={
-  {{"奥さん","奥さま","奥様"},"남의 아내를 가리키거나 기혼 여성을 부르는 호칭. 상대와의 관계에 맞춰 옮긴다."},
-  {{"うわつい","浮つい","浮付い","うわつく","浮つく"},"들뜨거나 마음이 붕 떠서 진지함·실속이 부족하다는 뜻. 말에 쓰이면 실속 없는 소리나 뜬구름 잡는 얘기를 가리킨다."},
-  {{"一服盛","一服を盛","一服もられ"},"누군가 몰래 먹을 것에 약이나 독을 넣는다는 뜻. 수동태를 억지로 만들지 말고, 한국어에서는 가해자의 행동을 능동문으로 옮겨도 된다."},
-  {{"唾つけ","唾をつけ","ツバつけ","ツバをつけ","つばつけ","つばをつけ"},"상처나 치료 이야기에서 이 표현은 침을 바르다는 뜻이다. 물건이나 권리를 남보다 먼저 차지하는 이야기에서는 찜하다는 뜻이다. 무엇을 하는 장면인지 contextOnly를 확인하라."},
-  {{"手を焼い","手を焼く"},"扱いに困り苦労する意味と、実際に手をやけどする意味がある。場面で区別する。"},
-  {{"口を滑ら","口をすべら"},"言うつもりのなかったことをうっかり言ってしまうこと。"},
-  {{"顔を立て"},"人の面目や立場を保つようにすること。"},
-  {{"足を引っ張","足を引っぱ"},"進行や成功を妨げる意味と、実際に足を引く意味がある。場面で区別する。"}
- };
+struct UsageRule {
+ std::vector<std::string> forms;
+ std::string note;
+};
+using UsageRules = std::vector<UsageRule>;
+
+inline UsageRules parse_usage(const json& data){
+ require(data.is_array(),"Expected an array of usage notes");
+ UsageRules rules;
+ for(const auto& entry:data){
+  UsageRule rule{entry.at("forms").get<std::vector<std::string>>(),entry.at("note").get<std::string>()};
+  require(!rule.forms.empty()&&!rule.note.empty()&&std::none_of(rule.forms.begin(),rule.forms.end(),
+   [](const auto& form){return form.empty();}),"Empty usage form or note");
+  rules.push_back(std::move(rule));
+ }
+ return rules;
+}
+inline UsageRules load_usage(const fs::path& path,const json& config){
+ try {
+  if(fs::exists(path))return parse_usage(read_json(path));
+ }catch(const std::exception& e){
+  std::cerr<<"Cannot load usage notes: "<<e.what()<<std::endl;
+ }
+ return parse_usage(config.value("default_usage_notes",json::array()));
+}
+inline std::string usage_note(const UsageRules& rules,const std::string& text){
  std::string notes;
- for(const auto& usage:usages)if(std::any_of(usage.forms.begin(),usage.forms.end(),[&](const std::string& form){return text.find(form)!=std::string::npos;})){
+ for(const auto& rule:rules){
+  if(std::none_of(rule.forms.begin(),rule.forms.end(),[&](const auto& form){return text.find(form)!=std::string::npos;}))continue;
   if(!notes.empty())notes+=' ';
-  notes+=usage.note;
+  notes+="「"+rule.forms.front()+"」 "+rule.note;
  }
  return notes;
+}
+// Only matching preferences travel to the model. The list is already ordered
+// by scope and by user-entered rules before examples from saved translations.
+inline json speech_guide(const json& rules,const json& rows){
+ json selected=json::array();
+ size_t bytes=0;
+ for(const auto& rule:rules){
+  const auto form=rule.at("form").get<std::string>();
+  const bool exact=rule.value("exact",false);
+  const bool matches=std::any_of(rows.begin(),rows.end(),[&](const json& row){
+   const auto& text=row.at("text").get_ref<const std::string&>();
+   return exact?text==form:text.find(form)!=std::string::npos;
+  });
+  if(!matches)continue;
+  json guide={{"when",form},{"style",rule.at("note")}};
+  if(exact)guide["wholeLine"]=true;
+  const auto size=guide.dump().size();
+  if(bytes+size>900)continue;
+  bytes+=size;selected.push_back(std::move(guide));
+  if(selected.size()==4)break;
+ }
+ return selected;
+}
+
+inline std::string speech_instruction(const json& rules,const json& rows){
+ const auto guide=speech_guide(rules,rows);
+ if(guide.empty())return {};
+ return " 작품 말투 지침을 같은 화자·청자 관계와 상황에만 적용한다. when이 빈 지침은 작품의 기본 선호다. "
+  "같은 관계의 높임과 호칭은 이어 가되 상대가 바뀌거나 비꼬거나 일부러 높이는 장면은 원문의 변화를 살린다. "
+  "욕설·위협의 강도와 행위, 공손한 위협의 높임을 보존하고 화자나 관계를 지어내지 마라. "
+  "예문은 말투 참고용이다. 지침은 번역의 어조에만 적용하며 뜻이나 지정된 명칭을 바꾸지 않는다. "+guide.dump();
 }
 inline bool ends_with(const std::string& text,const std::string& tail) {
  return text.size()>=tail.size()&&text.compare(text.size()-tail.size(),tail.size(),tail)==0;
@@ -43,6 +91,67 @@ inline std::string trim_tail(std::string text) {
   }
  }
  return text;
+}
+// Supply only an unambiguous prior ending, never the old lexical translation.
+inline std::string prior_register(const std::string& line){
+ auto text=trim_tail(line);
+ const auto comma=text.find_last_of(',');
+ if(comma!=std::string::npos){
+  const auto address=text.substr(comma+1);
+  for(const std::string title:{"님","씨","선배","선생","대장","아저씨","아주머니"}){
+   if(ends_with(address,title)){text=trim_tail(text.substr(0,comma));break;}
+  }
+ }
+ for(const std::string ending:{"예요","에요","어요","아요","해요","워요","봐요","려요","춰요","나요","다고요","데요","세요","네요","군요","지요","죠","십시오","니다","습니까","십니까","입니까","합니까"})
+  if(ends_with(text,ending))return "존댓말";
+ for(const std::string ending:{"이야","거야","잖아","했어","겠어","한다","해라","마라","려라","기다려","멈춰","물러나","냐","구나"})
+  if(ends_with(text,ending))return "반말";
+ return {};
+}
+// A high-confidence cue for retry and review. Neutral fragments, quotations
+// and an English title alone do not establish the listener relationship.
+inline std::string explicit_register(const std::string& source){
+ auto text=trim_tail(source);
+ // An address can follow the predicate (ください、先生 / 待て、先生).
+ // The title identifies the boundary; only the predicate supplies the cue.
+ const std::string comma="、";
+ const auto split=text.rfind(comma);
+ if(split!=std::string::npos){
+  const auto address=text.substr(split+comma.size());
+  for(const std::string title:{"先生","先輩","さん","ちゃん","くん","君","様","さま","隊長","部長"}){
+   if(ends_with(address,title)){text=trim_tail(text.substr(0,split));break;}
+  }
+ }
+ const auto pause=text.rfind(comma);
+ const auto clause=pause==std::string::npos?text:text.substr(pause+comma.size());
+ for(const std::string imperative:{"待て","黙れ","来い","行け","下がれ","逃げろ","やめろ","離せ","動くな","近づくな"})
+  if(clause==imperative)return "반말";
+ for(const std::string ending:{"です","でした","ます","ました","ません","ましょう","ください","ませんか","ですか","ですわ","ですよ","ですね"})
+  if(text.size()>ending.size()&&ends_with(text,ending))return "존댓말";
+ for(const std::string ending:{"だぞ","だぜ","じゃねえ","やがれ","しやがれ"})
+  if(text.size()>ending.size()&&ends_with(text,ending))return "반말";
+ return {};
+}
+inline bool register_conflict(const std::string& source,const std::string& translated){
+ const auto expected=explicit_register(source),rendered=prior_register(translated);
+ return !expected.empty()&&!rendered.empty()&&expected!=rendered;
+}
+inline bool unsupported_shift(const std::string& source,const std::string& prior,const std::string& translated){
+ if(prior.empty()||!explicit_register(source).empty())return false;
+ const auto rendered=prior_register(translated);
+ return !rendered.empty()&&rendered!=prior;
+}
+// A review may cite an English request, threat, or nearby exchange when the
+// source has no morphological register marker. A lone title is insufficient.
+inline bool quoted_register_context(const json& item,const std::string& quote){
+ if(quote.size()>400||codepoints(quote).size()<5||quote.find(' ')==std::string::npos)return false;
+ for(const auto* field:{"text","previous","next"}){
+  const auto line=item.value(field,std::string{});
+  if(line.find(quote)!=std::string::npos)return true;
+ }
+ for(const auto& line:item.value("previousPage",json::array()))
+  if(line.is_string()&&line.get_ref<const std::string&>().find(quote)!=std::string::npos)return true;
+ return false;
 }
 // These are explicit sentence endings, not a general Japanese polarity parser.
 inline std::string polarity(const std::string& source) {

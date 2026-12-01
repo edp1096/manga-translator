@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const stored={server:'http://127.0.0.1:8793',token:'test-token'},handlers=[],requests=[],notices=[];
 let releaseRequest=null,hold=false;
-const context={URL,TextEncoder,crypto:require('node:crypto').webcrypto,structuredClone,AbortSignal,FormData,Blob,setTimeout,clearTimeout,console};
+const context={URL,URLSearchParams,TextEncoder,crypto:require('node:crypto').webcrypto,structuredClone,AbortSignal,FormData,Blob,setTimeout,clearTimeout,console};
 context.chrome={storage:{local:{get:async keys=>structuredClone(keys===null?stored:Object.fromEntries((Array.isArray(keys)?keys:[keys]).filter(key=>key in stored).map(key=>[key,stored[key]]))),set:async value=>Object.assign(stored,structuredClone(value)),remove:async keys=>keys.forEach(key=>delete stored[key])}},runtime:{onMessage:{addListener:listener=>handlers.push(listener)},onMessageExternal:{addListener(){}},id:'test'},tabs:{query:async()=>[{id:2,url:'https://reader.test/work-chapter-89.html'}],sendMessage:async(tabId,message)=>notices.push({tabId,message})}};
 context.chrome.storage.onChanged={addListener(){}};
 context.chrome.tabs=context.chrome.tabs||{};context.chrome.tabs.onUpdated={addListener(){}};context.chrome.tabs.onRemoved={addListener(){}};
@@ -43,5 +43,40 @@ const work={id:'test-work',title:'Test',revision:'one',scopes:[sender.tab.url],e
  stored.target='Chinese';assert.equal((await send({type:'namesContext'})).value.work,undefined);
  stored.target='Korean';assert.equal((await send({type:'namesTargets'})).value.length,2);
  assert.equal(stored.nameWorks.find(item=>item.id===work.id).scopes.length,1);
+ const currentURL=sender.tab.url;
+ context.chrome.tabs.get=async()=>sender.tab;
+ context.chrome.runtime.getURL=f=>'chrome-extension://test/'+f;
+ const repeated={source:'高嶋',chapters:2,pages:3,variants:[{translation:'타카시마',chapter:currentURL}]};
+ context.MangaLibrary.request=async()=>({json:async()=>[
+  repeated,{...repeated,source:'佐々木チロル'}, {...repeated,source:'土居',chapters:1},
+  {...repeated,source:'千三',variants:[...repeated.variants,{translation:'센자'}]}
+ ]});
+ const create={type:'namesDiscover',title:'Test',pageURL:currentURL,tabId:1},editor={url:context.chrome.runtime.getURL('names.html')};
+ const generated=await send(create,editor);
+ assert.equal(generated.value?.added,1,generated.error);
+ assert.equal(generated.value.library,1);
+ const added=stored.nameWorks.find(w=>w.id===work.id).entries;
+ assert.equal(added.find(e=>e.source==='高嶋').translation,'타카시마');
+ assert.equal(added.filter(e=>e.source==='佐々木チロル').length,1);
+ assert(!added.some(e=>e.source==='土居'||e.source==='千三'));
+ assert.equal((await send({...create,pageURL:'https://reader.test/unrelated'},editor)).ok,false);
+ // First use: no library records, no OCR, no saved dictionary.
+ const newURL='https://reader.test/fresh-chapter-1.html';
+ context.chrome.tabs.get=async()=>({id:1,url:newURL});
+ context.MangaLibrary.request=async()=>({json:async()=>[]});
+ const savedCount=stored.nameWorks.length;
+ let searches=0;
+ const proof={term:'美空',reading:'みそら',context:['主人公の美空が旅に出る。'],reference:'https://comic-walker.com/detail/fresh'};
+ context.MangaGlossary.discoverFromTitle=async({title,pageURL})=>{
+  assert.equal(title,'Fresh');assert.equal(pageURL,newURL);searches++;
+  return {evidence:[proof],warning:''};
+ };
+ context.fetch=async(url)=>{assert(String(url).endsWith('/api/language/verify'));return new Response(JSON.stringify({0:{korean:'미소라',kind:'person',status:'confirmed'}}));};
+ const first=await send({...create,pageURL:newURL,title:'Fresh',analysis:{entries:[],conflicts:[],revision:''}},editor);
+ assert.equal(first.value?.added,1,first.error);assert.equal(searches,1);assert.equal(stored.nameWorks.length,savedCount+1);
+ assert.equal(first.value.official,1);assert(!added.some(e=>e.source===proof.term));
+ assert(first.value.work.entries.some(e=>e.source===proof.term&&e.reference===proof.reference));
+ console.log('PASS first-use title lookup, source verification, and separate work dictionary');
+ console.log('PASS automatic glossary persistence, ambiguous variants, existing entries and tab scope');
  console.log('PASS background work/chapter isolation, editor context, cache correction, stale edit protection and in-flight dictionary changes');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -98,6 +98,7 @@ type managedProcess struct {
 	resource processResource
 }
 type Manager struct {
+	speechScan    sync.Mutex
 	libraryMu     sync.Mutex
 	libraryCache  map[string]libraryRecord
 	network       NetworkConfig
@@ -612,6 +613,8 @@ func (m *Manager) writeNativeConfig() error {
 	if model := m.modelForGroup(modelID, "translation"); model != nil && model.LLM != nil && model.LLM.Protocol != "" {
 		cfg["llm_protocol"] = model.LLM.Protocol
 	}
+	cfg["control_port"] = ControlPort
+	cfg["default_usage_notes"] = json.RawMessage(defaultUsageNotes)
 	cfg["llm_execution"] = execution(settings.LLMExecution)
 	cfg["layout_execution"] = execution(settings.LayoutExecution)
 	cfg["ocr_execution"] = execution(settings.OCRExecution)

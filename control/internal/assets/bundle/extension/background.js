@@ -67,39 +67,98 @@ function rememberNameTarget(msg,sender){const task=cacheWrites.catch(()=>{}).the
 let nameWrites=Promise.resolve();
 function saveNames(work,guard){const task=nameWrites.catch(()=>{}).then(async()=>{const validated=MangaNames.validate(work),saved=await nameContext('');if(guard){const recent=MangaNames.forURL(saved.works,guard.url,work.target);if((recent?.revision||'')!==guard.revision)throw Error('명칭 사전이 바뀌었습니다. 다시 생성하세요.');}const others=saved.works.filter(item=>item.id!==validated.id).map(item=>({...item,scopes:(item.scopes||[]).filter(scope=>(item.target||'Korean')!==validated.target||!validated.scopes.includes(scope))}));if(others.length>=100)throw Error('작품 사전은 100개까지 저장할 수 있습니다.');const works=[...others,validated];await chrome.storage.local.set({nameWorks:works});return{works,work:validated};});nameWrites=task;return task;}
 const languagePost=async(path,payload)=>await(await api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),timeout:240000})).json();
+async function libraryNames(url,mode='',chapters){
+ const params=new URLSearchParams({pageURL:url});
+ if(mode)params.set(mode,'1');
+ if(Array.isArray(chapters))for(const chapter of chapters.length?chapters:[''])params.append('chapter',chapter);
+ return (await MangaLibrary.request('/name-candidates?'+params,{signal:AbortSignal.timeout(180000)})).json();
+}
 async function discoverNames(msg,sender){
  if(sender.url?.split('?')[0]!==chrome.runtime.getURL('names.html'))throw Error('명칭 사전 화면에서 실행하세요.');
  const tab=await chrome.tabs.get(msg.tabId),context=await nameContext(tab.url);
  if(context.target!=='Korean')throw Error('한국어 번역에서 사용할 수 있습니다.');
  const work=context.work,title=MangaGlossary.cleanTitle(msg.title||work?.title||tab.title);
  if(!title)throw Error('작품명을 입력하세요.');
- const response=await chrome.tabs.sendMessage(tab.id,{type:'control',action:'nameRegions'});
- if(!response?.regions?.length)throw Error('번역 결과가 있는 회차에서 실행하세요.');
- const all=response.regions.filter(r=>r.type!=='effect').map(r=>r.text.trim()).filter(text=>text&&new TextEncoder().encode(text).length<=420);
- if(!all.length)throw Error('저장된 원문이 없습니다.');
- const lines=all.length<=84?all:Array.from({length:84},(_,i)=>all[Math.floor(i*all.length/84)]);
- const known=new Set((work?.entries||[]).filter(r=>r.kind!=='honorific').flatMap(r=>[r.source,...(r.aliases||[]).map(a=>a.source)]));
- const candidates=await languagePost('/api/language/candidates',{title,lines});
- const searchTitle=MangaGlossary.cleanTitle(candidates.title||title);
- const terms=MangaGlossary.lookupTerms(candidates.terms,all,known);
- if(!terms.length)return {added:0,unchecked:0,work};
- const corpus=all.slice(0,4000);
- const evidence=await MangaGlossary.discover({title:searchTitle,corpus,known,terms,source:msg.source});
- if(!evidence.length)return {added:0,unchecked:terms.length,work,sourceMissing:true,searchTerm:terms[0],searchTitle};
- const verdicts=await languagePost('/api/language/verify',{rows:evidence.map(({term,reading,context},i)=>({id:String(i),term,reading,context}))});
- const entries=[];
- for(const [i,proof] of evidence.entries()){
-  const result=verdicts[String(i)],translation=result?.korean?.trim();
-  if(result?.status!=='confirmed'||!['person','place','organization','term'].includes(result.kind)||!translation||!/[가-힣]/u.test(translation)||/[ぁ-ヿ㐀-鿿\r\n\t]/u.test(translation)||[...translation].length>60||(result.kind==='person'&&!proof.reading)||known.has(proof.term))continue;
-  const aliases=proof.alias&&!known.has(proof.alias)?[{source:proof.alias,translation}]:[];
-  entries.push({kind:result.kind,source:proof.term,translation,reading:proof.reading,aliases,reference:proof.reference,contextual:result.kind==='person'&&/^[\p{Script=Han}]{2,3}$/u.test(proof.term)});known.add(proof.term);if(proof.alias)known.add(proof.alias);
+ if(MangaReaders.pageIdentity(tab.url)!==MangaReaders.pageIdentity(msg.pageURL))throw Error('만화 탭 주소가 바뀌었습니다.');
+ const known=new Set(msg.reserved||[]);
+ for(const r of work?.entries||[]){
+  for(const term of [r.source,r.familySource,r.givenSource,r.matchReading&&r.reading,...(r.aliases||[]).map(a=>a.source)])if(term)known.add(term);
  }
- if(!entries.length)return {added:0,unchecked:terms.length,work,searchTerm:terms[0],searchTitle};
- if((await chrome.tabs.get(tab.id)).url!==tab.url)throw Error('만화 탭이 바뀌었습니다. 다시 실행하세요.');
- const next={...work,id:work?.id||crypto.randomUUID(),revision:crypto.randomUUID(),title:work?.title||title,target:'Korean',scopes:[...(work?.scopes||[]),tab.url],entries:[...(work?.entries||[]),...entries]};
- const saved=await saveNames(next,{url:tab.url,revision:work?.revision||''});
- const state=await chrome.tabs.sendMessage(tab.id,{type:'control',action:'contextReview',namesOnly:true}).catch(()=>null);
- return {added:entries.length,started:state?.running===true,unchecked:terms.filter(term=>!entries.some(e=>term.includes(e.source)||e.aliases.some(a=>a.source===term))).length,work:saved.works.find(w=>w.id===next.id),works:saved.works};
+ const plan=msg.analysis;
+ if(plan&&(work?.revision||'')!==plan.revision)throw Error('분석 중 사전이 바뀌었습니다. 다시 실행하세요.');
+ let local=[],libraryError='',sourceError='';
+ if(plan)local=plan.entries.filter(e=>!known.has(e.source));
+ else if(!msg.source){
+  try{
+   const names=await libraryNames(tab.url);
+   local=MangaGlossary.libraryEntries(names,[]).entries.filter(e=>!known.has(e.source));
+  }catch(error){libraryError=error.message;}
+ }
+ let verified=[],terms=[];
+ const conflicts=(plan?.conflicts||[]).filter(term=>!known.has(term));
+ if(msg.source||plan||!local.length){
+  try{
+   const response=msg.source&&!plan?await chrome.tabs.sendMessage(tab.id,{type:'control',action:'nameRegions'}).catch(()=>null):null;
+   const all=(response?.regions||[]).filter(r=>r.type!=='effect'&&typeof r.text==='string').map(r=>r.text.trim()).filter(text=>text&&new TextEncoder().encode(text).length<=420);
+   ({entries:verified,terms,warning:sourceError=''}=await officialEntries(all));
+  }catch(error){
+   if(msg.source||!local.length)throw Error([libraryError,error.message].filter(Boolean).join(' · '));
+   sourceError=error.message;
+  }
+ }
+ const proposals=[...verified,...local.filter(e=>!known.has(e.source))];
+ const existing=work?MangaNames.entries(work):MangaNames.defaultHonorifics('Korean');
+ const entries=proposals.slice(0,Math.max(0,500-existing.length));
+ const covered=new Set(entries.flatMap(e=>[e.source,...(e.aliases||[]).map(a=>a.source)]));
+ const counts={official:Math.min(entries.length,verified.length),library:Math.max(0,entries.length-verified.length),limited:proposals.length-entries.length,
+  unchecked:[...new Set([...terms,...conflicts])].filter(term=>!covered.has(term)).length,warning:sourceError||libraryError};
+ if(!entries.length)return {...counts,added:0};
+ return commit(entries,counts);
+
+ async function askGemma(path,payload){
+  const deadline=Date.now()+45000;
+  for(;;){
+   try{return await languagePost(path,payload);}
+   catch(error){
+    if(!error.message.includes('서버 409:')||Date.now()>=deadline)throw error;
+    await new Promise(resolve=>setTimeout(resolve,1200));
+   }
+  }
+ }
+ async function officialEntries(all){
+  const lines=all.length<=84?all:Array.from({length:84},(_,i)=>all[Math.floor(i*all.length/84)]);
+  const candidates=lines.length?await askGemma('/api/language/candidates',{title,lines}):{title,terms:[]};
+  const searchTitle=MangaGlossary.cleanTitle(candidates.title||title);
+  const terms=all.length?MangaGlossary.lookupTerms(candidates.terms,all,known):[];
+
+  const corpus=[...all.slice(0,4000),...conflicts];
+  let evidence,warning='';
+  if(terms.length){
+   evidence=await MangaGlossary.discover({title:searchTitle,originalTitle:title,corpus,known,terms,source:msg.source});
+  }else{
+   ({evidence,warning}=await MangaGlossary.discoverFromTitle({title,pageURL:tab.url,source:msg.source,known,
+    extractTerms:async lines=>(await askGemma('/api/language/candidates',{title,lines})).terms}));
+  }
+  if(!evidence.length)return {entries:[],terms,warning};
+  const verdicts=await askGemma('/api/language/verify',{rows:evidence.map(({term,reading,context},i)=>({id:String(i),term,reading,context}))});
+  const entries=[];
+  for(const [i,proof] of evidence.entries()){
+   const result=verdicts[String(i)],translation=result?.korean?.trim();
+   if(result?.status!=='confirmed'||!['person','place','organization','term'].includes(result.kind)||!translation||!/[가-힣]/u.test(translation)||/[ぁ-ヿ㐀-鿿\r\n\t]/u.test(translation)||[...translation].length>60||(result.kind==='person'&&!proof.reading)||known.has(proof.term))continue;
+   const aliases=proof.alias&&!known.has(proof.alias)?[{source:proof.alias,translation}]:[];
+   entries.push({kind:result.kind,source:proof.term,translation,reading:proof.reading,aliases,reference:proof.reference,contextual:result.kind==='person'&&/^[\p{Script=Han}]{2,3}$/u.test(proof.term)});known.add(proof.term);if(proof.alias)known.add(proof.alias);
+  }
+  return {entries,terms,warning:entries.length?'':'공식 자료에서 한국어 표기나 읽기를 확정할 새 명칭이 없습니다.'};
+ }
+
+ async function commit(entries,counts){
+  if((await chrome.tabs.get(tab.id)).url!==tab.url)throw Error('만화 탭이 바뀌었습니다. 다시 생성하세요.');
+  const next={...work,id:work?.id||crypto.randomUUID(),revision:crypto.randomUUID(),title:work?.title||title,target:'Korean',scopes:[...(work?.scopes||[]),tab.url],entries:[...(work?.entries||[]),...entries]};
+  const saved=await saveNames(next,{url:tab.url,revision:work?.revision||''});
+  const state=await chrome.tabs.sendMessage(tab.id,{type:'control',action:'contextReview',namesOnly:true}).catch(()=>null);
+  const added=new Set(entries.map(e=>e.source));
+  return {...saved,...counts,entries:saved.work.entries.filter(e=>e.kind!=='honorific'&&added.has(e.source)),added:entries.length,started:state?.running===true};
+ }
 }
 let cacheWrites=Promise.resolve();
 const discardedJobs=new Set();
@@ -155,6 +214,24 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       case 'namesRememberTarget':return rememberNameTarget(msg,sender);
       case 'openNames':{
         const tab=Number.isInteger(msg.tabId)?await chrome.tabs.get(msg.tabId):sender.tab;if(!tab||!/^https?:/.test(tab.url||''))throw Error('만화 페이지에서 명칭 사전을 여세요.');const url=new URL(chrome.runtime.getURL('names.html'));url.searchParams.set('tab',tab.id);url.searchParams.set('page',tab.url);url.searchParams.set('title',MangaGlossary.cleanTitle(tab.title));if(msg.auto===true)url.searchParams.set('auto','1');await chrome.tabs.create({windowId:tab.windowId,url:url.href});return true;
+      }
+      case 'namesScanPage':{
+        if(sender.url?.split('?')[0]!==chrome.runtime.getURL('names.html')||!/^([0-9a-f]{8}-[0-9a-f-]{27})$/i.test(msg.id))throw Error('명칭 사전에서 다시 실행하세요.');
+        return languagePost('/api/jobs/'+msg.id+'/glossary',{});
+      }
+      case 'namesChapters':
+      case 'namesPlan':
+      case 'namesLibrary':{
+        if(sender.url?.split('?')[0]!==chrome.runtime.getURL('names.html'))throw Error('명칭 사전 화면에서 실행하세요.');
+        const tab=await chrome.tabs.get(msg.tabId);
+        if(MangaReaders.pageIdentity(tab.url)!==MangaReaders.pageIdentity(msg.pageURL))throw Error('만화 탭 주소가 바뀌었습니다.');
+        if(msg.type==='namesChapters')return libraryNames(tab.url,'chapters');
+        if(msg.type==='namesPlan'){
+         const plan=await libraryNames(tab.url,'pages',msg.chapters);
+         if(!Array.isArray(plan.pages)||!plan.chapterSelection)throw Error('회차 선택을 지원하는 관리 앱으로 업데이트하세요.');
+         const context=await nameContext(tab.url);return {...plan,revision:context.work?.revision||''};
+        }
+        return libraryNames(tab.url);
       }
       case 'namesDiscover':return discoverNames(msg,sender);
       case 'contextReview':{

@@ -101,7 +101,7 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
  };
  server.set_pre_routing_handler([&](const httplib::Request&req,httplib::Response&res){auto origin=req.get_header_value("Origin");if(origin.rfind("chrome-extension://",0)==0){res.set_header("Access-Control-Allow-Origin",origin);res.set_header("Access-Control-Allow-Methods","GET,POST,OPTIONS");res.set_header("Access-Control-Allow-Headers","Authorization,Content-Type");res.set_header("Access-Control-Allow-Private-Network","true");res.set_header("Vary","Origin");}if(req.method=="OPTIONS"){res.status=204;return httplib::Server::HandlerResponse::Handled;}if(req.path.rfind("/api/",0)==0&&!token_equal(req.get_header_value("Authorization"),token)&&!device_authorized(req.get_header_value("Authorization"))){reply(res,{{"error","Invalid access token"}},401);return httplib::Server::HandlerResponse::Handled;}return httplib::Server::HandlerResponse::Unhandled;});
  server.set_exception_handler([&](const httplib::Request&,httplib::Response&res,std::exception_ptr ep){try{std::rethrow_exception(ep);}catch(const std::exception&e){reply(res,{{"error",std::string(e.what()).substr(0,1000)}},500);}catch(...){reply(res,{{"error","Internal error"}},500);}});
- server.Get("/health",[&](const httplib::Request&,httplib::Response&res){std::lock_guard<std::mutex> lock(mutex);reply(res,{{"ok",true},{"version","0.6.12-native"},{"native",true},{"pageOcrEngine",config.value("page_ocr_engine",std::string("default"))},{"jobLocksVersion",1},{"jobStore",jobs.u8string()},{"restorationBackend",config.value("inpaint_backend",std::string("onnx"))},{"restorationReady",bool(pipeline.resident_restorer)},{"active",active.size()+manual_active.load()},{"maxRssMiB",peak_rss_mib()},{"models",{{"layout",config.at("layout_model")},{"ocr",config.at("ocr_dir")},{"ocrBackend",config.value("ocr_backend",std::string("litert"))},{"translation",config.at("llm_model")}}}});});
+ server.Get("/health",[&](const httplib::Request&,httplib::Response&res){std::lock_guard<std::mutex> lock(mutex);reply(res,{{"ok",true},{"version","0.6.13-native"},{"native",true},{"pageOcrEngine",config.value("page_ocr_engine",std::string("default"))},{"jobLocksVersion",1},{"jobStore",jobs.u8string()},{"restorationBackend",config.value("inpaint_backend",std::string("onnx"))},{"restorationReady",bool(pipeline.resident_restorer)},{"active",active.size()+manual_active.load()},{"maxRssMiB",peak_rss_mib()},{"models",{{"layout",config.at("layout_model")},{"ocr",config.at("ocr_dir")},{"ocrBackend",config.value("ocr_backend",std::string("litert"))},{"translation",config.at("llm_model")}}}});});
  server.Post("/api/jobs",[&](const httplib::Request&req,httplib::Response&res){
   if(stopping){reply(res,{{"error","Server stopping"}},503);return;}
   if(!req.has_file("image")){reply(res,{{"error","Missing image"}},400);return;}
@@ -197,7 +197,7 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
   if(action=="correct")reply(response,pipeline.correct_names(input.at("result"),dictionary));
   else reply(response,pipeline.suggest_name(input.at("source"),input.at("translation")));
  });
- server.Post(R"(/api/language/(candidates|verify)|/api/jobs/([0-9a-f-]+)/context-review)",[&](const httplib::Request& req,httplib::Response& res){
+ server.Post(R"(/api/language/(candidates|verify)|/api/jobs/([0-9a-f-]+)/(context-review|glossary))",[&](const httplib::Request& req,httplib::Response& res){
   if(req.body.size()>2*1024*1024){reply(res,{{"error","Language request is too large"}},413);return;}
   const std::string action=req.matches[1],id=req.matches[2];std::unique_ptr<JobLease> lease;
   json input,dictionary;
@@ -217,6 +217,29 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
   struct BusyLanguage{std::atomic<size_t>& n;BusyLanguage(std::atomic<size_t>& value):n(value){++n;}~BusyLanguage(){--n;}}busy(manual_active);
   if(action=="candidates")reply(res,pipeline.glossary_candidates(input));
   else if(action=="verify")reply(res,pipeline.glossary_verify(input));
+  else if(req.matches[3].str()=="glossary"){
+   const auto folder=jobs/id;auto result=read_json(folder/"result.json");
+   require(result.value("target",std::string{})=="Korean","한국어 번역 결과가 필요합니다.");
+   if(fs::is_regular_file(folder/"presentation.json")){
+    const auto view=read_json(folder/"presentation.json");
+    if(view.contains("result")&&view.at("result").value("target",std::string{})=="Korean"&&view.at("result").contains("regions"))result=view.at("result");
+   }
+   json lines=json::array();std::set<std::pair<std::string,std::string>> seen;
+   for(const auto& row:result.at("regions")){
+    if(row.value("type",std::string{})!="text"||row.value("ocrTruncated",false)||row.value("ocrUnreliable",false)||row.value("translationVerificationFailed",false))continue;
+    const auto text=row.value("text",std::string{}),translated=row.value("translation",std::string{});
+    if(text.empty()||translated.empty()||text.size()>1200||translated.size()>1500||!seen.emplace(text,translated).second)continue;
+    lines.push_back({{"id",std::to_string(lines.size())},{"text",text},{"translation",translated}});
+   }
+   const auto cache=folder/"glossary-entities.json";
+   const json key={{"version",2},{"model",config.at("llm_model")},{"lines",lines}};
+   if(fs::is_regular_file(cache)){
+    const auto cached=json::parse(read_text(cache),nullptr,false);
+    if(cached.is_object()&&cached.value("key",json::object())==key&&cached.contains("entries")&&cached.at("entries").is_array()){reply(res,cached.at("entries"));return;}
+   }
+   const auto entries=pipeline.glossary_entities(lines);
+   atomic_json(cache,{{"key",key},{"entries",entries}});reply(res,entries);
+  }
   else reply(res,pipeline.context_review(jobs/id,input,dictionary));
  });
  server.Post(R"(/api/jobs/([0-9a-f-]+)/context-apply)",[&](const httplib::Request& req,httplib::Response& res){
@@ -233,7 +256,7 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
    outcome["result"]=view.at("result");reply(res,outcome);
   }catch(const std::exception& error){reply(res,{{"error",error.what()}},400);}
  });
- server.Get("/api/ping",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true},{"version","0.6.12-native"},{"manualDraftVersion",1},{"dialectMapping",!pipeline.uses_plamo()},{"automaticDialect",!pipeline.uses_plamo()},{"contextReview",!pipeline.uses_plamo()}});});
+ server.Get("/api/ping",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true},{"version","0.6.13-native"},{"manualDraftVersion",1},{"dialectMapping",!pipeline.uses_plamo()},{"automaticDialect",!pipeline.uses_plamo()},{"contextReview",!pipeline.uses_plamo()}});});
  server.Post("/api/shutdown",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true}});stop_requested=1;});
  std::signal(SIGINT,request_stop);std::signal(SIGTERM,request_stop);
 #ifdef _WIN32

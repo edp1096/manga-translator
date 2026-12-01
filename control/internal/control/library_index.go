@@ -23,7 +23,7 @@ type libraryRecord struct {
 
 // List only the immediate files. Crops, masks and restoration intermediates
 // contribute to disk usage, but never to the chapter list.
-func libraryJob(base string, entry os.DirEntry, cached libraryRecord) (JobInfo, libraryRecord, bool) {
+func libraryJob(base string, entry os.DirEntry, cached libraryRecord, metadataOnly bool) (JobInfo, libraryRecord, bool) {
 	id := entry.Name()
 	info, err := entry.Info()
 	if err != nil || !info.IsDir() {
@@ -70,7 +70,7 @@ func libraryJob(base string, entry os.DirEntry, cached libraryRecord) (JobInfo, 
 		return cached.job, cached, true
 	}
 	j := JobInfo{ID: id, Updated: info.ModTime(), HasImage: stamp.original, Kept: stamp.kept, Status: "unknown"}
-	if err := readJobDescription(folder, &j); err != nil {
+	if err := readJobDescription(folder, &j); err != nil || metadataOnly {
 		return j, libraryRecord{}, true
 	}
 	if j.Status == "done" && j.SourceURL != "" && stamp.original && stamp.cleaned && stamp.result.exists && stamp.result.size <= 8<<20 {
@@ -89,6 +89,11 @@ func libraryJob(base string, entry os.DirEntry, cached libraryRecord) (JobInfo, 
 }
 
 func (m *Manager) libraryJobs() ([]JobInfo, error) {
+	return m.listLibraryJobs(false)
+}
+
+// Glossary discovery filters by work before opening the saved dialogue.
+func (m *Manager) listLibraryJobs(metadataOnly bool) ([]JobInfo, error) {
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
 	base, err := safeDestination(m.root, "data/native_api/jobs")
@@ -116,7 +121,7 @@ func (m *Manager) libraryJobs() ([]JobInfo, error) {
 			defer workers.Done()
 			for index := range tasks {
 				entry := entries[index]
-				job, record, ok := libraryJob(base, entry, m.libraryCache[entry.Name()])
+				job, record, ok := libraryJob(base, entry, m.libraryCache[entry.Name()], metadataOnly)
 				if ok {
 					jobs[index] = job
 					records[index] = record
@@ -142,7 +147,9 @@ func (m *Manager) libraryJobs() ([]JobInfo, error) {
 			next[j.ID] = records[i]
 		}
 	}
-	m.libraryCache = next
+	if !metadataOnly {
+		m.libraryCache = next
+	}
 	sortJobs(present)
 	return present, nil
 }

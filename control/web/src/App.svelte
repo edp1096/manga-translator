@@ -1,6 +1,8 @@
 <script>
  import ActionDialog from "./ActionDialog.svelte";
  import {onMount} from 'svelte';
+ import DialogueStyles from './DialogueStyles.svelte';
+ import UsageNotes from './UsageNotes.svelte';
  import Fonts from './Fonts.svelte';
  import Icon from './Icon.svelte';
  import InfoPopover from './InfoPopover.svelte';
@@ -32,7 +34,7 @@
  const locked=()=>acting||state?.busy||running()||quitting;
  const selectedName=group=>group==='restoration'?(state?.settings?.restorationBackend==='libtorch'?'LibTorch CUDA · API 시작 시 상주 로딩':state?.models?.some(m=>m.id==='manga-lama'&&m.installed)?'설치됨 · 복원 사용 가능':'선택 기능 · 복원하려면 다운로드하세요'):state?.models?.find(m=>m.group===group&&m.selected)?.name||'모델을 선택하세요';
  const remoteServer=!['localhost','127.0.0.1','[::1]'].includes(location.hostname);
- const menus=[['overview','grid','개요'],['setup','download','설치 관리'],['library','folder','번역 서재'],['jobs','folder','작업 데이터'],['extension','chrome','크롬 확장'],['devices','link','기기 연결'],['logs','activity','실행 기록']];
+ const menus=[['overview','grid','개요'],['setup','download','설치 관리'],['library','folder','번역 서재'],['usage','text','용법 메모'],['speech','bubble','작품 말투'],['jobs','folder','작업 데이터'],['extension','chrome','크롬 확장'],['devices','link','기기 연결'],['logs','activity','실행 기록']];
  const groupIcons={application:'server',runtime:'cpu',layout:'bubble',ocr:'text',translation:'translate'};
  const descriptions={application:'페이지 분석부터 번역 결과까지 처리합니다.',runtime:'이 기기에 맞는 네이티브 실행 환경입니다.',layout:'Koharu 768 · 말풍선과 글자 영역을 찾습니다.',ocr:'Hayai v2 INT8 · 원문을 읽습니다.',translation:'선택한 언어모델로 대사를 옮깁니다.'};
  const stages={verifying:'파일 확인 중',downloading:'다운로드 중',installing:'설치 중',prerequisites:'실행 환경 확인',done:'준비 완료',paused:'일시 정지',error:'준비 실패'};
@@ -173,6 +175,10 @@
 <button class="button secondary" onclick={saveExecution} disabled={running()||state?.busy||acting||(draftOCR==='tensorrt'&&!canUseTensorRT)}>설정 저장</button></div></section>
     <section class="sources"><h3>라이선스 및 출처</h3><p>모델과 외부 라이브러리에는 각각의 이용 조건이 적용됩니다.</p><div>{#each state?.licenses||[] as license}<a href={license.url} target="_blank" rel="noreferrer">{license.name}<span>{license.license}</span><Icon name="external" size={13}/></a>{/each}</div></section>
 
+   {:else if view==='speech'}
+    <DialogueStyles {request}/>
+   {:else if view==='usage'}
+    <UsageNotes {request}/>
    {:else if view==='library'}
     <Library {request} {extensionMessage} locked={dataLocked}/>
    {:else if view==='jobs'}

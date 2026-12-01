@@ -32,3 +32,27 @@ const autoDialect=names.dictionary({...dialectOnly,dialects:{any:'auto',kyushu:'
 assert.equal(autoDialect.dialects.any,'auto');
 assert.equal(autoDialect.dialects.kyushu,'standard');
 assert.throws(()=>names.validate({...dialectOnly,dialects:{kyushu:'auto'}}));
+
+vm.runInContext(fs.readFileSync(path.join(__dirname,'../extension/glossary-search.js'),'utf8'),context);
+const categoryRows=[
+ {kind:'person',source:'ユキ',translation:'유키'},{kind:'place',source:'八雲村',translation:'야쿠모 마을'},
+ {kind:'organization',source:'蒼天騎士団',translation:'창천 기사단'},{kind:'term',source:'月影斬',translation:'월영참'}
+];
+const pages=[{chapter:'https://reader.test/ch1',entries:categoryRows},{chapter:'https://reader.test/ch2',entries:[
+ categoryRows[0],{...categoryRows[0],source:'姫奈',translation:'히나'},{...categoryRows[0],source:'姫奈',translation:'히메나'}
+]}];
+const result=context.MangaGlossary.libraryEntries([],pages);
+assert.equal(result.entries.length,4);assert.equal(result.ambiguous,1);
+assert.deepEqual([...result.entries].map(e=>e.kind).sort(),['organization','person','place','term']);
+assert(result.entries.every(e=>e.reference===pages[0].chapter));
+console.log('PASS work entity types, repeated mentions, conflicting spellings and provenance');
+
+const groupEvidence=[{chapter:pages[0].chapter,coverLabels:['マンガタイトル'],groupLines:[['白虎一味を追う','백호 일당을 쫓아']],entries:[
+ {kind:'organization',source:'マンガタイトル',translation:'만화 제목'},{kind:'organization',source:'白虎一味',translation:'백호'}
+]}];
+const groups=context.MangaGlossary.libraryEntries([],groupEvidence).entries;
+assert.equal(groups.length,1);assert.equal(groups[0].translation,'백호 일당');
+
+assert(context.MangaGlossary.publisherTitle('『山の道』 作者 ｜ 出版社',['山の道']));
+assert(!context.MangaGlossary.publisherTitle('『山の道 外伝』 作者 ｜ 出版社',['山の道']));
+assert(!context.MangaGlossary.publisherTitle('山の道2 ｜ 出版社',['山の道']));

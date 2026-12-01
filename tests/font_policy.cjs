@@ -85,13 +85,13 @@ assert.deepEqual(Array.from(generalUpdated.roles.impact.candidates),originalImpa
 console.log('PASS genre-specific emphasis/effects, migration of original defaults and preservation of custom rules');
 
 const candidateSets={
- clean:[['cleansans','chalk'],['straighttitle','boardmarker'],['dictation']],
+ clean:[['sowooju','cleansans'],['straighttitle','boardmarker'],['dictation']],
  lyrical:[['narration'],['certificate','boardmarker'],['stone']],
  rounded:[['freetime'],['dictation','timetable'],['reflective']],
  sketch:[['sussticks'],['bookmark','timetable'],['handwritten']]
 };
 const fixedSets={
- clean:['sowooju','sowooju','picturediary',true],
+ clean:['chalk','sowooju','picturediary',true],
  lyrical:['serif','nature','nightsky',false],
  rounded:['roundsmile','roundsmile','milkyway',true],
  sketch:['outing','outing','colorpencil',true]
@@ -103,7 +103,9 @@ for(const [preset,[dialogue,shout,narration,shoutBold]] of Object.entries(fixedS
   const candidates=candidateSets[preset][['dialogue','shout','narration'].indexOf(role)];
   const rule=profile.roles[role];
   assert.deepEqual(Array.from(rule.candidates),candidates);
-  const previous={preset,version:3,roles:{[role]:{...rule,candidates:[]}}};
+  const oldFallback=preset==='clean'&&role==='dialogue'?'sowooju':rule.fallback;
+  const previous={preset,version:3,roles:{[role]:{...rule,fallback:oldFallback,candidates:[]}}};
+  assert.equal(f.normalizeWorkPolicy(previous).roles[role].fallback,id);
   assert.deepEqual(Array.from(f.normalizeWorkPolicy(previous).roles[role].candidates),candidates);
   previous.roles[role].bold=!bold;
   assert.deepEqual(Array.from(f.normalizeWorkPolicy(previous).roles[role].candidates),[]);
@@ -118,6 +120,23 @@ for(const [preset,[dialogue,shout,narration,shoutBold]] of Object.entries(fixedS
  assert.equal(f.choice({...row('impact'),type:'effect'},'Korean'),'impact');
  profile.roles.impact.candidates.length=0;
  assert.equal(f.presetPolicy(preset).roles.impact.candidates.length,2);
+}
+const cleanDialogue=(version,fallback,candidates)=>f.normalizeWorkPolicy({
+ preset:'clean',version,roles:{dialogue:{fallback,candidates,bold:true}}
+}).roles.dialogue;
+for(const oldCandidates of [['cleansans','chalk'],['chalk','cleansans']]){
+ const migrated=cleanDialogue(4,'sowooju',oldCandidates);
+ assert.equal(migrated.fallback,'chalk');
+ assert.deepEqual(Array.from(migrated.candidates),['sowooju','cleansans']);
+ assert.equal(migrated.bold,true);
+}
+for(const [version,fallback,candidates] of [
+ [4,'sowooju',[]],[4,'sowooju',['chalk']],[4,'stone',['cleansans','chalk']],
+ [f.presetPolicy('clean').version,'sowooju',['cleansans','chalk']]
+]){
+ const custom=cleanDialogue(version,fallback,candidates);
+ assert.equal(custom.fallback,fallback);
+ assert.deepEqual(Array.from(custom.candidates),candidates);
 }
 const crypto=require('node:crypto');
 const fontDir=path.resolve(__dirname,'../extension/fonts'),sources=JSON.parse(fs.readFileSync(path.join(fontDir,'sources.json')));
