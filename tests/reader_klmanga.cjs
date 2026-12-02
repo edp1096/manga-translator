@@ -4,11 +4,11 @@ const {chromium} = require(process.env.MANGA_PLAYWRIGHT || 'playwright');
 
 (async () => {
  const browser = await chromium.launch({headless:true,channel:process.env.MANGA_BROWSER_CHANNEL || 'chromium'});
- try {
+ async function check(address){
   const page=await browser.newPage({viewport:{width:480,height:500}});
-  await page.route('https://klmanga.black/**', r=>r.fulfill({contentType:'text/html',body:
+  await page.route(new URL(address).origin+'/**', r=>r.fulfill({contentType:'text/html',body:
    '<style>img{display:block;width:200px}</style><div class="go-open-popup-wrap"><a class="go-open-popup" href="#">Read</a></div><div class="z_content"></div><div class="premium-loading"></div>'}));
-  await page.goto('https://klmanga.black/manga-raw/example/chapter-7.1/');
+  await page.goto(address);
   await page.addScriptTag({path:path.resolve(__dirname,'../extension/readers.js')});
   const result=await page.evaluate(async()=>{
    const image=(colors)=>{
@@ -35,6 +35,11 @@ const {chromium} = require(process.env.MANGA_PLAYWRIGHT || 'playwright');
    return {closed,colors,dims:pages.map(p=>[p.width,p.height]),visible:r.top<innerHeight&&r.bottom>0,current:reader.currentIndex(),same:reader.pages().every((p,i)=>p.sourceURL===keys[i])};
   });
   assert.deepEqual(result,{closed:0,colors:[[255,0,0],[0,0,255],[0,255,0],[255,255,255],[128,0,128]],dims:Array(5).fill([100,140]),visible:true,current:2,same:true});
+  await page.close();
+ }
+ try {
+  await check('https://klmanga.black/manga-raw/example/chapter-7.1/');
+  await check('https://klmanga.show/manga-raw/'+encodeURIComponent('え、社内システム全てワンオペしている私を解雇')+'/chapter-33/');
   console.log('PASS KLManga lazy chapter opening, stacked and single scans, slice pixels, navigation and stable page keys');
  } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

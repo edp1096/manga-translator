@@ -351,8 +351,8 @@
   };
  }
  function create({capture,fetchImage,onWait,cancelled,metadata:readMetadata}={}){
-  if(location.hostname==='klmanga.black'&&/^\/manga-raw\/[^/]+\/chapter-[^/]+\/?$/.test(location.pathname))return klmangaReader({fetchImage,cancelled});
   const host=location.hostname;
+  if(['klmanga.black','klmanga.show'].includes(host)&&/^\/manga-raw\/[^/]+\/chapter-[^/]+\/?$/.test(location.pathname))return klmangaReader({fetchImage,cancelled});
   const yanmaga=yanmagaReader({onWait,cancelled,metadata:readMetadata});if(yanmaga)return yanmaga;
   const extra=extraReader({capture,fetchImage,onWait,cancelled,metadata:readMetadata});if(extra)return extra;
   let kind,name;
