@@ -3,6 +3,15 @@
 
 int main() {
  using namespace context_translation;
+ assert(counted_absence("ゆびが1つない"));
+ assert(counted_absence("鍵が ２ 本ない。"));
+ assert(counted_absence("カードが三枚ありません。"));
+ assert(counted_absence("部品がひとつ無いね"));
+ assert(!counted_absence("指が一本入らない"));
+ assert(!counted_absence("鍵が一つもない"));
+ assert(!counted_absence("一つないではいけない理由を話す"));
+ assert(!counted_absence("箱が二つないと困る"));
+
  const auto defaults=read_json(fs::path(__FILE__).parent_path()/"../control/internal/control/ja-ko-usage.json");
  const auto rules=parse_usage(defaults);
  const auto reproach=usage_note(rules,"言わんこっちゃない");
@@ -65,6 +74,11 @@ int main() {
  assert(spoken_reading("ねっ寝てまひぇんシスター")=="ねっ寝てませんシスター");
  assert(!reversed("negative","아, 안 잤어요, 수녀님!"));
  assert(polarity("一緒に勝負しませんか").empty());
+ assert(polarity("もしかしたら多頭龍かもしれない").empty());
+ assert(polarity("彼は来ないかも知れません。").empty());
+ assert(polarity("失敗したかもしれなかった").empty());
+ assert(polarity("食べられない")=="negative");
+ assert(polarity("理由は知れない")=="negative");
  assert(polarity("行けないんじゃい")=="negative");
  assert(ending_only("오, 두 배로 대답하는군.","오, 두 배로 대답하는 건가."));
  assert(added_latin_note("寸勁", "촌경(Inch Power)", json::array()));

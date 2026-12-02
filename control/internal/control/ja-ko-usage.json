@@ -299,5 +299,18 @@
       "いわんこっちゃ"
     ],
     "note": "걱정하거나 경고했던 일이 실제로 벌어진 뒤의 핀잔이나 탄식. ほら와 이어지면 ‘거봐, 내가 뭐랬어…’, 혼잣말이면 ‘그럴 줄 알았지…’처럼 옮긴다. ない를 생략해도 뜻은 같고, 말끝의 여운과 화자의 높임을 살린다."
+  },
+  {
+    "forms": [
+      "翼"
+    ],
+    "note": "Common noun: 날개 (wing). Default to this ordinary sense even in fragments. Only use a personal name when the source establishes a person; do not infer one from punctuation. Interpret compounds as units."
+  },
+  {
+    "forms": [
+      "壊滅",
+      "潰滅"
+    ],
+    "note": "도시·항구 같은 장소가 파괴된 광경을 보고 하는 대사라면 ‘폐허가 되다’, ‘쑥대밭이 되다’처럼 옮긴다. 부대·세력·조직이 무너졌다면 ‘궤멸되다’가 어울린다. 壊滅的な被害는 피해가 극심하거나 치명적이라는 뜻으로, 전부 사라졌다고 단정하지 않는다."
   }
 ]

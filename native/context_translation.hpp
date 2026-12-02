@@ -161,12 +161,29 @@ inline std::string polarity(const std::string& source) {
   if(ends_with(clause,"ない")||ends_with(clause,"なかった"))return "negative";
   return "affirmative";
  }
+ // A clause ending in かもしれない expresses possibility. A negative verb
+ // inside that clause does not make the modal ending itself negative.
+ for(const std::string form:{"かもしれ","かも知れ"}){
+  for(const std::string ending:{"ない","ません","なかった","なかったです"})
+   if(ends_with(text,form+ending))return {};
+ }
  // Invitations such as しませんか are not statements of negation.
  if(source.find('?')!=std::string::npos||source.find("？")!=std::string::npos)return {};
  if(text.find("まひぇん")!=std::string::npos)return "negative";
  for(const std::string suffix:{"ません","まひぇん","なかった","じゃない","ではない","ていない","てない","れない","なかったです"})
   if(ends_with(text,suffix))return "negative";
  return {};
+}
+// Identify the predicate in a counted noun phrase before neighbouring
+// dialogue is batched. A negative verb after the counter has its own sense.
+inline bool counted_absence(const std::string& source) {
+ if(source.find("ない")==std::string::npos&&source.find("無い")==std::string::npos&&
+    source.find("なかった")==std::string::npos&&source.find("ありません")==std::string::npos)return false;
+ static const std::regex phrase(
+  "(?:が|は)(?: |　)*(?:(?:[0-9]|０|１|２|３|４|５|６|７|８|９|一|二|三|四|五|六|七|八|九|十|百|千){1,10}"
+  "(?: |　)*(?:つ|個|本|枚|台|冊|組|足|点|箱|袋|か所|箇所)|ひとつ|ふたつ|みっつ|よっつ)"
+  "(?: |　)*(?:ない|無い|なかった|ありませんでした|ありません)(?:です|んだ|ね|よ|の|か)*$");
+ return std::regex_search(trim_tail(source),phrase);
 }
 inline bool korean_negative(std::string text) {
  for(const std::string prefix:{"아니,","아니.","아니 "})if(text.rfind(prefix,0)==0){text.erase(0,prefix.size());break;}

@@ -58,6 +58,181 @@
   }));
   return {entries,ambiguous:blocked.size,conflicts:[...blocked]};
  }
+ // Collect evidence by source spelling across saved pages. A title containing a
+ // character's name is evidence for the title, not for the character's spelling.
+ const entityEndings=[['一族','족'],['族','족'],['王国','왕국'],['騎士団','기사단'],['部隊','부대'],['山脈','산맥'],['村','마을'],['城','성'],['島','섬']];
+ const labelText=s=>s.trim().replace(/^[『「“"']+|[』」”"'。.!?！？…]+$/gu,'').trim();
+ function savedSpellings(source,lines){
+  const variants=new Map(),ending=entityEndings.find(([ja])=>source.endsWith(ja))?.[1];
+  for(const e of lines){
+   let word='';
+   if(labelText(e.original)===source)word=labelText(e.rendered);
+   else if(ending){
+    const matches=[...e.rendered.matchAll(new RegExp('[가-힣]{1,16}?'+ending+'(?=$|[^가-힣]|(?:이|가|을|를|은|는|의|에|으|과|와|도|만|으로|처럼|이라|에게|들))','gu'))];
+    if(matches.length===1)word=matches[0][0];
+   }
+   if(word&&word.length<=60&&/[가-힣]/u.test(word)&&!variants.has(word))variants.set(word,{...e,translation:word});
+  }
+  return [...variants.values()];
+ }
+ function workEvidence(pages,title,pageURL,names=[]){
+  const addressPattern=/(?:https?:\/\/|www\.)?[A-Za-z\d-]+(?:\.[A-Za-z\d-]+)*\.[a-z]{2,16}(?:\/[A-Za-z\d_/%.-]*)?/gu;
+  const addressesInPrint=new Set();
+  for(const page of pages)for(const {text} of page.lines||[]){
+   for(const [address] of text.matchAll(addressPattern))addressesInPrint.add(address.toLowerCase());
+  }
+  function withoutWebAddresses(text){
+   return text.replace(addressPattern,' ').replace(/[A-Za-z\d-]+,[a-z]{2,16}/gu,word=>
+    addressesInPrint.has(word.replace(',','.').toLowerCase())?' ':word);
+  }
+  const titles=new Set();
+  const addresses=new Set([pageURL,...pages.map(p=>p.chapter)]),labels=new Set([title,...pages.map(p=>p.title).filter(Boolean)]);
+  for(const address of addresses){
+   for(const part of new URL(address).pathname.split('/')){
+    try{if(/[ぁ-ヿ㐀-鿿]/u.test(decodeURIComponent(part)))labels.add(decodeURIComponent(part));}catch{}
+   }
+  }
+  for(const value of labels){
+   const label=cleanTitle(value).replace(/[-\s]+raw(?:[-\s]+free)?$/iu,'').trim();
+   if(label.length>=2&&label.length<=80)titles.add(label);
+  }
+  const terms=new Map();
+  function record(source,role,line,page){
+   if(source.length<2||source.length>60||commonRoles.has(source)||!/[\p{L}]/u.test(source))return;
+   let e=terms.get(source);
+   if(!e){e={source,role,pages:new Set(),chapters:new Set(),examples:new Map()};terms.set(source,e);}
+   if(role==='title'||!e.role)e.role=role;
+   e.pages.add(page.id);e.chapters.add(page.chapter);
+   const key=line.text+'\n'+line.translation;
+   if(!e.examples.has(key))e.examples.set(key,{original:line.text,rendered:line.translation,chapter:page.chapter});
+  }
+  for(const page of pages)for(const line of page.lines||[]){
+   const text=withoutWebAddresses(line.text).trim(),label=text.replace(/^[『「]|[』」]$/gu,'');
+   if(!text)continue;
+   if(titles.has(label)){record(label,'title',line,page);continue;}
+   if(/フィクション|無断転載|著作権|実在.{0,20}(人物|団体)|月刊.{0,15}(マガジン|No\.)|(?:copyright|all rights reserved)/iu.test(text))continue;
+   const tokens=new Map();
+   for(const m of text.matchAll(/[ァ-ヺ][ァ-ヺー]*(?:・[ァ-ヺ][ァ-ヺー]*)*(?:一族|部族|族|村|城|王国)?/gu))tokens.set(m[0],'');
+   for(const m of text.matchAll(/[\p{Script=Han}々]{2,16}/gu))tokens.set(m[0],/(?:一族|族|王国|村|島|城|山脈|部隊|騎士団)$/u.test(m[0])?'named':'');
+   for(const m of text.matchAll(/([\p{Script=Han}々ぁ-ゖ]{2,10}?)(?:さん|さま|ちゃん|くん)(?=[\s、。！？!?]|$)/gu))tokens.set(m[1],'');
+   for(const m of text.matchAll(/\b[A-Z][a-zA-Z'-]{2,}(?: [A-Z][a-zA-Z'-]{2,})*\b/gu))tokens.set(m[0],'');
+   for(const [token,role] of tokens)record(token,role,{...line,text},page);
+  }
+  const evidence=[];
+  for(const t of terms.values()){
+   if(t.pages.size<2)continue;
+   const lines=[...t.examples.values()].sort((a,b)=>a.original.length-b.original.length);
+   if(t.role!=='title'){
+    const usage=lines.some(e=>{const rest=e.original.replace(t.source,'');return /[ぁ-ゖ]/u.test(rest)||/[a-z]{2}/u.test(rest)&&/\s/u.test(rest);});
+    if(lines.length<2||!usage)continue;
+   }
+   // Retain both direct labels and sentence usage; diversify the publisher's
+   // examples across translations and chapters before using more from one chapter.
+   const examples=[],used=new Set(),chapters=new Set();
+   for(const distinctChapter of [true,false]){
+    for(const e of lines){
+     if(examples.length===6)break;
+     if(distinctChapter&&chapters.has(e.chapter)||used.has(e.rendered)||e.original.length>160||e.rendered.length>220)continue;
+     used.add(e.rendered);chapters.add(e.chapter);examples.push(e);
+    }
+   }
+   if(examples.length)evidence.push({source:t.source,role:t.role,pages:t.pages.size,chapters:t.chapters.size,examples,variants:savedSpellings(t.source,lines)});
+  }
+  for(const name of names){
+   if(name.pages<2||commonRoles.has(name.source)||!name.variants.length)continue;
+   const readings=[...new Set(name.variants.map(v=>v.reading).filter(Boolean))];
+   let proof=evidence.find(p=>p.source===name.source);
+   if(!proof){
+    proof={source:name.source,role:'',chapters:name.chapters,pages:name.pages,examples:[],variants:[]};
+    evidence.push(proof);
+   }
+   if(readings.length===1)proof.reading=readings[0];
+   for(const v of name.variants){
+    if(!proof.variants.some(other=>other.translation===v.translation))proof.variants.push(v);
+    if(!proof.examples.some(other=>other.original===v.original&&other.rendered===v.rendered))proof.examples.unshift(v);
+   }
+  }
+  return evidence.sort((a,b)=>Number(b.role==='title')-Number(a.role==='title')||b.chapters-a.chapters||b.pages-a.pages||a.source.localeCompare(b.source));
+ }
+ function workVerificationRow(p,id){
+  return {id:String(id),term:p.source,reading:p.reading||(/^[ァ-ヺー]+$/u.test(p.source)?p.source:''),
+   evidenceType:'저장된 동일 작품 원문과 번역이다. 오른쪽은 표기가 서로 다른 기존 번역이다.',
+   entityCheck:'작중 특정 인물, 장소, 부족·단체, 이 작품 제목만 확정한다. 일반 호칭, 욕설, 동작, 출판 정보, 작가명은 uncertain.',
+   role:p.role==='title'?'이 만화의 제목 전체. 뜻과 이름을 모두 살린다.':p.role==='named'?'특정 부족, 조직 또는 지명인지 판단한다.':'',
+   observed:p.variants.slice(0,12).map(v=>v.translation),
+   canonical:'기존 번역은 오역을 포함한다. 원문 합성어의 수식 관계와 고유명의 읽기를 확인하고 의미를 보존하는 한국어 표기를 선택하라. 다수결로 오역을 채택하거나 kanji를 답에 병기하지 않는다. 인명은 person, 고유 부족은 organization이다.',
+   context:p.examples.slice(0,5).map(e=>(p.role==='title'?'作品名 ':'')+e.original+' → '+e.rendered)};
+
+ }
+ function workVerdict(proof,verdict){
+  if(!verdict||verdict.status!=='confirmed'||!['person','place','organization','term'].includes(verdict.kind))return null;
+  if(verdict.kind==='term'&&!proof.role)return null;
+  if(['place','organization','person'].includes(verdict.kind)&&/(?:試験|試合|作戦|訓練)$/u.test(proof.source)&&/(?:시험|시합|경기|작전|훈련)$/u.test(verdict.korean||''))return null;
+  const translation=verdict.korean?.trim();
+  if(!translation||translation.length>60||!/[가-힣]/u.test(translation)||/[ぁ-ヿ㐀-鿿\r\n\t]/u.test(translation))return null;
+  // A short substring in the middle of another Korean word is not an attestation.
+  const spelling=translation.replace(/\s/gu,'');
+  const hits=proof.examples.filter(e=>{
+   const parts=e.rendered.split(translation);
+   if(parts.slice(0,-1).some((part,i)=>!/[가-힣]$/u.test(part)&&(!/^[가-힣]/u.test(parts[i+1])||/^(?:에게|에서|으로|이라|라고|처럼|하고|까지|부터|이다|이야|입니다|이랑|랑|은|는|이|가|을|를|의|에|와|과|도|만|씨|님|짱|군|야|아)(?:$|[^가-힣])/u.test(parts[i+1]))))return true;
+   return proof.role==='title'&&e.rendered.replace(/\s/gu,'')===spelling;
+  });
+  const attested=proof.variants.find(v=>v.translation.replace(/\s/gu,'')===spelling);
+  if(proof.role==='title'&&!attested)return null;
+  // A descriptive group name can have a sound target rendering that no old
+  // line got entirely right. Require independent, similar, attested group forms.
+  const ending=entityEndings.find(([ja])=>proof.source.endsWith(ja))?.[1];
+  if(proof.role==='named'&&ending){
+   const kind=['족','기사단','부대'].includes(ending)?'organization':'place';
+   if(verdict.kind!==kind)return null;
+  }
+  const near=ending&&spelling.endsWith(ending)?proof.variants.filter(v=>{
+   const word=v.translation.replace(/\s/gu,'');
+   if(!word.endsWith(ending)||Math.min(word.length,spelling.length)<4)return false;
+   const shorter=word.length<spelling.length?word:spelling,longer=word.length<spelling.length?spelling:word;
+   if(longer.length===shorter.length)return [...longer].filter((c,i)=>c!==shorter[i]).length===1;
+   return longer.length===shorter.length+1&&[...longer].some((_,i)=>longer.slice(0,i)+longer.slice(i+1)===shorter);
+  }):[];
+  if(!hits.length&&!attested&&new Set(near.map(v=>v.chapter)).size<2)return null;
+  const example=attested||hits[0]||near[0];
+  return {kind:proof.role==='title'?'term':verdict.kind,source:proof.source,translation,contextual:verdict.kind==='person',reference:example.chapter};
+ }
+ // Independently attested components can disambiguate several observed renderings
+ // of a title or group. Only select a whole form actually used for that label.
+ function alignWorkEntries(entries,evidence,saved=[]){
+  const compact=v=>v.normalize('NFKC').replace(/\s+/gu,'');
+  const proofs=new Map(evidence.map(p=>[p.source,p]));
+  function distance(a,b){
+   let prior=Array.from({length:b.length+1},(_,i)=>i);
+   for(let i=0;i<a.length;i++){
+    const next=[i+1];
+    for(let j=0;j<b.length;j++)next.push(Math.min(prior[j+1]+1,next[j]+1,prior[j]+Number(a[i]!==b[j])));
+    prior=next;
+   }
+   return prior[b.length];
+  }
+  return entries.map(e=>{
+   const proof=proofs.get(e.source);
+   if(!['title','named'].includes(proof?.role)||proof.variants.length<2)return e;
+   const stems=[...saved,...entries].filter(root=>root.source!==e.source&&root.source?.length>=2&&e.source.includes(root.source)&&root.translation?.length>=2&&
+    (saved.includes(root)||proofs.get(root.source)?.chapters>=2)).map(root=>compact(root.translation));
+   const original=compact(e.translation);
+   const missing=stems.filter(stem=>!original.includes(stem)&&proof.variants.some(v=>compact(v.translation).includes(stem)));
+   if(!missing.length)return e;
+   const supported=stems.filter(stem=>original.includes(stem)).concat(missing);
+   const choices=new Map();
+   for(const v of proof.variants){
+    const label=compact(v.translation);
+    if(supported.every(stem=>label.includes(stem))&&!choices.has(label))choices.set(label,v);
+   }
+   const ranked=[...choices].map(([label,v])=>({v,score:distance(original,label)})).sort((a,b)=>a.score-b.score);
+   if(!ranked.length||ranked[0].score>Math.max(2,original.length/3)||ranked[0].score===ranked[1]?.score)return e;
+   return {...e,translation:ranked[0].v.translation,reference:ranked[0].v.chapter};
+  });
+ }
+ function workReview(proof){
+  return proof.variants.length>1?{source:proof.source,kind:proof.role==='title'?'term':'person',pages:proof.pages,chapters:proof.chapters,variants:proof.variants}:null;
+ }
  const searchable = text => String(text||'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
  const cleanTitle = title => String(title||'').replace(/\s+(?:raw|raw free|chapter|episode|제?\s*\d+화|第\d+話)\b.*$/iu,'').split(/\s+[|｜]\s+/)[0].trim().slice(0,110);
  function official(value) {
@@ -340,5 +515,5 @@
   const warning=evidence.size?'':searchUnavailable?'DuckDuckGo 검색 결과를 읽을 수 없습니다. 원작·출판사 주소를 입력해 다시 시도할 수 있습니다.':matched?'현재 작품의 공식 소개에서 확인할 명칭을 찾지 못했습니다.':'현재 작품과 일치하는 공식 출처를 찾지 못했습니다.';
   return {evidence:[...evidence.values()].slice(0,10),warning};
  }
- globalThis.MangaGlossary={discover,discoverFromTitle,publisherTitle,cleanTitle,lookupTerms,libraryEntries};
+ globalThis.MangaGlossary={alignWorkEntries,workVerificationRow,workEvidence,workVerdict,workReview,discover,discoverFromTitle,publisherTitle,cleanTitle,lookupTerms,libraryEntries};
 })();

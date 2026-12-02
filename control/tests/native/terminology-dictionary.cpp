@@ -75,6 +75,17 @@ int main(){
  auto chinese=english;chinese["target"]="Chinese";chinese["entries"][1]["translation"]="安";chinese["honorifics"][0]={{"source","ちゃん"},{"translation","小"},{"position","prefix"}};
  assert(consistent_names("アンちゃん","小安",checked_dictionary(chinese,"Chinese")));
  auto no_reading=input;no_reading["entries"][0]["matchReading"]=false;assert(mentioned_names("ヴァルキュリア",checked_dictionary(no_reading,"Korean")).empty());
+ auto terms=checked_dictionary({{"target","Korean"},{"entries",json::array({{{"kind","term"},{"source","龍"},{"translation","용"}}})}},"Korean");
+ json glosses=json::array();
+ assert(expected_names("多頭龍と龍",terms,&glosses).size()==1);
+ assert((glosses==json::array({{{"compound","多頭龍"},{"part","龍"},{"meaning","용"}}})));
+ assert(consistent_names("多頭龍かもしれない","다두룡일지도 몰라",terms));
+ assert(!consistent_names("龍かもしれない","다두룡일지도 몰라",terms));
+ assert(!consistent_names("多頭龍と龍","다두룡",terms));
+ assert(expected_names("龍王",terms).empty());
+ terms["entries"].push_back({{"kind","term"},{"source","多頭龍"},{"translation","히드라"}});
+ glosses.clear();assert(expected_names("多頭龍",terms,&glosses).at(0).at("required")=="히드라"&&glosses.empty());
+ assert(!consistent_names("多頭龍","다두룡",terms));
  auto invalid=input;invalid["entries"].push_back({{"source","ヴァルキュリア"},{"translation","다른 명칭"}});bool rejected=false;try{checked_dictionary(invalid,"Korean");}catch(...){rejected=true;}assert(rejected);
  std::cout<<"PASS terms/readings, Chinese/English/Spanish/Portuguese sources, word boundaries, prefix/suffix/omitted honorifics, output languages and correction limits\n";
 }

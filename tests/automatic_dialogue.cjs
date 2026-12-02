@@ -3,6 +3,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(require.resolve('../extension/content.js'), 'utf8');
 const scope = {entries: [], lightweightDisplay: false, pageCache: [], pageIdentity: () => 'chapter'};
+scope.document = {createElement: () => ({getContext: () => null})};
+vm.runInNewContext(fs.readFileSync(require.resolve('../extension/render.js'), 'utf8'), scope);
 vm.runInNewContext(source.slice(source.indexOf('function suspectDialogue('), source.indexOf('async function restoreEntryNow(')), scope);
 const line = (id, text, translation, type = 'text') => ({id, text, translation, type});
 const first = line(1, 'どんな技を教えるか悩んだ', '이 손을 보고 떠올랐다!');

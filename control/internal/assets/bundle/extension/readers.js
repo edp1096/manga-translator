@@ -82,6 +82,38 @@
 
   if(location.hostname==='www.pixiv.net'&&/^\/(?:[a-z]{2}\/)?artworks\/\d+\/?$/.test(location.pathname)){const id=location.pathname.match(/artworks\/(\d+)/)[1],response=await fetch('/ajax/illust/'+id+'/pages',{credentials:'include',signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error('Pixiv 원본 목록 HTTP '+response.status);const data=await response.json();if(data.error||!Array.isArray(data.body)||!data.body.length||data.body.length>2000)throw Error('Pixiv 원본 목록을 읽을 수 없습니다.');return {url:location.href,pages:data.body.map(p=>({url:p.urls?.original,width:p.width,height:p.height}))};}
 
+  if(location.hostname==='soraraw.com'&&/^\/manga\/[^/]+\/ch-[^/]+\/?$/.test(location.pathname)){
+   const vertical=document.getElementById('chapter-vertical-scroll');
+   const root=vertical||document.querySelector('.swiper-horizontal-reader.swiper-initialized');
+   if(!root)return null;
+   const nodes=[...root.querySelectorAll(vertical?':scope > [data-index]':':scope > .swiper-wrapper > .swiper-slide[data-swiper-slide-index]')];
+   if(!nodes.length||nodes.length>2001)return null;
+   const index=node=>Number(vertical?node.dataset.index:node.dataset.swiperSlideIndex);
+   // A spread can start with an intro slide. The numbered artwork, including
+   // lazy slots without images yet, must have the same page key in every layout.
+   let offset=0;
+   if(!vertical){
+    const sample=root.querySelector('.swiper-slide[data-swiper-slide-index] :is(img[alt^="頁 "],canvas[aria-label^="頁 "])');
+    const number=(sample?.getAttribute('alt')||sample?.getAttribute('aria-label'))?.match(/^頁\s+(\d+)$/);
+    if(!number)return null;
+    offset=index(sample.closest('.swiper-slide'))-(Number(number[1])-1);
+   }
+   const artwork=nodes.filter(node=>index(node)>=offset);
+   if(!artwork.length||artwork.length>2000||!artwork.every((node,i)=>index(node)===offset+i))return null;
+   const slots=artwork.map((_,i)=>i+1);
+   if(command?.action==='locate'&&Number.isInteger(command.slot)){
+    const target=artwork[command.slot-1];
+    if(!target)return null;
+    if(vertical)target.scrollIntoView({block:'center',behavior:'instant'});
+    else{
+     const viewer=root.swiper;
+     if(!viewer||viewer.destroyed)return null;
+     root.scrollIntoView({block:'nearest',behavior:'instant'});
+     viewer.slideTo(Array.prototype.indexOf.call(target.parentElement.children,target),0);
+    }
+   }
+   return {url:location.href,total:slots.length,slots};
+  }
   if(location.hostname==='www.manga-up.com'&&/^\/titles\/\d+\/chapters\/\d+\/?$/.test(location.pathname)){
    const root=[...document.querySelectorAll('.swiper')].find(n=>n.querySelector('img[alt^="マンガページ"]'));
    if(!root)return null;
@@ -142,7 +174,7 @@
    const width=Math.round(r.width*scale),height=Math.round(r.height*scale);if(width<1||height<1||width>16000||height>16000||width*height>40000000)throw Error('읽을 수 없는 페이지 크기입니다.');
    return {parts,scale,width,height};
   }
-  async function navigate(page){await foreground();if(!rows||kind!=='younganimal')await prepare();if(!rows.some(r=>r.slot===page?.slot&&r.sourceURL===page?.sourceURL))throw Error('현재 회차의 페이지가 아닙니다.');
+  async function navigate(page){await foreground();await prepare();if(!rows.some(r=>r.slot===page?.slot&&r.sourceURL===page?.sourceURL))throw Error('현재 회차의 페이지가 아닙니다.');
    await readMetadata?.({action:'locate',slot:page.slot});check();let nextAttempt=performance.now()+700;
    return until(async()=>{const node=element(page);if(shown(page))return tiles(node)?node:null;if(performance.now()>=nextAttempt){await readMetadata?.({action:'locate',slot:page.slot});nextAttempt=performance.now()+700;}return null;},'얀마가 페이지 이미지가 아직 표시되지 않았습니다.');
   }
@@ -152,11 +184,11 @@
   };
  }
  // These adapters index only artwork slots in the already-open public viewer.
- function extraReader({capture,onWait,cancelled,metadata:readMetadata}={}){
+ function extraReader({capture,fetchImage,onWait,cancelled,metadata:readMetadata}={}){
   const host=location.hostname,path=location.pathname;
-  const kind=host==='younganimal.com'&&/^\/episodes\/[a-zA-Z0-9_-]+\/?$/.test(path)?'younganimal':host==='ynjn.jp'&&/^\/viewer\/\d+\/\d+\/?$/.test(path)?'ynjn':host==='pocket.shonenmagazine.com'&&/^\/title\/\d+\/episode\/\d+\/?$/.test(path)?'pocket':host==='palcy.jp'&&/^\/comics\/\d+\/?$/.test(path)?'palcy':host==='www.manga-up.com'&&/^\/titles\/\d+\/chapters\/\d+\/?$/.test(path)?'mangaup':null;
+  const kind=host==='soraraw.com'&&/^\/manga\/[^/]+\/ch-[^/]+\/?$/.test(path)?'soraraw':host==='younganimal.com'&&/^\/episodes\/[a-zA-Z0-9_-]+\/?$/.test(path)?'younganimal':host==='ynjn.jp'&&/^\/viewer\/\d+\/\d+\/?$/.test(path)?'ynjn':host==='pocket.shonenmagazine.com'&&/^\/title\/\d+\/episode\/\d+\/?$/.test(path)?'pocket':host==='palcy.jp'&&/^\/comics\/\d+\/?$/.test(path)?'palcy':host==='www.manga-up.com'&&/^\/titles\/\d+\/chapters\/\d+\/?$/.test(path)?'mangaup':null;
   if(!kind)return null;
-  const name={younganimal:'영애니멀',ynjn:'영점프+',pocket:'매거진 포켓',palcy:'팔시',mangaup:'망가업'}[kind],identity=pageIdentity(),images=new Map(),cache=new Map();let rows=null,preparing=null,chain=Promise.resolve(),bytes=0;
+  const name={soraraw:'소라로우',younganimal:'영애니멀',ynjn:'영점프+',pocket:'매거진 포켓',palcy:'팔시',mangaup:'망가업'}[kind],identity=pageIdentity(),images=new Map(),cache=new Map();let rows=null,preparing=null,chain=Promise.resolve(),bytes=0;
   const check=()=>{if(cancelled?.())throw Error('작업이 중지되었습니다.');if(pageIdentity()!==identity)throw Error('다른 회차로 이동했습니다. 새로고침을 눌러주세요.');};
   async function foreground(){let told=false;while(document.hidden){check();if(!told){onWait?.(name+' 탭으로 돌아오면 페이지 읽기를 이어갑니다.');told=true;}await sleep(150);}check();}
   async function until(test,message,timeout=18000){let remaining=timeout;while(remaining>0){await foreground();const start=performance.now(),value=await test();check();if(value)return value;await sleep(100);if(!document.hidden)remaining-=performance.now()-start;}throw Error(message);}
@@ -204,17 +236,63 @@
    const slots=await until(async()=>{
     if(kind==='younganimal'){const slots=youngArtwork();return slots.length?slots.map((_,i)=>i+1):null;}
     if(kind==='pocket'){const list=pocketSlots();return list.some(n=>n.querySelector('.c-viewer__comic-item-image'))?list.flatMap((n,i)=>n.querySelector('.c-viewer__comic-item-image')?[i]:[]):null;}
-    if(kind==='palcy'||kind==='ynjn'){const data=await readMetadata?.();return data&&pageIdentity(data.url)===identity&&Number.isInteger(data.total)&&data.total>0&&data.total<=2000&&Array.isArray(data.slots)&&data.slots.length===data.total&&data.slots.every((n,i)=>Number.isInteger(n)&&n>=1&&(!i||n>data.slots[i-1]))?data.slots:null;}
+    if(kind==='palcy'||kind==='ynjn'||kind==='soraraw'){const data=await readMetadata?.();return data&&pageIdentity(data.url)===identity&&Number.isInteger(data.total)&&data.total>0&&data.total<=2000&&Array.isArray(data.slots)&&data.slots.length===data.total&&data.slots.every((n,i)=>Number.isInteger(n)&&n>=1&&(!i||n>data.slots[i-1]))?data.slots:null;}
     const value=await readMetadata?.();if(value&&pageIdentity(value.url)===identity&&Number.isInteger(value.total)&&value.total>0&&value.total<=2000&&Array.isArray(value.slots)&&value.slots.length&&value.slots.every((s,i)=>Number.isInteger(s)&&s>=0&&s<value.total&&(!i||s>value.slots[i-1])))return value.slots;
    },name+' 본문 목록을 읽지 못했습니다. 읽기 뷰어를 연 뒤 새로고침하세요.');
    if(slots.length>2000)throw Error('본문 페이지 수가 너무 많습니다.');rows=slots.map((slot,index)=>({index,slot,sourceURL:identity+'#manga-page='+slot,width:0,height:0}));
   })().finally(()=>preparing=null);return preparing;}
   const pages=()=>rows||[];
-  function element(page){if(!page)return null;if(kind==='younganimal')return youngSlot(page)?.querySelector('.-cv-page-canvas > canvas')||null;if(kind==='ynjn')return document.querySelector('.swiper-slide[data-manga-ynjn-page="'+page.slot+'"] canvas');if(kind==='pocket')return pocketSlots()[page.slot]?.querySelector('.c-viewer__comic-item-image canvas')||null;if(kind==='palcy')return document.getElementById('page-'+page.slot);return upRoot()?.querySelectorAll('.swiper-slide')[page.slot]?.querySelector('img[alt^="マンガページ"]')||null;}
-  function bounds(page){const node=element(page);if(!node)return null;const rect=node.getBoundingClientRect();if(kind!=='palcy')return rect;const image=images.get(page.slot);if(!image)return rect;const factor=Math.min(rect.width/image.naturalWidth,rect.height/image.naturalHeight),width=image.naturalWidth*factor,height=image.naturalHeight*factor,css=getComputedStyle(node),x=css.backgroundPositionX==='0%'||css.backgroundPositionX==='left'?0:css.backgroundPositionX==='100%'||css.backgroundPositionX==='right'?rect.width-width:(rect.width-width)/2;return {left:rect.left+x,top:rect.top+(rect.height-height)/2,width,height,right:rect.left+x+width,bottom:rect.top+(rect.height+height)/2};}
-  function shown(page){const node=element(page);if(!visible(node))return false;const r=node.getBoundingClientRect(),viewport=kind==='younganimal'?node.closest('#xCVPagesWrap'):kind==='ynjn'?node.closest('.swiper'):kind==='pocket'?document.querySelector('.c-viewer__pages-wrap'):kind==='mangaup'?upRoot():node.parentElement,v=viewport?.getBoundingClientRect()||{left:0,right:innerWidth,top:0,bottom:innerHeight};return Math.min(r.right,v.right)-Math.max(r.left,v.left)>r.width*.9&&Math.min(r.bottom,v.bottom)-Math.max(r.top,v.top)>Math.min(r.height,v.height||innerHeight)*.8;}
-  const currentIndex=()=>Math.max(0,pages().findIndex(shown));
+  const soraRoot=()=>document.getElementById('chapter-vertical-scroll')||document.querySelector('.swiper-horizontal-reader.swiper-initialized');
+  function soraArtworkRect(node){
+   const rect=node.getBoundingClientRect(),css=getComputedStyle(node);
+   const sourceWidth=node.naturalWidth||node.width,sourceHeight=node.naturalHeight||node.height;
+   if(css.objectFit!=='contain'||!sourceWidth||!sourceHeight)return rect;
+   const scale=Math.min(rect.width/sourceWidth,rect.height/sourceHeight);
+   const width=sourceWidth*scale,height=sourceHeight*scale;
+   // Single-page images are centred. A spread aligns each page to its inner edge.
+   const [x,y]=css.objectPosition.split(' ').map(value=>parseFloat(value)/100);
+   const left=rect.left+(rect.width-width)*(Number.isFinite(x)?x:.5);
+   const top=rect.top+(rect.height-height)*(Number.isFinite(y)?y:.5);
+   return {left,top,right:left+width,bottom:top+height,width,height};
+  }
+  function element(page){if(!page)return null;
+   if(kind==='soraraw')return soraRoot()?.querySelector('img[alt="頁 '+page.slot+'"],canvas[aria-label="頁 '+page.slot+'"]')||null;
+   if(kind==='younganimal')return youngSlot(page)?.querySelector('.-cv-page-canvas > canvas')||null;if(kind==='ynjn')return document.querySelector('.swiper-slide[data-manga-ynjn-page="'+page.slot+'"] canvas');if(kind==='pocket')return pocketSlots()[page.slot]?.querySelector('.c-viewer__comic-item-image canvas')||null;if(kind==='palcy')return document.getElementById('page-'+page.slot);return upRoot()?.querySelectorAll('.swiper-slide')[page.slot]?.querySelector('img[alt^="マンガページ"]')||null;}
+  function bounds(page){const node=element(page);if(!node)return null;if(kind==='soraraw')return soraArtworkRect(node);const rect=node.getBoundingClientRect();if(kind!=='palcy')return rect;const image=images.get(page.slot);if(!image)return rect;const factor=Math.min(rect.width/image.naturalWidth,rect.height/image.naturalHeight),width=image.naturalWidth*factor,height=image.naturalHeight*factor,css=getComputedStyle(node),x=css.backgroundPositionX==='0%'||css.backgroundPositionX==='left'?0:css.backgroundPositionX==='100%'||css.backgroundPositionX==='right'?rect.width-width:(rect.width-width)/2;return {left:rect.left+x,top:rect.top+(rect.height-height)/2,width,height,right:rect.left+x+width,bottom:rect.top+(rect.height+height)/2};}
+  function shown(page){const node=element(page);if(!visible(node))return false;const r=node.getBoundingClientRect(),viewport=kind==='younganimal'?node.closest('#xCVPagesWrap'):kind==='ynjn'?node.closest('.swiper'):kind==='pocket'?document.querySelector('.c-viewer__pages-wrap'):kind==='mangaup'?upRoot():kind==='soraraw'?null:node.parentElement,v=viewport?.getBoundingClientRect()||{left:0,right:innerWidth,top:0,bottom:innerHeight};return Math.min(r.right,v.right)-Math.max(r.left,v.left)>r.width*.9&&Math.min(r.bottom,v.bottom)-Math.max(r.top,v.top)>Math.min(r.height,v.height||innerHeight)*.8;}
+  function currentIndex(){
+   if(kind!=='soraraw')return Math.max(0,pages().findIndex(shown));
+   let best=-1,area=0;
+   for(const node of soraRoot()?.querySelectorAll('img[alt^="頁 "],canvas[aria-label^="頁 "]')||[]){
+    if(!visible(node))continue;
+    const r=soraArtworkRect(node);
+    const size=Math.max(0,Math.min(r.right,innerWidth)-Math.max(r.left,0))*Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0));
+    if(size>area){area=size;best=Number((node.alt||node.getAttribute('aria-label')).slice(2))-1;}
+   }
+   return best;
+  }
   async function navigate(page){await foreground();if(!rows||kind!=='younganimal')await prepare();if(!rows.some(r=>r.sourceURL===page?.sourceURL))throw Error('현재 회차의 페이지가 아닙니다.');
+   if(kind==='soraraw'){
+    let nextAttempt=0;
+    return until(async()=>{
+     if(performance.now()>=nextAttempt){
+      await readMetadata?.({action:'locate',slot:page.slot});check();nextAttempt=performance.now()+800;
+     }
+     const node=element(page);
+     if(!node){
+      const slot=document.querySelector('#chapter-vertical-scroll > [data-index="'+(page.slot-1)+'"]');
+      if(slot&&/サーバー.{0,80}切り替えて/.test(slot.textContent))throw Error('소라로우 이미지 서버에서 원본을 불러오지 못했습니다. 뷰어에서 다른 이미지 서버를 선택하고 새로고침하세요.');
+      return null;
+     }
+     if(!shown(page))return null;
+     if(node instanceof HTMLCanvasElement){
+      if(!node.width||!node.height||getComputedStyle(node).opacity==='0')return null;
+      try{return node.getContext('2d')?.getImageData(node.width>>1,node.height>>1,1,1).data[3]?node:null;}
+      catch(error){if(error.name==='SecurityError')return node;throw error;}
+     }
+     return node.complete&&node.naturalWidth?node:null;
+    },'소라로우 본문 페이지를 표시하지 못했습니다. 뷰어에서 원본과 이미지 서버를 확인하세요.');
+   }
    if(kind==='younganimal')return navigateYoung(page);
    if(kind==='palcy'){element(page)?.scrollIntoView({inline:'nearest',block:'nearest',behavior:'instant'});}
    else if(kind==='mangaup'||kind==='ynjn'){await readMetadata?.({action:'locate',slot:page.slot});(kind==='ynjn'?ynjnRoot():upRoot())?.scrollIntoView({block:'nearest',inline:'nearest',behavior:'instant'});}
@@ -225,10 +303,28 @@
    }
    return until(()=>{const node=element(page);if(!shown(page))return null;if(node instanceof HTMLImageElement)return node.complete&&node.naturalWidth?node:null;if(node instanceof HTMLCanvasElement){if(!node.width||!node.height)return null;try{return node.getContext('2d').getImageData(Math.floor(node.width/2),Math.floor(node.height/2),1,1).data[3]?node:null;}catch{return node;}}return kind==='palcy'&&!background(node)?null:node;},'페이지 이미지가 아직 표시되지 않았습니다.');
   }
-  return {kind,name,identity,prepare,pages,element,bounds,placeholder,currentIndex,localAnchor:p=>element(p)?.parentElement||null,position:()=>({index:currentIndex(),x:scrollX,y:scrollY}),restore:p=>serial(async()=>{if(pageIdentity()===identity&&pages()[p.index]){await navigate(pages()[p.index]);scrollTo({left:p.x,top:p.y,behavior:'instant'});}}),locate:p=>serial(()=>navigate(p)),read:p=>serial(async()=>{
+  return {kind,name,identity,prepare,pages,element,bounds,placeholder,currentIndex,localAnchor:p=>element(p)?.parentElement||null,position:()=>{
+    const position={index:currentIndex(),x:scrollX,y:scrollY};
+    if(kind==='soraraw'&&document.getElementById('chapter-vertical-scroll')){
+     position.bodyY=document.body.scrollTop;
+     position.readerY=document.getElementById('chapter-vertical-scroll').scrollTop;
+    }
+    return position;
+   },restore:p=>serial(async()=>{
+    if(pageIdentity()!==identity||!pages()[p.index])return;
+    await navigate(pages()[p.index]);scrollTo({left:p.x,top:p.y,behavior:'instant'});
+    const vertical=kind==='soraraw'&&document.getElementById('chapter-vertical-scroll');
+    if(vertical&&Number.isFinite(p.readerY)){document.body.scrollTop=p.bodyY;vertical.scrollTop=p.readerY;}
+   }),locate:p=>serial(()=>navigate(p)),read:p=>serial(async()=>{
    check();const saved=cache.get(p.index);if(saved)return saved;let node=await navigate(p),record;
    if(kind==='palcy'){const url=background(node);if(!url)throw Error('본문 배경 이미지가 없습니다.');const image=new Image();image.src=url;await image.decode();check();images.set(p.slot,image);record=imageRecord(image);}
-   else try{record=imageRecord(node);}catch(error){if(!(node instanceof HTMLCanvasElement))throw error;record=await captureCanvas(node,capture,foreground);}
+   else try{record=imageRecord(node);}catch(error){
+    if(kind==='soraraw'&&node instanceof HTMLImageElement&&error.name==='SecurityError'&&fetchImage){
+     const image=new Image();image.src=await fetchImage(node.currentSrc||node.src);await image.decode();check();
+     if(image.naturalWidth!==node.naturalWidth||image.naturalHeight!==node.naturalHeight)throw Error('소라로우 원본 이미지 크기가 변경되었습니다.');
+     record=imageRecord(image);
+    }else{if(!(node instanceof HTMLCanvasElement))throw error;record=await captureCanvas(node,capture,foreground);}
+   }
    check();cache.set(p.index,record);bytes+=record.data.length;while(bytes>256*1024*1024&&cache.size>1){const [id,item]=cache.entries().next().value;cache.delete(id);bytes-=item.data.length;}return record;
   })};
  }

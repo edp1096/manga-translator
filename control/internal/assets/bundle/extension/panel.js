@@ -166,7 +166,7 @@ function selectionState(){
  $('lightweight-display').disabled=saving||changingDisplay;$('display-mode').disabled=saving||changingDisplay||$('lightweight-display').checked;$('outside-text-mode').disabled=saving||changingDisplay||$('lightweight-display').checked;$('display-retry').disabled=saving||changingDisplay||running||displayBusy;
  if($('name-scope'))$('name-scope').disabled=running||saving||displayBusy||!nameScopeReady||changingNameScope;
  if($('names-correct'))$('names-correct').disabled=running||saving||displayBusy||!nameScopeReady||changingNameScope||!nameWork?.entries?.some(entry=>entry.kind!=='honorific');
- for(const id of ['names-discover','context-review','context-check'])if($(id))$(id).disabled=running||saving||displayBusy;
+ for(const id of ['context-review','context-check'])if($(id))$(id).disabled=running||saving||displayBusy;
  if($('names-undo'))$('names-undo').disabled=running||saving||displayBusy||!nameScopeReady||changingNameScope;
  const all=$('all').querySelector('input');all.checked=known.size>0&&selected.size===known.size;all.indeterminate=selected.size>0&&selected.size<known.size;
 }
@@ -255,7 +255,6 @@ $('outside-text-mode').onchange=async()=>{const mode=$('outside-text-mode').valu
 $('display-retry').onclick=()=>control('displayRetry');
 if($('work-fonts'))$('work-fonts').onclick=()=>rpc({type:'openWorkFonts',tabId}).catch(error=>{noticeUntil=Date.now()+6000;$('status').textContent=error.message;});
 if($('names-settings'))$('names-settings').onclick=()=>rpc({type:'openNames',tabId}).catch(error=>{$('name-status').textContent=error.message;$('name-status').hidden=false;});
-if($('names-discover'))$('names-discover').onclick=()=>rpc({type:'openNames',tabId,auto:true}).catch(error=>{$('name-status').textContent=error.message;$('name-status').hidden=false;});
 if($('context-review'))$('context-review').onclick=()=>control('contextReview',{keys:[...selected]});
 if($('context-check')){
  $('context-check').onclick=async()=>{

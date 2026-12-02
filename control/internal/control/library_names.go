@@ -2,7 +2,9 @@ package control
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -10,6 +12,7 @@ import (
 )
 
 type libraryNameRegion struct {
+	ID                                                         int
 	Type, Text, Translation                                    string
 	OCRUnreliable, OCRTruncated, TranslationVerificationFailed bool
 	BBox                                                       [4]int
@@ -88,6 +91,8 @@ func (m *Manager) libraryNameCandidates(w http.ResponseWriter, r *http.Request) 
 	query := r.URL.Query()
 	withPages := query.Get("pages") == "1"
 	listChapters := query.Get("chapters") == "1"
+	corpus := withPages && query.Get("dialogue") == "1"
+	wholeWork := corpus && query.Get("scope") == "work"
 	selected := map[string]bool{}
 	if withPages {
 		if !query.Has("chapter") {
@@ -107,10 +112,12 @@ func (m *Manager) libraryNameCandidates(w http.ResponseWriter, r *http.Request) 
 	chapters := []chapterRef{}
 	listed := map[string]bool{}
 	type pageRef struct {
-		ID          string      `json:"id"`
-		Chapter     string      `json:"chapter"`
-		CoverLabels []string    `json:"coverLabels,omitempty"`
-		GroupLines  [][2]string `json:"groupLines,omitempty"`
+		Title       string                `json:"title,omitempty"`
+		ID          string                `json:"id"`
+		Chapter     string                `json:"chapter"`
+		CoverLabels []string              `json:"coverLabels,omitempty"`
+		GroupLines  [][2]string           `json:"groupLines,omitempty"`
+		Lines       []libraryDialogueLine `json:"lines,omitempty"`
 	}
 	pages := []pageRef{}
 	names := map[string]*evidence{}
@@ -130,7 +137,7 @@ func (m *Manager) libraryNameCandidates(w http.ResponseWriter, r *http.Request) 
 			}
 			continue
 		}
-		if withPages && !selected[chapter] {
+		if withPages && !wholeWork && !selected[chapter] {
 			continue
 		}
 		key := chapter + "\n" + j.SourceURL
@@ -152,9 +159,15 @@ func (m *Manager) libraryNameCandidates(w http.ResponseWriter, r *http.Request) 
 		seen[key] = true
 		if withPages {
 			ref := pageRef{ID: j.ID, Chapter: chapter}
+			if corpus {
+				ref.Title = j.Title
+			}
 			for _, region := range result.Regions {
 				if region.Type == "effect" || region.OCRUnreliable || region.OCRTruncated || region.TranslationVerificationFailed {
 					continue
+				}
+				if corpus && region.Type == "text" && region.Text != "" && region.Translation != "" {
+					ref.Lines = append(ref.Lines, libraryDialogueLine{region.ID, region.Text, region.Translation})
 				}
 				if j.Page == 1 && len([]rune(region.Text)) <= 32 {
 					ref.CoverLabels = append(ref.CoverLabels, strings.TrimSpace(region.Text))
@@ -222,8 +235,113 @@ func (m *Manager) libraryNameCandidates(w http.ResponseWriter, r *http.Request) 
 		return a.Source < b.Source
 	})
 	if withPages {
-		respond(w, map[string]any{"names": out, "pages": pages, "chapterSelection": true}, 200)
+		respond(w, map[string]any{"names": out, "pages": pages, "chapterSelection": true, "dialogueCorpus": corpus}, 200)
 		return
 	}
 	respond(w, out, 200)
+}
+
+type libraryDialogueLine struct {
+	ID          int    `json:"id"`
+	Text        string `json:"text"`
+	Translation string `json:"translation"`
+}
+type libraryNameChange struct {
+	ID     int    `json:"id"`
+	Text   string `json:"text"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+type libraryNamePatch struct {
+	Work, Revision, Chapter string
+	Changes                 []libraryNameChange
+}
+
+// Apply only the translations still matching the evidence. Keep the latest layout,
+// restoration, other edits and the first undo point, including on a retried run.
+func patchLibraryNames(w http.ResponseWriter, root, id string, base json.RawMessage, patch *libraryNamePatch) {
+	if patch.Work == "" || patch.Revision == "" || len(patch.Work) > 256 || len(patch.Revision) > 256 || len(patch.Changes) > 150 || libraryIdentity(patch.Chapter) == "" {
+		http.Error(w, "잘못된 명칭 교정 요청", 400)
+		return
+	}
+	raw, err := readLockedLibraryJSON(root, id, "request.json")
+	var meta struct{ PageURL string }
+	if err != nil || json.Unmarshal(raw, &meta) != nil || libraryIdentity(meta.PageURL) != libraryIdentity(patch.Chapter) {
+		http.Error(w, "회차가 바뀌었습니다", 409)
+		return
+	}
+	var view map[string]json.RawMessage
+	current := base
+	raw, err = readLockedLibraryJSON(root, id, "presentation.json")
+	if err == nil {
+		if json.Unmarshal(raw, &view) != nil || !validPresentation(view["result"], base) {
+			http.Error(w, "저장 결과를 확인하세요", 409)
+			return
+		}
+		current = view["result"]
+	} else if errors.Is(err, os.ErrNotExist) {
+		view = map[string]json.RawMessage{}
+	} else {
+		action(w, err)
+		return
+	}
+	var original struct{ Regions []libraryDialogueLine }
+	var result map[string]json.RawMessage
+	var rows []map[string]any
+	if json.Unmarshal(base, &original) != nil || json.Unmarshal(current, &result) != nil || string(result["target"]) != "\"Korean\"" || json.Unmarshal(result["regions"], &rows) != nil {
+		http.Error(w, "한국어 번역 결과를 확인하세요", 400)
+		return
+	}
+	originalByID := map[int]libraryDialogueLine{}
+	for _, r := range original.Regions {
+		originalByID[r.ID] = r
+	}
+	byID := map[int]map[string]any{}
+	for _, r := range rows {
+		if n, ok := r["id"].(float64); ok {
+			byID[int(n)] = r
+		}
+	}
+	applied := []int{}
+	conflicts := 0
+	seen := map[int]bool{}
+	for _, c := range patch.Changes {
+		if seen[c.ID] || c.Text == "" || c.Before == "" || strings.TrimSpace(c.After) == "" || len(c.After) > 3000 || c.Before == c.After {
+			http.Error(w, "잘못된 교정 대사", 400)
+			return
+		}
+		seen[c.ID] = true
+		r := byID[c.ID]
+		org, ok := originalByID[c.ID]
+		name, _ := r["nameEdit"].(map[string]any)
+		context, _ := r["contextEdit"].(map[string]any)
+		if !ok || org.Text != c.Text || r["text"] != c.Text || r["translation"] != c.Before || r["type"] != "text" || r["manual"] == true || r["textEdited"] == true || r["manualRecognition"] != nil || r["ocrUnreliable"] == true || r["ocrTruncated"] == true || r["translationVerificationFailed"] == true || (org.Translation != c.Before && name["after"] != c.Before && context["after"] != c.Before) {
+			conflicts++
+			continue
+		}
+		before := c.Before
+		if prior, ok := name["before"].(string); ok && name["after"] == c.Before && name["work"] == patch.Work {
+			before = prior
+		}
+		r["translation"] = c.After
+		r["nameEdit"] = map[string]string{"work": patch.Work, "revision": patch.Revision, "before": before, "after": c.After}
+		applied = append(applied, c.ID)
+	}
+	if len(applied) > 0 {
+		result["regions"], _ = json.Marshal(rows)
+		view["result"], _ = json.Marshal(result)
+		folder, e := jobPath(root, id)
+		if e == nil {
+			var file string
+			file, e = safeDestination(folder, "presentation.json")
+			if e == nil {
+				e = writeJSON(file, view)
+			}
+		}
+		if e != nil {
+			action(w, e)
+			return
+		}
+	}
+	respond(w, map[string]any{"applied": applied, "conflicts": conflicts}, 200)
 }

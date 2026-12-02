@@ -215,6 +215,11 @@ func readLibraryJSON(root, id, name string) (json.RawMessage, error) {
 		return nil, e
 	}
 	defer release()
+	return readLockedLibraryJSON(root, id, name)
+}
+
+// Caller holds this job's lease.
+func readLockedLibraryJSON(root, id, name string) (json.RawMessage, error) {
 	p, e := jobPath(root, id)
 	if e != nil {
 		return nil, e
@@ -276,6 +281,9 @@ func (m *Manager) savedJobs(jobs []JobInfo, page, target string) ([]SavedJob, er
 				if validPresentation(view.Result, raw) {
 					s.Result = view.Result
 					s.Bubbles = view.Bubbles
+					if info, err := os.Stat(filepath.Join(p, "presentation.json")); err == nil && info.ModTime().UnixMilli() > s.Updated {
+						s.Updated = info.ModTime().UnixMilli()
+					}
 				}
 			}
 		}
@@ -356,23 +364,32 @@ func (m *Manager) libraryRoutes(mux *http.ServeMux) {
 			return
 		}
 		id := r.PathValue("id")
-		release, e := jobLease(m.root, id, false)
+		release, e := jobLease(m.root, id, true)
 		if e != nil {
 			action(w, e)
 			return
 		}
 		defer release()
-		base, e := readLibraryJSON(m.root, id, "result.json")
+		base, e := readLockedLibraryJSON(m.root, id, "result.json")
 		if e != nil {
 			http.NotFound(w, r)
 			return
 		}
 		var view struct {
-			Result  json.RawMessage `json:"result"`
-			Bubbles json.RawMessage `json:"bubbles,omitempty"`
+			Result    json.RawMessage   `json:"result"`
+			Bubbles   json.RawMessage   `json:"bubbles,omitempty"`
+			NamePatch *libraryNamePatch `json:"namePatch,omitempty"`
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
-		if json.NewDecoder(r.Body).Decode(&view) != nil || !validPresentation(view.Result, base) {
+		if json.NewDecoder(r.Body).Decode(&view) != nil {
+			http.Error(w, "잘못된 표시 정보", 400)
+			return
+		}
+		if view.NamePatch != nil {
+			patchLibraryNames(w, m.root, id, base, view.NamePatch)
+			return
+		}
+		if !validPresentation(view.Result, base) {
 			respond(w, map[string]string{"error": "저장 결과와 맞지 않는 표시 정보"}, 400)
 			return
 		}

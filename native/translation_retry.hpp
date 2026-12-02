@@ -2,6 +2,7 @@
 #include "common.hpp"
 #include <functional>
 namespace translation_retry {
+struct VerificationFailure : std::runtime_error { using std::runtime_error::runtime_error; };
 // Never submit the same failing multi-row batch twice. Valid rows are retained
 // by request(); only rejected rows are split, preserving their original IDs.
 inline void resolve(const json& batch,const std::function<json(const json&,bool)>& request, std::set<std::string>* rejected=nullptr){
@@ -9,7 +10,7 @@ inline void resolve(const json& batch,const std::function<json(const json&,bool)
  if(batch.size()==1){
   if(request(pending,true).empty())return;
   const auto id=batch.at(0).at("id").get<std::string>();
-  if(!rejected)throw std::runtime_error("Translation/name verification failed after retries for region "+id);
+  if(!rejected)throw VerificationFailure("Translation/name verification failed after retries for region "+id);
   rejected->insert(id);
   return;
  }

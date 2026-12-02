@@ -101,12 +101,58 @@ function saveNames(work,guard,titleEdit){
  });nameWrites=task;return task;
 }
 const languagePost=async(path,payload)=>await(await api(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),timeout:240000})).json();
-async function libraryNames(url,mode='',chapters){
+async function libraryNames(url,mode='',chapters,dialogue=false){
  const params=new URLSearchParams({pageURL:url});
  if(mode)params.set(mode,'1');
+ if(dialogue){params.set('dialogue','1');if(chapters===undefined)params.set('scope','work');}
  if(Array.isArray(chapters))for(const chapter of chapters.length?chapters:[''])params.append('chapter',chapter);
  return (await MangaLibrary.request('/name-candidates?'+params,{signal:AbortSignal.timeout(180000)})).json();
 }
+async function applyWorkPage(msg,tab){
+ const {work,target}=await nameContext(tab.url);
+ if(!work||target!=='Korean'||work.revision!==msg.revision||!work.scopes.includes(MangaNames.identity(msg.chapter)))throw Error('작품 연결 또는 사전이 바뀌었습니다. 다시 실행하세요.');
+ const payload=MangaNames.dictionary(work,target);
+ const entities=payload.entries.filter(e=>['term','person','place','organization'].includes(e.kind));
+ const spellings=entities.flatMap(entry=>[entry,...(entry.aliases||[]),{source:entry.familySource,translation:entry.familyTranslation},{source:entry.givenSource,translation:entry.givenTranslation}]).filter(e=>e.source&&e.translation);
+ const relevant=text=>spellings.filter(e=>text.includes(e.source));
+ const changes=[],pending=[];
+ for(const line of msg.lines){
+  const names=relevant(line.text);
+  if(!names.length)continue;
+  const exact=entities.find(e=>line.text.trim()===e.source&&e.kind==='term');
+  if(exact){
+   if(line.translation!==exact.translation)changes.push({id:line.id,text:line.text,before:line.translation,after:exact.translation});
+  }else if(names.some(e=>!line.translation.includes(e.translation)))pending.push(line.id);
+ }
+ let warnings=0;
+ if(pending.length){
+  const rows=msg.lines.map(l=>({...l,type:'text'}));
+  const response=await languagePost('/api/names/correct',{result:{target,regions:rows},dictionary:{...payload,entries:entities,interjections:[],honorifics:[]}});
+  warnings=response.warnings?.length||0;
+  for(const id of pending){
+   const before=rows.find(l=>l.id===id),after=response.result?.regions.find(l=>l.id===id);
+   if(after?.text===before.text&&after.translation&&after.translation!==before.translation)changes.push({id,text:before.text,before:before.translation,after:after.translation});
+  }
+ }
+ if(!changes.length)return {applied:0,conflicts:warnings};
+ const recent=await nameContext(tab.url);
+ if(recent.work?.revision!==work.revision||recent.target!==target)throw Error('분석 중 명칭 사전이 바뀌었습니다.');
+ const result=await (await MangaLibrary.request('/presentation/'+msg.id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({namePatch:{work:work.id,revision:work.revision,chapter:msg.chapter,changes}})})).json();
+ if(!Array.isArray(result.applied))throw Error('명칭 교정을 지원하는 관리 앱을 다시 시작하세요.');
+ if(result.applied.length){
+  const key=pageCacheKey(msg.chapter);
+  const task=cacheWrites.catch(()=>{}).then(async()=>{
+   const cached=(await chrome.storage.local.get(key))[key];
+   const item=cached?.items?.find(i=>i.id===msg.id&&!i.pendingJob);
+   // The controller owns the durable result. Invalidate only this job's snapshot.
+   if(item){cached.items=cached.items.filter(i=>i!==item);await MangaJobCache.writePage(key,cached);}
+  });cacheWrites=task;await task;
+  for(const open of await chrome.tabs.query({}))if(open.url&&pageCacheKey(open.url)===key)
+   chrome.tabs.sendMessage(open.id,{type:'libraryNamesApplied',id:msg.id,work:work.id,revision:work.revision,changes:changes.filter(c=>result.applied.includes(c.id))}).catch(()=>{});
+ }
+ return {applied:result.applied.length,conflicts:result.conflicts+warnings};
+}
+
 async function discoverNames(msg,sender){
  if(sender.url?.split('?')[0]!==chrome.runtime.getURL('names.html'))throw Error('명칭 사전 화면에서 실행하세요.');
  const tab=await chrome.tabs.get(msg.tabId),context=await nameContext(tab.url);
@@ -130,13 +176,18 @@ async function discoverNames(msg,sender){
  }
  let verified=[],terms=[];
  const conflicts=(plan?.conflicts||[]).filter(term=>!known.has(term));
- if(msg.source||plan||!local.length){
+ if(msg.source||!plan?.fromDialogue&&(plan||!local.length)){
   try{
    const response=msg.source&&!plan?await chrome.tabs.sendMessage(tab.id,{type:'control',action:'nameRegions'}).catch(()=>null):null;
    const all=(response?.regions||[]).filter(r=>r.type!=='effect'&&typeof r.text==='string').map(r=>r.text.trim()).filter(text=>text&&new TextEncoder().encode(text).length<=420);
    ({entries:verified,terms,warning:sourceError=''}=await officialEntries(all));
+   if(plan?.fromDialogue){
+    const observed=new Set(plan.observed);
+    verified=verified.filter(e=>observed.has(e.source));
+    for(const e of local)if(!verified.some(v=>v.source===e.source))known.delete(e.source);
+   }
   }catch(error){
-   if(msg.source||!local.length)throw Error([libraryError,error.message].filter(Boolean).join(' · '));
+   if(!plan?.fromDialogue&&(msg.source||!local.length))throw Error([libraryError,error.message].filter(Boolean).join(' · '));
    sourceError=error.message;
   }
  }
@@ -146,6 +197,16 @@ async function discoverNames(msg,sender){
  const covered=new Set(entries.flatMap(e=>[e.source,...(e.aliases||[]).map(a=>a.source)]));
  const counts={official:Math.min(entries.length,verified.length),library:Math.max(0,entries.length-verified.length),limited:proposals.length-entries.length,
   unchecked:[...new Set([...terms,...conflicts])].filter(term=>!covered.has(term)).length,warning:sourceError||libraryError};
+ if(plan?.fromDialogue){
+  const chapters=await libraryNames(tab.url,'chapters');
+  const linked=[...new Set([tab.url,...chapters.map(c=>c.url)].map(MangaNames.identity))];
+  for(const scope of linked){
+   const bound=MangaNames.forURL(context.works,scope,'Korean');
+   if(bound&&bound.id!==work?.id)throw Error('서재에 묶인 사이트에 서로 다른 사전이 있습니다. 작품 연결을 먼저 확인하세요.');
+  }
+  if(!entries.length&&(!work||linked.every(s=>work.scopes.includes(s))))return {...counts,added:0,entries:[],work};
+  return commit(entries,counts,linked);
+ }
  if(!entries.length)return {...counts,added:0};
  return commit(entries,counts);
 
@@ -185,11 +246,11 @@ async function discoverNames(msg,sender){
   return {entries,terms,warning:entries.length?'':'공식 자료에서 한국어 표기나 읽기를 확정할 새 명칭이 없습니다.'};
  }
 
- async function commit(entries,counts){
+ async function commit(entries,counts,linked){
   if((await chrome.tabs.get(tab.id)).url!==tab.url)throw Error('만화 탭이 바뀌었습니다. 다시 생성하세요.');
-  const next={...work,id:work?.id||crypto.randomUUID(),revision:crypto.randomUUID(),title:work?.title||title,target:'Korean',scopes:[...(work?.scopes||[]),tab.url],entries:[...(work?.entries||[]),...entries]};
+  const next={...work,id:work?.id||crypto.randomUUID(),revision:crypto.randomUUID(),title:work?.title||title,target:'Korean',scopes:[...(work?.scopes||[]),...(linked||[tab.url])],entries:[...(work?.entries||[]),...entries]};
   const saved=await saveNames(next,{url:tab.url,revision:work?.revision||''});
-  const state=await chrome.tabs.sendMessage(tab.id,{type:'control',action:'contextReview',namesOnly:true}).catch(()=>null);
+  const state=linked?null:await chrome.tabs.sendMessage(tab.id,{type:'control',action:'contextReview',namesOnly:true}).catch(()=>null);
   const added=new Set(entries.map(e=>e.source));
   return {...saved,...counts,entries:saved.work.entries.filter(e=>e.kind!=='honorific'&&added.has(e.source)),added:entries.length,started:state?.running===true};
  }
@@ -237,7 +298,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         return MangaWorkFonts.save(msg.key,msg.profile);
       }
       case 'readerMetadata':{
-        if(!Number.isInteger(sender.tab?.id)||sender.frameId!==0||!/^https:\/\/(?:manga-one\.com\/manga\/\d+\/chapter\/\d+|manga-mee\.jp\/detail\/\d+|palcy\.jp\/comics\/\d+|www\.manga-up\.com\/titles\/\d+\/chapters\/\d+|www\.pixiv\.net\/(?:[a-z]{2}\/)?artworks\/\d+|ynjn\.jp\/viewer\/\d+\/\d+|yanmaga\.jp\/viewer\/comics\/[^/?#]+\/[^/?#]+)(?:[/?#]|$)/.test(sender.url||''))return null;
+        if(!Number.isInteger(sender.tab?.id)||sender.frameId!==0||!/^https:\/\/(?:manga-one\.com\/manga\/\d+\/chapter\/\d+|manga-mee\.jp\/detail\/\d+|soraraw\.com\/manga\/[^/?#]+\/ch-[^/?#]+|palcy\.jp\/comics\/\d+|www\.manga-up\.com\/titles\/\d+\/chapters\/\d+|www\.pixiv\.net\/(?:[a-z]{2}\/)?artworks\/\d+|ynjn\.jp\/viewer\/\d+\/\d+|yanmaga\.jp\/viewer\/comics\/[^/?#]+\/[^/?#]+)(?:[/?#]|$)/.test(sender.url||''))return null;
         const result=await chrome.scripting.executeScript({target:{tabId:sender.tab.id,frameIds:[0]},world:'MAIN',func:MangaReaders.metadata,args:[msg.command?.action==='locate'&&Number.isInteger(msg.command.slot)?{action:'locate',slot:msg.command.slot}:null]});
         return result[0]?.result||null;
       }
@@ -254,6 +315,29 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         if(sender.url?.split('?')[0]!==chrome.runtime.getURL('names.html')||!/^([0-9a-f]{8}-[0-9a-f-]{27})$/i.test(msg.id))throw Error('명칭 사전에서 다시 실행하세요.');
         return languagePost('/api/jobs/'+msg.id+'/glossary',{});
       }
+      case 'namesApplyWorkPage':
+      case 'namesVerifyWork':{
+        if(sender.url?.split('?')[0]!==chrome.runtime.getURL('names.html'))throw Error('명칭 사전 화면에서 실행하세요.');
+        const tab=await chrome.tabs.get(msg.tabId);
+        if(MangaReaders.pageIdentity(tab.url)!==MangaReaders.pageIdentity(msg.pageURL))throw Error('현재 만화 탭이 바뀌었습니다.');
+        if(msg.type==='namesVerifyWork'){
+         const verdicts=await languagePost('/api/language/verify',{rows:msg.rows});
+         const check=msg.rows.filter(row=>!row.role.includes('제목')&&verdicts[row.id]?.status==='confirmed');
+         if(check.length){
+          const lines=[...new Set(check.flatMap(row=>row.context.map(s=>s.split(' → ')[0]).filter(s=>new TextEncoder().encode(s).length<=450).slice(0,4)))];
+          const source=await languagePost('/api/language/candidates',{title:msg.title,lines});
+          for(const row of check)if(!source.terms.includes(row.term))verdicts[row.id]={status:'uncertain'};
+          const generic=check.filter(row=>!row.role&&verdicts[row.id]?.status==='confirmed'&&['place','organization'].includes(verdicts[row.id].kind));
+          if(generic.length){
+           const independent=await languagePost('/api/language/verify',{rows:generic.map(row=>({...row,reading:row.reading,observed:[],context:row.context.map(s=>s.split(' → ')[0])}))});
+           for(const row of generic)if(independent[row.id]?.status!=='confirmed'||independent[row.id]?.kind!==verdicts[row.id].kind)verdicts[row.id]={status:'uncertain'};
+          }
+         }
+         return verdicts;
+        }
+        if(!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(msg.id)||!Array.isArray(msg.lines)||msg.lines.length>150)throw Error('저장된 페이지를 확인하세요.');
+        return applyWorkPage(msg,tab);
+      }
       case 'namesChapters':
       case 'namesPlan':
       case 'namesLibrary':{
@@ -262,7 +346,8 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         if(MangaReaders.pageIdentity(tab.url)!==MangaReaders.pageIdentity(msg.pageURL))throw Error('만화 탭 주소가 바뀌었습니다.');
         if(msg.type==='namesChapters')return libraryNames(tab.url,'chapters');
         if(msg.type==='namesPlan'){
-         const plan=await libraryNames(tab.url,'pages',msg.chapters);
+         const plan=await libraryNames(tab.url,'pages',msg.chapters,msg.dialogue===true);
+         if(msg.dialogue&&!plan.dialogueCorpus)throw Error('작품 전체 명칭 분석을 사용하려면 업데이트된 관리 앱을 다시 시작하세요.');
          if(!Array.isArray(plan.pages)||!plan.chapterSelection)throw Error('회차 선택을 지원하는 관리 앱으로 업데이트하세요.');
          const context=await nameContext(tab.url);return {...plan,revision:context.work?.revision||''};
         }

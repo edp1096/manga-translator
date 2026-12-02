@@ -207,7 +207,9 @@ inline bool personal_name_span(const std::string& text,size_t at,size_t length,c
  return !(rule.han_left&&name_han(previous_name_character(text,at)))&&
         !(rule.han_right&&name_han(name_codepoint(text,at+length)));
 }
-inline std::vector<NameRule> mentioned_names(const std::string& source,const json& dictionary){
+// A single Han term gives a compound its meaning, but its standalone Korean
+// spelling need not be a substring of that compound's translation.
+inline std::vector<NameRule> mentioned_names(const std::string& source,const json& dictionary,json* compoundGlosses=nullptr){
  const auto rules=name_rules(dictionary);std::vector<NameRule> found;
  const auto excluded=dictionary.value("_excludedMentions",json::array());
  for(size_t position=0;position<source.size();){
@@ -219,6 +221,18 @@ inline std::vector<NameRule> mentioned_names(const std::string& source,const jso
    if(!name_boundaries(source,position,span))continue;
    auto mention=rule;mention.position=position;mention.source=span;
    const auto next=name_codepoint(source,position+length);
+   if(rule.kind=="term"&&dictionary.value("target",std::string("Korean"))=="Korean"&&
+      name_han(name_codepoint(span,0))&&length==name_character_bytes(name_codepoint(span,0))&&
+      (name_han(previous_name_character(source,position))||name_han(next))){
+    if(compoundGlosses){
+     size_t first=position,last=position+length;
+     while(first&&name_han(previous_name_character(source,first)))first-=name_character_bytes(previous_name_character(source,first));
+     while(last<source.size()&&name_han(name_codepoint(source,last)))last+=name_character_bytes(name_codepoint(source,last));
+     const json gloss={{"compound",source.substr(first,last-first)},{"part",span},{"meaning",rule.translation}};
+     if(std::find(compoundGlosses->begin(),compoundGlosses->end(),gloss)==compoundGlosses->end())compoundGlosses->push_back(gloss);
+    }
+    consumed=length;break;
+   }
    if(mention.han_left&&mention.han_right&&next>=0x3041&&next<=0x3096)mention.contextual=true;
    if(!mention.contextual||std::find(excluded.begin(),excluded.end(),position)==excluded.end())found.push_back(std::move(mention));
    consumed=length;break;
@@ -228,8 +242,8 @@ inline std::vector<NameRule> mentioned_names(const std::string& source,const jso
  return found;
 }
 
-inline json expected_names(const std::string& source,const json& dictionary){
- json forms=json::array();for(const auto& rule:mentioned_names(source,dictionary)){json form={{"original",rule.source},{"required",rule.translation},{"kind",rule.kind}};if(!rule.reading.empty())form["confirmedReading"]=rule.reading;if(rule.contextual)form["context"]=source.substr(0,rule.position)+"<name>"+rule.source+"</name>"+source.substr(rule.position+rule.source.size());forms.push_back(std::move(form));}return forms;
+inline json expected_names(const std::string& source,const json& dictionary,json* compoundGlosses=nullptr){
+ json forms=json::array();for(const auto& rule:mentioned_names(source,dictionary,compoundGlosses)){json form={{"original",rule.source},{"required",rule.translation},{"kind",rule.kind}};if(!rule.reading.empty())form["confirmedReading"]=rule.reading;if(rule.contextual)form["context"]=source.substr(0,rule.position)+"<name>"+rule.source+"</name>"+source.substr(rule.position+rule.source.size());forms.push_back(std::move(form));}return forms;
 }
 
 inline bool hangul_syllable(uint32_t c){return c>=0xac00&&c<=0xd7a3;}

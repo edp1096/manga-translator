@@ -412,15 +412,15 @@ function rebindKnownImages(){
 }
 function isKnownImage(img){const url=urlOf(img);return entries.some(e=>!e.readerPage&&e.sourceURL===url)||(pageCache||[]).some(e=>e.sourceURL===url);}
 const ownNode=node=>node instanceof Element&&!!node.closest('[data-manga-translator-overlay],[data-manga-capture]');
-let youngPlacementFrame=0;
+let readerPlacementFrame=0;
 new MutationObserver(changes=>{
- if(reader?.kind==='younganimal'){
-  // Comici unloads and repaints artwork as the user turns pages. An existing
-  // translation may have been rendered while its source canvas was absent.
-  if(!youngPlacementFrame&&changes.some(c=>!ownNode(c.target)&&c.target instanceof Element&&
-   (c.target.closest('#xCVPages')||c.type==='childList'&&[...c.addedNodes].some(n=>n instanceof Element&&(n.id==='xCVPages'||n.querySelector('#xCVPages'))))&&
+ if(reader?.kind==='younganimal'||reader?.kind==='soraraw'){
+  // Both viewers replace the artwork nodes on navigation or a layout change.
+  const rootSelector=reader.kind==='younganimal'?'#xCVPages':'.swiper-horizontal-reader,#chapter-vertical-scroll';
+  if(!readerPlacementFrame&&changes.some(c=>!ownNode(c.target)&&c.target instanceof Element&&
+   (c.target.closest(rootSelector)||c.type==='childList'&&[...c.addedNodes].some(n=>n instanceof Element&&(n.matches(rootSelector)||n.querySelector(rootSelector))))&&
    (c.type!=='childList'||[...c.addedNodes,...c.removedNodes].some(n=>!ownNode(n))))){
-   youngPlacementFrame=requestAnimationFrame(()=>{youngPlacementFrame=0;entries.forEach(place);});
+   readerPlacementFrame=requestAnimationFrame(()=>{readerPlacementFrame=0;entries.forEach(place);});
   }
   return;
  }
@@ -759,6 +759,21 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
   if(m.id&&e.job!==m.id){reply({error:'편집을 연 뒤 페이지가 재번역되었습니다. 새 결과에서 편집을 다시 여세요.'});return;}
   const before=e.result,beforeState=e.state;e.applyingEdit=true;e.result=m.result;if(e.result.manualDraft){e.state=draftState(e.result);e.error=null;}
   (async()=>{try{await overlay(e);await remember(e,true);reply({result:presentation(e),baseResult:e.result,geometry:e.bubbles,restoration:e.restoration,displayMode:lightweightDisplay?'auto':displayMode,outsideTextMode:lightweightDisplay?'tooltip':outsideTextMode,forceTooltipRestoration,lightweightDisplay});}catch(error){e.result=before;e.state=beforeState;overlay(e).catch(()=>{});reply({error:error.message});}finally{e.applyingEdit=false;queueDisplay();}})();return true;
+ }
+ if(m.type==='libraryNamesApplied'){
+  const e=entries.find(entry=>entry.job===m.id);
+  if(!e?.result||running||e.applyingEdit){reply({ok:false});return;}
+  const result=structuredClone(e.result);
+  let changed=false;
+  for(const c of m.changes){
+   const r=result.regions.find(row=>row.id===c.id);
+   if(!r||r.text!==c.text||r.translation!==c.before||r.manual||r.textEdited||r.manualRecognition)continue;
+   const before=r.nameEdit?.work===m.work&&r.nameEdit.after===c.before?r.nameEdit.before:c.before;
+   r.translation=c.after;r.nameEdit={work:m.work,revision:m.revision,before,after:c.after};
+   changed=true;
+  }
+  if(changed){e.result=result;overlay(e).then(()=>{e.state='명칭 통일 완료';reply({ok:true});}).catch(error=>reply({error:error.message}));return true;}
+  reply({ok:false});return;
  }
  if(m.type==='namesApplied'){const entry=entries.find(entry=>entry.job===m.id&&entry.sourceURL===m.sourceURL);if(entry&&!running&&JSON.stringify(entry.result)===JSON.stringify(m.before)){const before=entry.result;entry.result=m.result;overlay(entry).then(()=>{entry.state='명칭 통일 완료';queueDisplay();reply({ok:true});}).catch(error=>{entry.result=before;overlay(entry).catch(()=>{});reply({error:error.message});});return true;}reply({ok:false});}
 });
