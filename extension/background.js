@@ -281,7 +281,8 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         const fromManga=/^https?:/.test(tabURL);
         if(fromManga&&prefs.lightweightDisplay)return {...prefs,addedFonts:[],workFontPolicy:null};
         const pageURL=fromManga?tabURL:msg.pageURL,tabId=fromManga?sender.tab.id:msg.tabId;
-        const [{key,profile},fonts]=await Promise.all([MangaWorkFonts.read(pageURL,tabId),addedFonts()]);
+        const fonts=await addedFonts();MangaFonts.registerAdded(fonts);
+        const {key,profile}=await MangaWorkFonts.read(pageURL,tabId);
         return {...prefs,addedFonts:fonts,workFontKey:key,workFontPolicy:profile};
       }
       case 'openWorkFonts':{
@@ -467,16 +468,37 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         return (await api(`/api/jobs/${msg.id}/recognize-region`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),timeout:240000})).json();
       }
       case 'manualRestoration':return (await api(`/api/jobs/${msg.id}/restoration/manual`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(msg.mask),timeout:240000})).json();
-      case 'restoration':try{return await(await MangaLibrary.request('/assets/'+msg.id+'/restoration-v1.json')).json();}catch{return (await api(`/api/jobs/${msg.id}/restoration`,{method:'POST',timeout:240000})).json();}
+      case 'restoration':{
+        let saved;
+        try{saved=await(await MangaLibrary.request('/assets/'+msg.id+(msg.sounds?'/restoration-sfx-v1.json':'/restoration-v1.json'))).json();}catch{}
+        if(saved&&!msg.sounds)return saved;
+        try{return await(await api(`/api/jobs/${msg.id}/restoration${msg.sounds?(msg.onlySounds?"?sounds=only":"?sounds=1"):""}`,{method:'POST',timeout:240000})).json();}
+        catch(error){if(saved)return saved;throw error;}
+      }
       case 'font':{
-        const added=MangaFonts.isAdded(msg.id)?(await addedFonts()).find(font=>font?.id===msg.id&&['ttf','otf'].includes(font.format)):null;
-        if(!added&&!Object.hasOwn(MangaFonts.catalog,msg.id))throw Error('Invalid font');
-        const response=await fetch(chrome.runtime.getURL('fonts/'+MangaFonts.fileName(msg.id,msg.weight,added)));
-        if(!response.ok)throw Error('Font unavailable');
+        let file;
+        if(MangaFonts.isAdded(msg.id)){
+          const added=(await addedFonts()).find(font=>font?.id===msg.id&&['ttf','otf'].includes(font.format));
+          if(!added)throw Error('Invalid font');
+          file=MangaFonts.fileName(msg.id,msg.weight,added);
+        }else if(msg.file!==undefined){
+          // The renderer which chose the face knows the current package filename.
+          // A running worker can still have an older fonts.js after a portable update.
+          if(typeof msg.id!=='string'||!/^[a-z][a-z0-9-]{0,79}$/.test(msg.id)||
+             typeof msg.file!=='string'||!['woff','woff2','ttf','otf'].some(ext=>
+               msg.file===msg.id+'.'+ext||(msg.weight===700&&msg.file===msg.id+'-bold.'+ext)))throw Error('Invalid font');
+          file=msg.file;
+        }else{
+          // Tabs opened before this protocol change send only the catalog ID.
+          if(!Object.hasOwn(MangaFonts.catalog,msg.id))throw Error('Invalid font');
+          file=MangaFonts.fileName(msg.id,msg.weight);
+        }
+        const response=await fetch(chrome.runtime.getURL('fonts/'+file));
+        if(!response.ok)throw Error('Font unavailable: '+msg.id);
         return encoded(await response.blob());
       }
       case 'asset':{
-        if(!['original.png','cleaned.png','mask.png','result.json','restored-v1.png'].includes(msg.name)&&!/^manual-[0-9a-f]{32}\.png$/.test(msg.name))throw Error('Invalid asset');
+        if(!['original.png','cleaned.png','mask.png','result.json','restored-v1.png','restored-sfx-v1.png'].includes(msg.name)&&!/^manual-[0-9a-f]{32}\.png$/.test(msg.name))throw Error('Invalid asset');
         let response;try{response=await MangaLibrary.request('/assets/'+msg.id+'/'+msg.name);}catch{response=await api(`/api/jobs/${msg.id}/${msg.name}`);}return encoded(await response.blob());
       }
       case 'edit':return MangaEditorSessions.open(msg,sender);

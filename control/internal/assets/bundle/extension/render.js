@@ -120,8 +120,19 @@ function paintOverride(r){
  const p=r.textPaint;if(!p||!paintColor(p.fill)||!(p.stroke===null||paintColor(p.stroke))||!Number.isFinite(p.width)||p.width<0||p.width>12)return null;
  return {fill:paintColor(p.fill),stroke:p.stroke===null?null:paintColor(p.stroke),width:p.width};
 }
+function blackInk(color){
+ const rgb=parseInt(color.slice(1),16),r=rgb>>16,g=rgb>>8&255,b=rgb&255;
+ const max=Math.max(r,g,b);
+ return max<=64&&max-Math.min(r,g,b)<=24;
+}
 function resolvePaint(r,samples,light=false){
  const manual=paintOverride(r);if(manual)return manual;
+ const original=r.restorationScope==='sound-effect'&&r.restorationMask?.sourceEffectPaint;
+ if(!light&&original&&paintColor(original.fill)&&(original.stroke===null||paintColor(original.stroke))){
+  const needsRim=blackInk(original.fill)&&(!original.stroke||blackInk(original.stroke));
+  const stroke=r.outlineChoice==='none'?null:r.outlineChoice==='white'||needsRim?'#ffffff':original.stroke;
+  return {fill:original.fill,stroke,width:null,...(needsRim&&stroke?{widthRatio:.07}:{})};
+ }
  let fill=paintColor(r.color)||'#111111',stroke=r.mode==='restore'?'#ffffff':null;
  if(!light&&samples?.length){
   const lum=rgb=>rgb.map(c=>{c/=255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;}).reduce((sum,c,i)=>sum+c*[.2126,.7152,.0722][i],0);
@@ -133,7 +144,16 @@ function resolvePaint(r,samples,light=false){
  return {fill,stroke,width:null};
 }
 function outlineWidth(region,size){
- const p=region._paintStyle||paintOverride(region);if(p)return p.stroke?(p.width===null?Math.max(2,size*.15):p.width):0;
+ const p=region._paintStyle||(region.restorationScope==='sound-effect'?resolvePaint(region,null,region._fontLight):paintOverride(region));
+ if(p&&!p.stroke)return 0;
+ if(p?.widthRatio)return Math.max(2,size*p.widthRatio);
+ if(p&&p.width!==null)return p.width;
+ const original=region.restorationMask?.sourceEffectPaint,source=region.sourceTypography;
+ if(region.restorationScope==='sound-effect'&&original&&region.outlineChoice!=='none'&&original.stroke&&
+    source?.sourceFill===original.fill&&source.sourceStroke===original.stroke&&Number.isFinite(source.outlineRatio)&&source.outlineRatio>=.012&&source.outlineRatio<=.18){
+  return Math.max(1,size*source.outlineRatio);
+ }
+ if(p)return Math.max(2,size*.15);
  if(region.outlineChoice==='none')return 0;
  return region.outlineChoice==='white'||region.mode==='restore'?Math.max(2,size*.15):0;
 }
@@ -631,12 +651,220 @@ function smallTextPresentation(source,result,mask,checked){
  if(!best){const alternatives=[];for(const box of boxes.slice(0,4))for(const axis of [0,1]){const length=box[axis+2]-box[axis];for(const fraction of [.1,.2,.3,.4,.5])for(const end of [0,1]){const b=[...box];if(end)b[axis+2]-=Math.ceil(length*fraction);else b[axis]+=Math.ceil(length*fraction);if(validBox(b,result))alternatives.push(b);}}best=choose(alternatives);if(!best)best=smallTextInkLayout(source,[...boxes,...alternatives],maximum,guards,result);}if(!best)return source;
  const shown={...source,mode:'restore',box:[...best.box],fontSize:best.layout.fontSize,automaticFontMaximum:maximum,automaticLayout:true,automaticRestoration:true,restorationMask:mask,restorationScope:'small-text',color:'#111'};delete shown.whiteBackground;delete shown.whiteScope;return shown;
 }
-function restorationPresentation(result,geometry,restoration){
+function soundCandidate(r){
+ return r.type==='effect'&&r.mode==='tooltip'&&!r.manual&&!r.layoutOverride&&!r.displayOverride&&!r.textEdited&&!r.ocrTruncated&&!r.ocrUnreliable&&!!r.translation?.trim()&&!['DIALOGUE','LABEL'].includes(r.textVerification?.role)&&/[ぁ-ヺ]/u.test(r.text||'');
+}
+function coveredSound(mask,r){
+ return soundCandidate(r)&&mask.coveredEffects?.some(c=>c.id===r.id&&c.text===r.text&&JSON.stringify(c.box)===JSON.stringify(r.bbox));
+}
+function fitSoundLayout(region,result,guards,obstacles,letteringObstacles=[]){
+ const source=region.box,maximum=region.automaticFontMaximum,minimum=Math.max(8,Math.round(Math.min(result.width,result.height)/90));
+ let boxes=[source];
+ if(obstacles.some(box=>restorationMaskOverlaps(region.restorationMask,result,box)))return null;
+ for(const obstacle of [...obstacles,...letteringObstacles]){
+  const next=[];
+  for(const box of boxes){
+   if(!intersection(box,obstacle)){next.push(box);continue;}
+   const [l,t,r,b]=box,[x,y,X,Y]=obstacle;
+   for(const part of [[l,t,x,b],[X,t,r,b],[l,t,r,y],[l,Y,r,b]]){
+    if(validBox(part,result)&&boxArea(part)>0)next.push(part);
+   }
+  }
+  boxes=next.sort((a,b)=>boxArea(b)-boxArea(a)).slice(0,12);
+ }
+ function bestFit(choices){
+  let best=null;
+  for(const box of choices){
+   const layout=guards.length?effectSafeLayout(region,box,maximum,minimum,guards,result):textLayout(region,box,maximum,minimum);
+   if(layout&&(!best||layout.fontSize>best.fontSize))best={...region,box,fontSize:layout.fontSize};
+  }
+  return best;
+ }
+ const base=bestFit(boxes);
+ if(base||!guards.length)return base;
+ // An oblique neighboring inscription can cross the middle while leaving an entire end clear.
+ const alternatives=[];
+ for(const box of boxes.slice(0,3))for(const axis of [0,1])for(const fraction of [.25,.5,.7]){
+  const cut=Math.ceil((box[axis+2]-box[axis])*fraction);
+  for(const end of [0,2]){
+   const part=box.slice();part[axis+end]+=end?-cut:cut;
+   if(validBox(part,result))alternatives.push(part);
+  }
+ }
+ return bestFit(alternatives);
+}
+// The layout box locates the lettering. Only the drawn glyphs (including
+// their outline) and the authorized restoration pixels occupy the page.
+function letteringBounds(region){
+ const angle=globalThis.MangaRotation?.angle(region);
+ if(!angle)return region.box;
+ const points=MangaRotation.corners(region.box,angle),xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
+ return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
+}
+function soundFootprint(region,result){
+ const mask=region.restorationMask;
+ const styled={...region,_paintStyle:resolvePaint(region,null,result._fontLight)};
+ if(!paintOverride(region)&&direct(region)&&!direct(styled))styled._paintStyle={...styled._paintStyle,stroke:null};
+ return {
+  mask:{bounds:mask.bounds,read(x,y){
+   restorationMaskCanvas(mask,result);
+   const {bits,width}=restorationMasks.get(mask);
+   return {data:bits,start:(y-mask.bounds[1])*width+x-mask.bounds[0],stride:width,step:1};
+  }},
+  ink:{bounds:letteringBounds(region),read(x,y,w,h){
+   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+   const ctx=canvas.getContext('2d',{willReadFrequently:true});
+   ctx.translate(-x,-y);drawRegion(ctx,styled);
+   const data=ctx.getImageData(0,0,w,h).data;canvas.width=canvas.height=0;
+   return {data,start:3,stride:w*4,step:4};
+  }}
+ };
+}
+function pixelLayersOverlap(a,b){
+ const left=Math.max(Math.floor(a.bounds[0]),Math.floor(b.bounds[0])),top=Math.max(Math.floor(a.bounds[1]),Math.floor(b.bounds[1]));
+ const right=Math.min(Math.ceil(a.bounds[2]),Math.ceil(b.bounds[2])),bottom=Math.min(Math.ceil(a.bounds[3]),Math.ceil(b.bounds[3]));
+ if(left>=right||top>=bottom)return false;
+ // Read only the shared area and bound scratch memory on long reader images.
+ for(let y=top;y<bottom;y+=256)for(let x=left;x<right;x+=256){
+  const w=Math.min(256,right-x),h=Math.min(256,bottom-y),first=a.read(x,y,w,h),second=b.read(x,y,w,h);
+  for(let row=0;row<h;row++){
+   let i=first.start+row*first.stride,j=second.start+row*second.stride;
+   for(let col=0;col<w;col++,i+=first.step,j+=second.step)if(first.data[i]&&second.data[j])return true;
+  }
+ }
+ return false;
+}
+function soundFootprintsOverlap(a,b){
+ return pixelLayersOverlap(a.mask,b.mask)||pixelLayersOverlap(a.mask,b.ink)||pixelLayersOverlap(b.mask,a.ink)||pixelLayersOverlap(a.ink,b.ink);
+}
+// A single coarse detector may claim two different inscriptions. Discount
+// a connected component only when the certified source mask owns it; keep
+// the neighboring letters from that same detection protected.
+function soundGuardLayer(peer,mask,result){
+ const grid=captionGrid(peer,result);if(!grid)return null;
+ const {bits,width,height}=grid,own=restorationMasks.get(mask),[l,t,r,b]=mask.bounds;
+ const dx=result.width/width,dy=result.height/height,ownership=new Map();
+ function claimed(cell){
+  if(peer.type!=='effect')return false;
+  if(ownership.has(cell))return ownership.get(cell);
+  const component=[cell];ownership.set(cell,false);
+  let count=0,area=0,contained=true;
+  for(let k=0;k<component.length;k++){
+   const n=component[k],gx=n%width,gy=Math.floor(n/width);
+   const x0=Math.ceil(gx*dx-.5),x1=Math.ceil((gx+1)*dx-.5);
+   const y0=Math.ceil(gy*dy-.5),y1=Math.ceil((gy+1)*dy-.5);
+   if(x0<l||x1>r||y0<t||y1>b)contained=false;
+   if(contained){
+    let occupied=0;
+    for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++)occupied+=own.bits[(y-t)*own.width+x-l];
+    if(!occupied)contained=false;
+    count+=occupied;area+=(x1-x0)*(y1-y0);
+   }
+   for(let y=Math.max(0,gy-1);y<=Math.min(height-1,gy+1);y++)for(let x=Math.max(0,gx-1);x<=Math.min(width-1,gx+1);x++){
+    const next=y*width+x;
+    if(bits[next]&&!ownership.has(next)){component.push(next);ownership.set(next,false);}
+   }
+  }
+  const owned=contained&&area>0&&count>=area*.7;
+  if(owned)for(const n of component)ownership.set(n,true);
+  return owned;
+ }
+ return {bounds:peer.bbox,read(x,y,w,h){
+  const data=new Uint8Array(w*h);
+  for(let j=0;j<h;j++)for(let i=0;i<w;i++){
+   const px=x+i,py=y+j,cell=Math.floor((py+.5)/dy)*width+Math.floor((px+.5)/dx);
+   if(!bits[cell]||claimed(cell))continue;
+   if(peer.type==='effect'&&px>=l&&px<r&&py>=t&&py<b&&own.bits[(py-t)*own.width+px-l])continue;
+   data[j*w+i]=1;
+  }
+  return {data,start:0,stride:w,step:1};
+ }};
+}
+function alignSoundLettering(displayed,source){
+ const rotation=globalThis.MangaRotation;
+ if(!rotation?.soundFrame)return displayed;
+ const footprints=new Map(),peers=[...source.regions,...(source.preservedRegions||[])];
+ for(const r of displayed.regions)if(r.restorationScope==='sound-effect')footprints.set(r.id,soundFootprint(r,displayed));
+ return {...displayed,regions:displayed.regions.map(region=>{
+  const own=footprints.get(region.id),mask=region.restorationMask;
+  if(!own||region.layoutOverride||Number.isFinite(region.rotation)||mask.maskPixels<48)return region;
+  restorationMaskCanvas(mask,displayed);
+  const frame=rotation.soundFrame(mask);if(!frame)return region;
+  const {degrees,width,height}=frame;
+  const nearby=peers.filter(p=>p.id!==region.id&&!footprints.has(p.id)&&!coveredSound(mask,p));
+  const guards=[],obstacles=[];
+  for(const peer of nearby){
+   if(![peer.bbox,peer.box].some(box=>validBox(box,displayed)&&intersection(box,mask.bounds)))continue;
+   const guard=peer.mode==='tooltip'&&!peer.manual&&!peer.displayOverride&&!peer.layoutOverride&&soundGuardLayer(peer,mask,displayed);
+   if(guard)guards.push(guard);else obstacles.push(...[peer.bbox,peer.box].filter(box=>validBox(box,displayed)));
+  }
+  const fixed=displayed.regions.filter(r=>r.id!==region.id&&!footprints.has(r.id)&&direct(r)).map(letteringBounds);
+  // A vertical Japanese column can be narrower than one Korean glyph plus
+  // its outline. Let short captions use the verified restoration margin.
+  // Actual rotated ink is checked against that margin and all neighbors below.
+  const shortColumn=width<height&&mask.characterSize>0&&[...region.translation.trim()].length<=6;
+  const w=Math.min(mask.bounds[2]-mask.bounds[0],shortColumn?Math.max(width*1.04,mask.characterSize*1.6+4):width*1.04),h=height*1.3;
+  const radians=degrees*Math.PI/180,c=Math.abs(Math.cos(radians)),s=Math.abs(Math.sin(radians));
+  const padX=Math.max(w,c*w+s*h)/2,padY=Math.max(h,s*w+c*h)/2;
+  const cx=Math.max(padX,Math.min(displayed.width-padX,frame.cx)),cy=Math.max(padY,Math.min(displayed.height-padY,frame.cy));
+  const box=[cx-w/2,cy-h/2,cx+w/2,cy+h/2];
+  if(!validBox(box,displayed)||!rotation.inside(rotation.corners(box,degrees),displayed))return region;
+  const target={...region,box,_rotation:degrees,automaticRotation:degrees!==0};
+  const limit=Math.max(region.fontSize,Math.min(200,Math.ceil(mask.characterSize*(shortColumn?1.1:1.35))));
+  const bounds=letteringBounds(target);
+  // The validation area includes the corners of the rotated lettering box.
+  // Keep the actual ink inside the region whose neighboring objects we checked.
+  const exterior=[[bounds[0],bounds[1],mask.bounds[0],bounds[3]],[mask.bounds[2],bounds[1],bounds[2],bounds[3]],
+   [bounds[0],bounds[1],bounds[2],mask.bounds[1]],[bounds[0],mask.bounds[3],bounds[2],bounds[3]]].filter(b=>b[2]>b[0]&&b[3]>b[1]);
+  const blocks=[...obstacles,...fixed,...exterior].filter(b=>intersection(b,bounds));
+  const neighbors=[...footprints].filter(([id,o])=>id!==region.id&&(intersection(bounds,o.mask.bounds)||intersection(bounds,o.ink.bounds))).map(([,o])=>o);
+  const minimum=Math.max(8,Math.ceil(Math.min(region.fontSize,Math.min(width,height)*.6)));
+  for(let size=limit;size>=minimum;){
+   const layout=textLayout(target,box,size,minimum);if(!layout)break;
+   const candidate={...target,fontSize:layout.fontSize},foot=soundFootprint(candidate,displayed);
+   const blocked=blocks.some(b=>pixelLayersOverlap(foot.ink,{bounds:b,read(x,y,w,h){return {data:new Uint8Array(w*h).fill(1),start:0,stride:w,step:1};}}));
+   if(!blocked&&(width<height||layout.lines.length===1)&&!guards.some(g=>pixelLayersOverlap(foot.ink,g))&&
+      !neighbors.some(o=>pixelLayersOverlap(foot.ink,o.mask)||pixelLayersOverlap(foot.ink,o.ink))){
+    footprints.set(region.id,foot);return candidate;
+   }
+   size=layout.fontSize-Math.max(1,Math.ceil(layout.fontSize*.12));
+  }
+  return region;
+ })};
+}
+function soundPresentation(row,mask,result){
+ if(!soundCandidate(row)||mask.proof!=='instance-and-glyphs-v1'||mask.sourceTranslation!==row.translation||!mask.translation?.trim()||!validBox(row.bbox,result)||!mask.maskPixels)return row;
+ // Recheck against the current layout, including user edits made since the
+ // server generated this patch. A held caption must never erase any pixels.
+ const box=row.bbox,peers=[...result.regions,...(result.preservedRegions||[])].filter(r=>r!==row&&r.id!==row.id);
+ if(mask.coveredEffects?.some(c=>!peers.some(r=>r.id===c.id&&coveredSound(mask,r))))return row;
+ const guards=[],obstacles=[];
+ for(const peer of peers){
+  if(coveredSound(mask,peer))continue;
+  const bounds=[peer.bbox,peer.box].filter(b=>validBox(b,result));
+  if(!bounds.some(b=>intersection(box,b)||intersection(mask.bounds,b)))continue;
+  if(peer.mode==='tooltip'&&!peer.manual&&!peer.displayOverride&&!peer.layoutOverride&&captionGrid(peer,result))guards.push(peer.hitMask);
+  else obstacles.push(...bounds);
+ }
+ const maximum=Math.max(12,Math.min(160,Math.ceil(mask.characterSize))),candidate={...row,translation:mask.translation,mode:'restore',box:[...box],automaticFontMaximum:maximum,restorationMask:mask,restorationScope:'sound-effect',automaticRestoration:true,automaticLayout:true};
+ if(globalThis.MangaFonts)candidate._fontId=MangaFonts.choice(candidate,result.target,result._fontLight);
+ const fitted=fitSoundLayout(candidate,result,guards,obstacles);
+ if(fitted)return fitted;
+ // The Japanese column may not fit even a single outlined Hangul glyph.
+ // All neighbors in the restoration margin were collected above.
+ const width=box[2]-box[0],height=box[3]-box[1];
+ if(width>=height||width>mask.characterSize*1.5||[...mask.translation].length>6)return row;
+ const pad=Math.ceil(mask.characterSize*.5)+2;
+ const expanded=[Math.max(mask.bounds[0],box[0]-pad),box[1],Math.min(mask.bounds[2],box[2]+pad),box[3]];
+ return fitSoundLayout({...candidate,box:expanded},result,guards,obstacles)||row;
+}
+function restorationPresentation(result,geometry,restoration,allowSounds=false){
  if(restoration?.version!==1||restoration.width!==result.width||restoration.height!==result.height||!Array.isArray(restoration.regions))return result;
  const proposed=outsidePresentation(result,geometry,true);
  return {...proposed,regions:proposed.regions.map((region,index)=>{
   const original=result.regions[index],mask=restoration.regions.find(item=>item.id===region.id&&item.sourceText===region.text&&JSON.stringify(item.sourceBox)===JSON.stringify(region.bbox));
   if(!mask||!validBox(mask.bounds,result))return original;
+  if(mask.scope==='sound-effect')return allowSounds?soundPresentation(original,mask,result):original;
   if(mask.scope==='small-text'||mask.smallTextProof){const small=smallTextRestorationProof(mask,original,result);return small?smallTextPresentation(original,result,mask,small):original;}
   if(mask.isolatedGlyphProof&&!isolatedGlyphProof(mask,original,result))return original;
   const boundary=boundaryRestorationProof(mask,original,result);if(mask.boundaryProof&&!boundary||mask.scope==='boundary'&&!boundary)return original;
@@ -726,6 +954,7 @@ function tooltipRegions(result){
  return result.regions.filter(region=>{
   if(direct(region)||!region.translation)return false;
   if(boundaryTooltipArtifact(region,result))return false;
+  if(visible.some(owner=>owner.restorationScope==='sound-effect'&&coveredSound(owner.restorationMask,region)))return false;
   if(visible.some(owner=>owner.restorationScope==='small-text'&&owner.automaticRestoration&&!owner.manual&&!owner.displayOverride&&owner.restorationMask?.smallTextProof?.effects?.some(e=>e.duplicateText&&e.id===region.id&&e.sourceText===region.text&&JSON.stringify(e.sourceBox)===JSON.stringify(region.bbox))))return false;
   if(region.manual||region.displayOverride||region.ocrTruncated||region.truncated||!key(region.text)||!bounds(region.bbox))return true;
   return !visible.some(owner=>{
@@ -1235,7 +1464,7 @@ function presentation(result,mode,geometry,outsideMode='tooltip',restoration,lig
  const previousMeasures=presentationMeasures,previousWraps=presentationWraps,previousSegments=presentationSegments;presentationMeasures=new Map();presentationWraps=new Map();presentationSegments=new Map();
  try{
  const shown=bubblePresentation(result,mode,geometry);
- let displayed=outsideMode==='restore'?restorationPresentation(shown,geometry,restoration):outsideMode==='white'?outsidePresentation(shown,geometry):shown;
+ let displayed=outsideMode==='restore'?restorationPresentation(shown,geometry,restoration,!lightweight):outsideMode==='white'?outsidePresentation(shown,geometry):shown;
  if(!lightweight&&outsideMode!=='restore'&&shown.regions.some(r=>bubbleRestorationCandidate(r,shown,geometry))){
   const restored=restorationPresentation(shown,geometry,restoration);
   displayed={...displayed,regions:displayed.regions.map((r,i)=>r.mode==='tooltip'&&bubbleRestorationCandidate(shown.regions[i],shown,geometry)&&restored.regions[i].mode==='restore'?restored.regions[i]:r)};
@@ -1243,7 +1472,36 @@ function presentation(result,mode,geometry,outsideMode='tooltip',restoration,lig
  if(mode==='white'&&!lightweight)displayed=sourceWhitePresentation(displayed);
  if(force&&!lightweight)displayed=forcePresentation(displayed,geometry);
  displayed={...displayed,regions:displayed.regions.map((r,i)=>({...r,_sourceColor:result.regions[i]?._sourceColor||result.regions[i]?.color}))};
- return globalThis.MangaRotation?MangaRotation.apply(displayed,textLayout,lightweight):displayed;
+ const hasSounds=displayed.regions.some(r=>r.restorationScope==='sound-effect');
+ if(hasSounds&&globalThis.MangaFonts)displayed=MangaFonts.decorate(displayed,lightweight);
+ if(globalThis.MangaRotation)displayed=MangaRotation.apply(displayed,textLayout,lightweight);
+ if(!hasSounds)return displayed;
+ const fixed=displayed.regions.filter(r=>direct(r)&&r.restorationScope!=='sound-effect').map(letteringBounds);
+ const accepted=[];
+ const placed={...displayed,regions:displayed.regions.map((r,i)=>{
+  if(r.restorationScope!=='sound-effect')return r;
+  const bounds=letteringBounds(r);
+  const obstacles=fixed.filter(box=>intersection(box,bounds)||intersection(box,r.restorationMask.bounds));
+  const fit=(letteringObstacles=[])=>{
+   if(!obstacles.length&&!letteringObstacles.length)return r;
+   if(globalThis.MangaRotation?.angle(r))return null;
+   const guards=[...shown.regions,...(shown.preservedRegions||[])].filter(peer=>peer.id!==r.id&&!coveredSound(r.restorationMask,peer)&&peer.mode==='tooltip'&&validBox(peer.bbox,result)&&intersection(peer.bbox,r.box)&&captionGrid(peer,result)).map(peer=>peer.hitMask);
+   return fitSoundLayout(r,result,guards,obstacles,letteringObstacles);
+  };
+  let candidate=fit();
+  if(!candidate)return shown.regions[i];
+  let footprint=soundFootprint(candidate,result);
+  const conflicts=accepted.filter(other=>soundFootprintsOverlap(footprint,other));
+  if(conflicts.length){
+   candidate=fit(conflicts.flatMap(other=>[other.ink.bounds,other.mask.bounds]));
+   if(!candidate)return shown.regions[i];
+   footprint=soundFootprint(candidate,result);
+   if(accepted.some(other=>soundFootprintsOverlap(footprint,other)))return shown.regions[i];
+  }
+  accepted.push(footprint);
+  return candidate;
+ })};
+ return alignSoundLettering(placed,shown);
  }finally{presentationMeasures=previousMeasures;presentationWraps=previousWraps;presentationSegments=previousSegments;}
 }
 function editedBase(result,base){
@@ -1253,7 +1511,8 @@ function editedBase(result,base){
   const prior=base?.regions.find(candidate=>candidate.id===region.id);
   if(region.automaticForced&&prior){for(const k of ["mode","manualRestoration","whiteBackground","whiteScope","layoutOverride","displayOverride","box","rotation"])if(Object.hasOwn(prior,k))restored[k]=prior[k];else delete restored[k];delete restored.automaticForced;}
   if(!prior)return restored;
-  if(region.text!==prior.text||region.translation!==prior.translation)restored.textEdited=true;
+  if(region.restorationScope==='sound-effect'&&region.translation===region.restorationMask?.translation)restored.translation=prior.translation;
+  if(region.text!==prior.text||restored.translation!==prior.translation)restored.textEdited=true;
   const keys=region.displayOverride?[]:['mode','whiteScope','whiteBackground','displayOverride','restorationMask'];
   if(!region.layoutOverride)keys.push('box','fontSize','color');
   for(const key of keys){
@@ -1456,5 +1715,5 @@ async function render(canvas,result,original,cleaned,restored,coverMode='off'){
  sample.width=sample.height=0;
  return canvas;
 }
-globalThis.MangaRender={originalPunctuation,exposureBoxes,paintExposure,sourceWhiteBackground,resolvedDialogueDuplicates,forceInkMask,forceCandidate,forcePlan,forceRestore,forcePresentation,setAssetLoader,image,render,prepare,direct,tooltipRegions,tooltipClip,tooltipContours,whiteBackground,coverage,whiteCandidate,outsideCandidate,bubbleRestorationCandidate,resolvePaint,paintOverride,presentation,editedBase,textLayout};
+globalThis.MangaRender={originalPunctuation,exposureBoxes,paintExposure,sourceWhiteBackground,resolvedDialogueDuplicates,forceInkMask,forceCandidate,soundCandidate,forcePlan,forceRestore,forcePresentation,setAssetLoader,image,render,prepare,direct,tooltipRegions,tooltipClip,tooltipContours,whiteBackground,coverage,whiteCandidate,outsideCandidate,bubbleRestorationCandidate,resolvePaint,paintOverride,presentation,editedBase,textLayout};
 })();

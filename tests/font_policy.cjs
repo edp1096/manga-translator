@@ -9,7 +9,7 @@ for(const id of Object.keys(f.catalog)){
  const r={...row('dialogue'),fontChoice:id};assert.equal(f.choice(r,'Korean'),id);assert.equal(f.choice(r,'English'),id);assert.equal(f.choice(r,'Korean',true),'default');assert.equal(r.fontChoice,id);
 }
 assert.equal(f.choice(row('narration'),'English'),'default');assert.equal(f.choice({...row('narration'),fontChoice:'default'},'Korean'),'default');
-assert.equal(f.choice({...row('impact','콰앙!'),type:'effect'},'Korean'),'impact');
+assert.equal(f.choice({...row('impact','콰앙!'),type:'effect'},'Korean'),'nanum-brush');
 assert.equal(f.choice(row('impact','콰앙!'),'Korean'),'dialogue');
 assert.equal(f.choice({...row('impact','콰앙!'),type:'effect',textVerification:{role:'DIALOGUE'}},'Korean'),'dialogue');
 assert.equal(f.choice({...row('impact','쾅'.repeat(25)),type:'effect'},'Korean'),'dialogue');
@@ -68,27 +68,27 @@ const oldPreset=(preset,version=2)=>({preset,version,roles:{shout:originalShout,
 const dramaUpdated=f.normalizeWorkPolicy(oldPreset('drama'));
 assert.equal(dramaUpdated.roles.shout.fallback,'narration');
 assert.equal(dramaUpdated.roles.shout.bold,false);
-assert.equal(dramaUpdated.roles.impact.fallback,'impact');
-assert.deepEqual(Array.from(dramaUpdated.roles.impact.candidates),['kimdaegeon','anjunggeun']);
+assert.equal(dramaUpdated.roles.impact.fallback,'yisunshin');
+assert.deepEqual(Array.from(dramaUpdated.roles.impact.candidates),['myeongwon','kimdaegeon','hallasan','clova-patriot','anjunggeun']);
 const sliceUpdated=f.normalizeWorkPolicy(oldPreset('slice'));
 assert.equal(sliceUpdated.roles.shout.fallback,'reflective');
-assert.deepEqual(Array.from(sliceUpdated.roles.shout.candidates),['yeonsung']);
-assert.equal(sliceUpdated.roles.impact.fallback,'euljiro');
-assert.deepEqual(Array.from(sliceUpdated.roles.impact.candidates),['shower','impact']);
+assert.deepEqual(Array.from(sliceUpdated.roles.shout.candidates),['yeonsung','clova-eagle']);
+assert.equal(sliceUpdated.roles.impact.fallback,'clova-galmaet');
+assert.deepEqual(Array.from(sliceUpdated.roles.impact.candidates),['clova-free','clova-moon','pluspen','clova-tip']);
 const customized=oldPreset('slice');
 customized.roles.impact={...originalImpact,candidates:['stone']};
 assert.deepEqual(Array.from(f.normalizeWorkPolicy(customized).roles.impact.candidates),['stone']);
 assert.equal(f.normalizeWorkPolicy(oldPreset('slice',slice.version)).roles.shout.fallback,'shout');
 const generalUpdated=f.normalizeWorkPolicy(oldPreset('general'));
 assert.equal(generalUpdated.roles.shout.fallback,'shout');
-assert.deepEqual(Array.from(generalUpdated.roles.impact.candidates),originalImpact.candidates);
+assert.deepEqual(Array.from(generalUpdated.roles.impact.candidates),['clova-galmaet','shower','hallasan','tteoksang','clova-tip']);
 console.log('PASS genre-specific emphasis/effects, migration of original defaults and preservation of custom rules');
 
 const candidateSets={
- clean:[['cleansans','ocarina'],['boardmarker','straighttitle'],['freetime','dictation']],
- lyrical:[['narration'],['certificate','boardmarker'],['stone']],
- rounded:[['freetime'],['dictation','timetable'],['reflective']],
- sketch:[['sussticks'],['bookmark','timetable'],['handwritten']]
+ clean:[['cleansans','ocarina','clova-global','clova-meaning'],['boardmarker','straighttitle','tteoksang'],['freetime','dictation','clova-yui']],
+ lyrical:[['narration'],['certificate','boardmarker','clova-upright'],['stone','clova-willow','dimibang','imkwontaek','clova-garden','clova-letter','clova-summer']],
+ rounded:[['freetime','clova-minkyeong','clova-bond','clova-hyonam'],['dictation','timetable'],['reflective','clova-mago','clova-son']],
+ sketch:[['sussticks','clova-ttobak','clova-dajin','clova-joy'],['bookmark','timetable'],['handwritten','nanum-pen','imkwontaek','clova-hyeok','clova-anssang']]
 };
 const fixedSets={
  clean:['chalk','ocarina','picturediary',true],
@@ -117,9 +117,9 @@ for(const [preset,[dialogue,shout,narration,shoutBold]] of Object.entries(fixedS
   assert.equal(f.weight(row(role)),bold?700:400);
   assert.equal(f.choice(row(role),'Korean',true),'default');
  }
- assert.equal(f.choice({...row('impact'),type:'effect'},'Korean'),preset==='clean'?'shower':'impact');
+ assert.equal(f.choice({...row('impact'),type:'effect'},'Korean'),{clean:'shower',lyrical:'myeongwon',rounded:'clova-free',sketch:'clova-patriot'}[preset]);
  profile.roles.impact.candidates.length=0;
- assert.equal(f.presetPolicy(preset).roles.impact.candidates.length,preset==='clean'?3:2);
+ assert.equal(f.presetPolicy(preset).roles.impact.candidates.length,{clean:4,lyrical:4,rounded:4,sketch:4}[preset]);
 }
 const cleanDialogue=(version,fallback,candidates)=>f.normalizeWorkPolicy({
  preset:'clean',version,roles:{dialogue:{fallback,candidates,bold:true}}
@@ -127,7 +127,7 @@ const cleanDialogue=(version,fallback,candidates)=>f.normalizeWorkPolicy({
 for(const oldCandidates of [['cleansans','chalk'],['chalk','cleansans']]){
  const migrated=cleanDialogue(4,'sowooju',oldCandidates);
  assert.equal(migrated.fallback,'chalk');
- assert.deepEqual(Array.from(migrated.candidates),['cleansans','ocarina']);
+ assert.deepEqual(Array.from(migrated.candidates),['cleansans','ocarina','clova-global','clova-meaning']);
  assert.equal(migrated.bold,true);
 }
 for(const [version,fallback,candidates] of [
@@ -145,7 +145,7 @@ for(const id of Object.keys(f.catalog))for(const weight of [400,700]){
  const hash=crypto.createHash('sha256').update(bytes).digest('hex');
  assert.equal(hash,sources[path.parse(file).name].sha256,file);
 }
-for(const id of ['sowooju','roundsmile','outing','dictation','straighttitle'])assert.notEqual(f.fileName(id,400),f.fileName(id,700));
+for(const id of ['yisunshin','sowooju','roundsmile','outing','dictation','straighttitle'])assert.notEqual(f.fileName(id,400),f.fileName(id,700));
 console.log('PASS four work sets, stable dialogue roles, actual face files and source checksums');
 
 const previousClean={version:5,preset:'clean',roles:{
@@ -157,3 +157,58 @@ const previousClean={version:5,preset:'clean',roles:{
 assert.deepEqual(f.normalizeWorkPolicy(previousClean),f.presetPolicy('clean'));
 previousClean.roles.shout={fallback:'stone',bold:false,candidates:['impact']};
 assert.deepEqual(JSON.parse(JSON.stringify(f.normalizeWorkPolicy(previousClean).roles.shout)),previousClean.roles.shout);
+
+const versionSix={version:6,preset:'sketch',roles:{
+ dialogue:{fallback:'outing',bold:false,candidates:['sussticks']},
+ narration:{fallback:'colorpencil',bold:true,candidates:[]},
+ impact:{fallback:'impact',bold:true,candidates:['stone']}
+}};
+const updatedSketch=f.normalizeWorkPolicy(versionSix);
+assert.deepEqual(Array.from(updatedSketch.roles.dialogue.candidates),['sussticks','clova-ttobak','clova-dajin','clova-joy']);
+assert.deepEqual(Array.from(updatedSketch.roles.narration.candidates),[]);
+assert.deepEqual(Array.from(updatedSketch.roles.impact.candidates),['stone']);
+const verified={...row('dialogue','휘리리릭'),type:'effect',restorationScope:'sound-effect'};
+assert.equal(f.category(verified),'impact');
+assert.equal(f.category({...verified,textVerification:{role:'LABEL'}}),'dialogue');
+
+const oldGeneral={version:7,preset:'general',roles:{impact:{bold:false,fallback:'impact',candidates:['kimdaegeon','shower','euljiro','anjunggeun','nanum-brush','clova-tip']}}};
+const migrated=f.normalizeWorkPolicy(oldGeneral).roles.impact;
+assert.equal(migrated.fallback,'nanum-brush');
+assert.equal(migrated.candidates.at(-1),'clova-tip');
+assert.equal(migrated.bold,false);
+oldGeneral.roles.impact.candidates=['shower'];
+assert.equal(f.normalizeWorkPolicy(oldGeneral).roles.impact.fallback,'impact');
+
+const storedDrama={version:8,preset:'drama',roles:{dialogue:{fallback:'narration',bold:false,candidates:['serif']}}};
+assert.deepEqual(Array.from(f.normalizeWorkPolicy(storedDrama).roles.dialogue.candidates),['serif','chosun']);
+storedDrama.roles.dialogue.candidates=[];
+assert.deepEqual(Array.from(f.normalizeWorkPolicy(storedDrama).roles.dialogue.candidates),[]);
+
+const v9={version:9,preset:'drama',roles:{impact:{fallback:'nanum-brush',bold:false,candidates:['kimdaegeon','anjunggeun','clova-somi','yisunshin','hallasan','impact']}}};
+assert.deepEqual(Array.from(f.normalizeWorkPolicy(v9).roles.impact.candidates),Array.from(f.presetPolicy('drama').roles.impact.candidates));
+assert.equal(f.normalizeWorkPolicy(v9).roles.impact.bold,false);
+v9.roles.impact.candidates.reverse();
+assert.deepEqual(Array.from(f.normalizeWorkPolicy(v9).roles.impact.candidates),v9.roles.impact.candidates);
+
+const oldEffects={
+ general:['nanum-brush','kimdaegeon','shower','euljiro','anjunggeun','clova-tip','hallasan','pluspen','umbrella','myeongwon','tteoksang','impact'],
+ drama:['nanum-brush','kimdaegeon','anjunggeun','clova-somi','yisunshin','hallasan','umbrella','myeongwon','impact'],
+ slice:['euljiro','shower','clova-tip','pluspen','impact'],
+ clean:['shower','kimdaegeon','anjunggeun','clova-tip','tteoksang','impact'],
+ lyrical:['nanum-brush','shower','kimdaegeon','clova-wild','umbrella','myeongwon','impact'],
+ rounded:['nanum-brush','shower','kimdaegeon','impact'],
+ sketch:['nanum-brush','shower','kimdaegeon','clova-somi','pluspen','impact']
+};
+for(const [preset,[fallback,...candidates]] of Object.entries(oldEffects)){
+ const defaults=f.presetPolicy(preset).roles.impact;
+ const formOrder=f.groups.flatMap(group=>Array.from(group.ids)).filter(id=>candidates.includes(id));
+ for(const order of [candidates,formOrder]){
+  const migrated=f.normalizeWorkPolicy({version:10,preset,roles:{impact:{fallback,candidates:order,bold:false}}}).roles.impact;
+  assert.deepEqual(Array.from(migrated.candidates),Array.from(defaults.candidates),preset);
+  assert.equal(migrated.fallback,defaults.fallback);
+  assert.equal(migrated.bold,false);
+ }
+ const custom=f.normalizeWorkPolicy({version:10,preset,roles:{impact:{fallback,candidates:[],bold:false}}}).roles.impact;
+ assert.equal(custom.fallback,fallback);assert.equal(custom.candidates.length,0);
+ assert(![defaults.fallback,...defaults.candidates].includes('euljiro'));
+}

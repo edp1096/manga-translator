@@ -48,6 +48,15 @@ const root=path.resolve(__dirname,'..'),evidence=process.env.FONT_EVIDENCE||path
  // Failed font download must preserve display with original fallback.
  const failure=await browser.newPage();for(const f of ['fonts.js','render.js'])await failure.evaluate(fs.readFileSync(path.join(root,'extension',f),'utf8'));
  assert.equal(await failure.evaluate(async()=>{MangaFonts.setLoader(()=>Promise.reject(Error('offline')));await MangaFonts.ensure({target:'Korean',regions:[{}]});return MangaFonts.css(24,{_fontId:'dialogue'});}), '400 24px "Noto Sans CJK KR", "Malgun Gothic", sans-serif');
+ const backup=fs.readFileSync(path.join(root,'extension/fonts/kimdaegeon.woff')).toString('base64');
+ const fallback=await failure.evaluate(async bytes=>{
+  const calls=[];MangaFonts.setLoader(id=>{calls.push(id);if(id==='kimdaegeon')return 'data:font/woff;base64,'+bytes;throw Error('fixture missing face');});
+  const job={target:'Korean',regions:[{type:'effect',restorationScope:'sound-effect',translation:'콰앙',fontStyle:{role:'impact'}}]};
+  await MangaFonts.ensure(job);const row=MangaFonts.decorate(job).regions[0];
+  return {css:MangaFonts.css(40,row),calls,manual:MangaFonts.css(40,{...row,fontChoice:'default',_fontId:'default'})};
+ },backup);
+ assert.ok(fallback.css.includes('MangaSchool_kimdaegeon'));assert.ok(!fallback.manual.includes('MangaSchool_'));
+ assert.deepEqual(fallback.calls,['nanum-brush','kimdaegeon']);
  console.log('PASS browser fonts: five actual WOFFs, strict CSP, measured layout, manual persistence, light-mode pixel parity, cache invalidation, download failure fallback');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

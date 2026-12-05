@@ -35,6 +35,9 @@ HakgyoansimGodeunjemokM: Copyright © KERIS. All rights reserved.
 HakgyoansimGodeunjemokB: Copyright © KERIS. All rights reserved.
 HakgyoansimSiganpyoR: Copyright (c) 2025 by KERIS. All rights reserved.
 
+HakgyoansimDeohagipen-Regular: Copyright © 2026 by KERIS. All rights reserved.
+TTHakgyoansimUsanR: Copyright © KERIS. All rights reserved.
+
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
 -----------------------------------------------------------
 

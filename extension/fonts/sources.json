@@ -206,5 +206,337 @@
     "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202508260000000000006",
     "sha256": "942e59ca373058c4e4fc01c3eb9c021f20aaf4c1fd435d096a66d0276e63fb63",
     "name": "학교안심 시간표"
+  },
+  "nanum-brush": {
+    "name": "나눔손글씨 붓",
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/zips/nanum-brush.zip",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/nanum-brush",
+    "sha256": "87b09542fcfb8933eed364179c74dba29bf4c687336a6213989f70a270839e99",
+    "originalSha256": "5fe0e02f74c58aa25ba49908fb6775bcb7d00d19ddd68b480b51a926f5ca12ec"
+  },
+  "nanum-pen": {
+    "name": "나눔손글씨 펜",
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/zips/nanum-pen.zip",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/nanum-pen",
+    "sha256": "61efeb1d73e7f157f8f155480dc2a047d14ff607a023816f398ea11354d5cff7",
+    "originalSha256": "0e1e2cc07fd5c5d181936ecaf97363263a8d4ae6b6151039ea83cb9002b63152"
+  },
+  "clova-tip": {
+    "name": "나눔손글씨 끄트머리체",
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumGgeuTeuMeoRiCe.ttf",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumGgeuTeuMeoRiCe",
+    "sha256": "6cd663ee7fa4bcaec2a826093804c3fc809f31328459d4a917079756408de416",
+    "originalSha256": "0da8f6884b75370c71b6a8c24707bafa6d8424aec1012d2e2851e00009b11d5a"
+  },
+  "clova-somi": {
+    "name": "나눔손글씨 소미체",
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumSoMiCe.ttf",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumSoMiCe",
+    "sha256": "cdbbe5e44bbefb7c5fc57e378902acf8731c1a1adcf685a4eecedff18620a9ff",
+    "originalSha256": "91ca1d06277569ccb415cd9cfa991b85beb9b0eb1672b50f99d2b0c17d4d5325"
+  },
+  "clova-wild": {
+    "name": "나눔손글씨 와일드",
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumWaIrDeu.ttf",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumWaIrDeu",
+    "sha256": "01bf86c63d66f243c6f49c4e11edbe180b4f6843f366342f7729af053445892f",
+    "originalSha256": "bee856403112f0996fc71fd61848b95999feaf0196763e3258877730d204bada"
+  },
+  "clova-willow": {
+    "name": "나눔손글씨 버드나무",
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumBeoDeuNaMu.ttf",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumBeoDeuNaMu",
+    "sha256": "c2b727b580bb547c768f3cac6b6c15be545c694974a949d14714376cd48fe427",
+    "originalSha256": "a36f1fdb0db0e3097ef861ddbbb1cb8bbdb6c8d02555d88ba2b31ca13cca8ee1"
+  },
+  "clova-ttobak": {
+    "name": "나눔손글씨 또박또박",
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumDdoBagDdoBag.ttf",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumDdoBagDdoBag",
+    "sha256": "9556b243bff0e6514c8fe6e580c057413a515093856749cd3bab47fe16704c85",
+    "originalSha256": "eb13c4c05ffcfc898641788634d03ffbbf8c29da13e4e27bb03930b0a0058482"
+  },
+  "clova-minkyeong": {
+    "name": "나눔손글씨 예쁜 민경체",
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumYeBbeunMinGyeongCe.ttf",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumYeBbeunMinGyeongCe",
+    "sha256": "6a93da82eb536da214477a232d55ca5d18ad5e1d9ac4b78ebb599646736324a3",
+    "originalSha256": "581665af7a00b5c8ae80c1607fade7a59f77ea03c4ea754114533aa031a4732e"
+  },
+  "dimibang": {
+    "source": "https://www.yyg.go.kr/contents/15994/dimibang.ttf",
+    "sha256": "647d7710ed205c005892d96a468996c1f8fcba135f41bf975a5eba2c86de7326",
+    "name": "영양군 음식디미방체",
+    "publisherPage": "https://www.yyg.go.kr/www/introduce/yyg_symbol/font"
+  },
+  "chosun": {
+    "source": "https://fontdown.chosun.com/100/ChosunCentennial_ttf.zip",
+    "sha256": "d620604fbf9eab138612753c9317162aa7a748f97ca53ea61d2860a9a727ba1f",
+    "name": "조선100년체",
+    "publisherPage": "https://event.chosun.com/100/100font.html"
+  },
+  "yisunshin": {
+    "source": "https://www.asan.go.kr/main/cms/cms_download.php?dir=font_yss&file_nm=YiSunShin_TTF.zip",
+    "sha256": "32742de1743b154957e1c851b800ca1270083046e8c322d09cbe8b197146f5f3",
+    "name": "이순신체",
+    "publisherPage": "https://www.asan.go.kr/main/cms/?no=49"
+  },
+  "yisunshin-bold": {
+    "source": "https://www.asan.go.kr/main/cms/cms_download.php?dir=font_yss&file_nm=YiSunShin_TTF.zip",
+    "sha256": "0d39e0ed7e8e68e039d053851c35a7158aeac48296673382eee01123ebd0a42e"
+  },
+  "hallasan": {
+    "source": "https://www.jeju.go.kr/download.htm?act=download&seq=60060&no=10",
+    "sha256": "077b5203e507fbc83b4cdfafd2d7e4f242a247237c3d5c22143dbd85e3a0f39d",
+    "name": "제주한라산체",
+    "publisherPage": "https://www.jeju.go.kr/jeju/symbol/font/hallasan.htm"
+  },
+  "imkwontaek": {
+    "source": "https://gongu.copyright.or.kr/gongu/wrt/wrt/view.do?menuNo=200023&wrtSn=13285735",
+    "sha256": "5358f3bde5a8083068c6076872325f690851b11da41d06c74b057380b09aa9de",
+    "name": "KCC임권택체",
+    "publisherPage": "https://gongu.copyright.or.kr/gongu/wrt/wrt/view.do?menuNo=200023&wrtSn=13285735",
+    "originalSha256": "c01a0b8b8a42df03055660c2bff5ccdf7f2eace8f652ba03d89fe13cebb87682"
+  },
+  "pluspen": {
+    "name": "학교안심 더하기펜",
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202611260000000000002",
+    "sha256": "8a51e93d1925af16de1bac0566515d2903d706c815711f3e14b49ff7237a6ff2"
+  },
+  "umbrella": {
+    "name": "학교안심 우산",
+    "source": "https://copyright.keris.or.kr/wft/fntDwnldView?fntGrpId=GFT202312110000000000018",
+    "sha256": "2357e9e830586681c2104e758de4ce644b62a8ae6010d5ca239cfd7aaf548135"
+  },
+  "tteoksang": {
+    "name": "떡상체",
+    "source": "https://bydisset.com/previews/tteoksang.woff2",
+    "sha256": "f3bea6b77a112a251f54e3b6a0ac85fb40e94f8226c1bbfe1c5dbf3804c5a93f",
+    "publisherPage": "https://bydisset.com/fonts/tteoksang",
+    "originalSha256": "52f75ec3474fdb70a93907466a54672ab4642b2ece2c98091933be7bf0710610"
+  },
+  "myeongwon": {
+    "name": "명원체",
+    "source": "https://www.kookmin.ac.kr/content/05sub/style0005/file/kmu_win4.zip",
+    "sha256": "811f64b558d45a6bb22edd7b611348b7a1176976ddfcd9757a035cf3d0ff6ae3",
+    "publisherPage": "https://www.kookmin.ac.kr/comm/menu/user/0a4f7cf187cc3164678352bc3f4575b3/content/index.do",
+    "originalSha256": "fed2b6070bf62daa9303dba313d9a257d367bd1b27311db15323b2d46b294fe6"
+  },
+  "clova-galmaet": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumGarMaesGeur.ttf",
+    "sha256": "32cc36b42e5714ce66bea4400c5ad4bf539e649500be2dd71258eb7d6a0da892",
+    "name": "나눔손글씨 갈맷글",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumGarMaesGeur",
+    "originalSha256": "bb28de1c66656257f76af9671fc67d5a48b24bac7c5deaf1997fdca7b44289a3"
+  },
+  "clova-manager": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumGangBuJangNimCe.ttf",
+    "sha256": "194c4229bb0c52341080456d7f457198853c4d80e270125942a7791fe058a41b",
+    "name": "나눔손글씨 강부장님체",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumGangBuJangNimCe",
+    "originalSha256": "bfc7393bb21102f422899948458842323720722f05789628428323e3fa0b88a8"
+  },
+  "clova-comfort": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumGangInHanWiRo.ttf",
+    "sha256": "dca99d48d17b24fef7753aef8716343add7d81721d8486c35cb2a614675622d9",
+    "name": "나눔손글씨 강인한 위로",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumGangInHanWiRo",
+    "originalSha256": "1ec7978acc0302cabdac4b6cd1c67f269b7eee49c918d87b28087edfc7eb7d66"
+  },
+  "clova-gyuri": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumGyuRiEuiIrGi.ttf",
+    "sha256": "b45c4de242b6b7dd92666389f6ca4ffa08fd5a1d5b21fd22274efa30bc3d0354",
+    "name": "나눔손글씨 규리의 일기",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumGyuRiEuiIrGi",
+    "originalSha256": "400abd7ca114f4a4d02d9850ed5f4598157c80a231bdacd5583ce9374d660d02"
+  },
+  "clova-joy": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumGiBbeumBarkEum.ttf",
+    "sha256": "bf756869f730d6f5378ee28174c4d8a9f5e947d5f7b660c6e068fcfee34fa004",
+    "name": "나눔손글씨 기쁨밝음",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumGiBbeumBarkEum",
+    "originalSha256": "fa9a5be9c7ec7c903e5aa757fd56b43cf7c81acbc81b2e5001bf2f1b1c5d7861"
+  },
+  "clova-yui": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumGimYuICe.ttf",
+    "sha256": "2d70195423c6a49f780367dca0415d0d2ba0468012b5837ee003d0e6193f9ba4",
+    "name": "나눔손글씨 김유이체",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumGimYuICe",
+    "originalSha256": "b336f369cb848bfb4933c22fa2c2e7b9fba2586e40581ee31654f27c86fb488d"
+  },
+  "clova-garden": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumNaMuJeongWeon.ttf",
+    "sha256": "e877b69fce766cec613a739a32295a72b6516137e138d41ffdea4debd1a86401",
+    "name": "나눔손글씨 나무정원",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumNaMuJeongWeon",
+    "originalSha256": "a4ee996369485e4ec4717654928724004a399c242b535e32bae90d8c473be87e"
+  },
+  "clova-slow": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumNeuRisNeuRisCe.ttf",
+    "sha256": "358926c78972b99c912812a4aa1e409ea8743151c7af0083d4e6e677730e0f2f",
+    "name": "나눔손글씨 느릿느릿체",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumNeuRisNeuRisCe",
+    "originalSha256": "3956ac2adfe4a20e2f32054b9950245d78dd4f935dd184821521134e0f7023a2"
+  },
+  "clova-dajin": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumDaJinCe.ttf",
+    "sha256": "5dad6b30c90da88e77ac8ce8f1e383846ac51b4f018f735ae71d88d13c32a7dd",
+    "name": "나눔손글씨 다진체",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumDaJinCe",
+    "originalSha256": "521b6e32d3336e558b81fca581fb54ea8efad314fffb180a2d60b74a71205d23"
+  },
+  "clova-moon": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumDarEuiGweDo.ttf",
+    "sha256": "9a98f4f972061ddd42082a395efc3bb6f2c3a1c927e4284a0db295eff96010d8",
+    "name": "나눔손글씨 달의궤도",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumDarEuiGweDo",
+    "originalSha256": "24b1347286b343fae5770b1866a682bde80924f9201f351921d732afbf44449a"
+  },
+  "clova-patriot": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumDaeHanMinGugYeorSaCe.ttf",
+    "sha256": "cee55ee717cb05c8b6b6abbfe6731c77a667759a86e58c5fe8b259cd497fcc63",
+    "name": "나눔손글씨 대한민국 열사체",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumDaeHanMinGugYeorSaCe",
+    "originalSha256": "900a00a68ae8731e14e03502dd514f71dc90bead835427b4638bf5567458e7dc"
+  },
+  "clova-bond": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumDungGeunInYeon.ttf",
+    "sha256": "7c5923bed428e32c032f1382c67b72cc3098671333c3ad31e717739aaa939c24",
+    "name": "나눔손글씨 둥근인연",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumDungGeunInYeon",
+    "originalSha256": "93fc8e9cb76ba5211f65a0ce8c9e97bcf84c37b56ea67a5a4e5194e087e1538a"
+  },
+  "clova-mother": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumDdarEGeEomMaGa.ttf",
+    "sha256": "4c2fa8de5ce4ca16d6bce9afa53abe52b606dea51306a1e43b2ad0b249a909c9",
+    "name": "나눔손글씨 딸에게 엄마가",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumDdarEGeEomMaGa",
+    "originalSha256": "feac0a67fd6ff65a47fc6ca237c818d789f60fcc3ce4a7112e91a7a58b175004"
+  },
+  "clova-mago": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumMaGoCe.ttf",
+    "sha256": "1dbb493dcf5f4110e5807a04dd360972e9d5e318f22884f2fe6bb8a161d1e2fc",
+    "name": "나눔손글씨 마고체",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumMaGoCe",
+    "originalSha256": "48341a8badbff84421f1dac3efee725e0f5cea7c98e4565cecbaa2fdd15d1bb1"
+  },
+  "clova-future": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumMiRaeNaMu.ttf",
+    "sha256": "0ae9bd0517ffd7ea7456d215f2d0d1cd4e2c276439c50fa38929a09f97d0b16b",
+    "name": "나눔손글씨 미래나무",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumMiRaeNaMu",
+    "originalSha256": "d3d8bf6baed525c94405ce8bbec3e7034754376b72adf2511bd415091577a5f2"
+  },
+  "clova-upright": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumBaReunJeongSin.ttf",
+    "sha256": "d4ef73c08b558dbf5b2074a64c29aaa33a65e951396eae38123071019fe6341c",
+    "name": "나눔손글씨 바른정신",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumBaReunJeongSin",
+    "originalSha256": "7196552e24ddc177db60942d10a9786f9c63afb7bc3a47afbe6ecefa5639dd07"
+  },
+  "clova-son": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumSaRangHaeADeur.ttf",
+    "sha256": "f9a03d6ec89414c986b12f7cc1010eada7e69df96a519ab31c654aea1442fce8",
+    "name": "나눔손글씨 사랑해 아들",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumSaRangHaeADeur",
+    "originalSha256": "9675ada1ab44c8b2dca8756b16a0c6487a34c9553c0bfdffb2c9e7146b53cc51"
+  },
+  "clova-sanghae": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumSangHaeCanMiCe.ttf",
+    "sha256": "6d938b553242a81f46d4218946d10958d7d04781a39256d88d5aab62b3931a6e",
+    "name": "나눔손글씨 상해찬미체",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumSangHaeCanMiCe",
+    "originalSha256": "573fbbeb21def899f5256548d6ec3cd4e93013d82ae64ae5c384de19a63c0f9f"
+  },
+  "clova-global": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumSeGyeJeogInHanGeur.ttf",
+    "sha256": "afc17bff4e66487a96fb3f6a9347eca7c45dca93e0b415147ce3265490f2673a",
+    "name": "나눔손글씨 세계적인 한글",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumSeGyeJeogInHanGeur",
+    "originalSha256": "63d222b04f4107b7dbf1000051ac43789b3bbae0447063d43ad0b8b593210ad2"
+  },
+  "clova-letter": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumSonPyeonJiCe.ttf",
+    "sha256": "b5ab878cbfc060124fb8f24bbd0a4500595750bd0054d5f81d090342a4ebe96d",
+    "name": "나눔손글씨 손편지체",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumSonPyeonJiCe",
+    "originalSha256": "48be6b20654c1fe6239374f3909b98f2088dac30a0fff75f9b74a03e7c017b06"
+  },
+  "clova-father": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumABbaEuiYeonAePyeonJi.ttf",
+    "sha256": "e18cd1e2c52491ce15508f603e27aec1144119a34c94f9802c0e1de0228b8e1f",
+    "name": "나눔손글씨 아빠의 연애편지",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumABbaEuiYeonAePyeonJi",
+    "originalSha256": "217c58af71399853aa366e8394bf50f4413e0ef7581602efbd407f8a4b94878e"
+  },
+  "clova-free": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumAJumMaJaYu.ttf",
+    "sha256": "e99c4b1be3655f509dcb59f96682ee612b1ccefcc6ed36320cef7455782e1e95",
+    "name": "나눔손글씨 아줌마 자유",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumAJumMaJaYu",
+    "originalSha256": "648ef5b860960f334a96739294c9fc2df7e709f13864bdbe3f0493cc54890ea8"
+  },
+  "clova-anssang": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumAnSsangCe.ttf",
+    "sha256": "bf0d29d544cd776d1f099975191443f71ede65b43528a43ca16197b73a914135",
+    "name": "나눔손글씨 안쌍체",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumAnSsangCe",
+    "originalSha256": "2a367fff1703c44b08cf698ffea9a8c91ecf9e0adbf8750ba1118109ce379bb3"
+  },
+  "clova-summer": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumYeoReumGeurSsi.ttf",
+    "sha256": "808bdd9d2d44341688254e6d519473c38174dd297ca14f8b70005476c8fe7355",
+    "name": "나눔손글씨 여름글씨",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumYeoReumGeurSsi",
+    "originalSha256": "319ab989abb7d13d3aae3ed951dba6d4ae21930069b2a9cbd6f19b7ba3ffcd27"
+  },
+  "clova-yedang": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumYeDangCe.ttf",
+    "sha256": "d08215d343788193bcd1a704e9288c2532ef5ecccea7717b4b23b35c8ace12c0",
+    "name": "나눔손글씨 예당체",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumYeDangCe",
+    "originalSha256": "b35efd211d624128f0982842f78d0b7e8eb3c9445a9c56d40ec5a4c15aa8c460"
+  },
+  "clova-meaning": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumEuiMiIssNeunHanGeur.ttf",
+    "sha256": "621420404b4db0b12e50d4def372c6e2041174a82aa91d9dcf3659480b87ea4f",
+    "name": "나눔손글씨 의미있는 한글",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumEuiMiIssNeunHanGeur",
+    "originalSha256": "c1a31b4d137065de929d1f5b6e6f74c99d5f5930e2c719baa063454aa571feb7"
+  },
+  "clova-steel": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumCeorPirGeurSsi.ttf",
+    "sha256": "0ba8fb80f315c57d374399cde4f2b0c55cea3ef1627d223976f3d81c152f40f9",
+    "name": "나눔손글씨 철필글씨",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumCeorPirGeurSsi",
+    "originalSha256": "6be1618ded5d059bb3201e6a1e3a425f0a8bb31c3724cbb4a4523a75190b8f39"
+  },
+  "clova-grandpa": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumHarABeoJiEuiNaNum.ttf",
+    "sha256": "744a3a423a9a9df444d79bff1f5ba0fd198750165f550a0030932fcb4cae5c92",
+    "name": "나눔손글씨 할아버지의나눔",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumHarABeoJiEuiNaNum",
+    "originalSha256": "cd6379d96654a2b183ec529d88af53475c77b723ca78149a25e068b1a57c3804"
+  },
+  "clova-hyeok": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumHyeogICe.ttf",
+    "sha256": "0b1a69928ae1cc5d44a42ab21eb5a9554afbc01b2091746b669de3847a74232d",
+    "name": "나눔손글씨 혁이체",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumHyeogICe",
+    "originalSha256": "f7db7540a1085caf9810b0feff569b7567e1727ab6b6e7792c7dca9126478c02"
+  },
+  "clova-hyonam": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumHyoNamNeurHwaITing.ttf",
+    "sha256": "9d9d1fdb8d357590ab56efaea72a6d0cb7074bf1e433b5e4002f756b92e7c423",
+    "name": "나눔손글씨 효남 늘 화이팅",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumHyoNamNeurHwaITing",
+    "originalSha256": "43d306ee540c6692b954983bb6d9bee481cc2fd0ad77c851f83bf9abfe6d3dc1"
+  },
+  "clova-eagle": {
+    "source": "https://hangeul.naver.com/hangeul_static/webfont/clova/NanumHeuinGgoRiSuRi.ttf",
+    "sha256": "2766f71237273288e1e1ddaabcf04265cd409fe7f1651a668985bdd7cf911c8c",
+    "name": "나눔손글씨 흰꼬리수리",
+    "publisherPage": "https://m-hangeul.naver.com/font/detail/NanumHeuinGgoRiSuRi",
+    "originalSha256": "39a82b24ffa7330eb65130a2fa90488f32c0af43088912cf823150d0d3457864"
   }
 }

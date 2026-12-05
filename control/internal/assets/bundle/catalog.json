@@ -275,6 +275,22 @@
       "name": "만화 노출 가림",
       "memoryGiB": 2,
       "note": "확장 패널에서 이 회차 검사·가리기를 눌렀을 때만 CPU로 노출 여부와 위치를 분석합니다."
+    },
+    {
+      "group": "restoration",
+      "artifacts": [
+        "sound-effect-graph",
+        "sound-effect-weights"
+      ],
+      "dependencies": [
+        "ort",
+        "vcredist"
+      ],
+      "path": "models/manga-text-segmentation/segment.onnx",
+      "id": "sound-effect-segmentation",
+      "name": "효과음 글자 분리",
+      "memoryGiB": 2,
+      "note": "이미지 복원 모드에서 일본어 효과음의 획을 분리해 Manga LaMa로 지웁니다. 한국어 번역과 글자 영역을 확인할 수 있는 효과음에 적용합니다."
     }
   ],
   "runtimes": [
@@ -667,7 +683,7 @@
       ]
     }
   ],
-  "version": "0.6.18",
+  "version": "0.7.0",
   "artifacts": [
     {
       "id": "ort-linux-arm64",
@@ -837,14 +853,14 @@
       "group": "application",
       "platform": "linux-arm64",
       "url": "embedded:engine/linux-arm64.gz",
-      "sha256": "ca2cc6f18f44922a479c2b30fa8a530589abefe61ab6f71090bd496c1639d5e2",
-      "size": 1806431,
+      "sha256": "295e3603e4d24d64f165a235706e2d8c26d234c1b4846673fc76d68fd2517c28",
+      "size": 1894665,
       "format": "gzip",
       "files": [
         {
           "path": "bin/manga-translator-server",
-          "sha256": "9038c5e2b718fe8bb1786f266864f5234ba53ec977fb6bc3a201ec458cb52392",
-          "size": 3892528,
+          "sha256": "f40dadfa5847ff612a3bdf6cfdf4780e11928ab1f4a9a54a123b44334ec78939",
+          "size": 4044136,
           "executable": true
         }
       ]
@@ -1174,14 +1190,14 @@
       "group": "application",
       "platform": "windows-amd64",
       "url": "embedded:engine/windows-amd64.gz",
-      "sha256": "fad233dde0a08f7557ff7bfa16e35f890acd1c52572fdb68386f512b49c38b40",
-      "size": 2384910,
+      "sha256": "f938d58460466baed1043c8176fd706bbad4a1657b3a6d274bcc2552b38b5925",
+      "size": 1452948,
       "format": "gzip",
       "files": [
         {
           "path": "bin/manga-translator-server.exe",
-          "sha256": "bf94e4157e623fa82aaee1c5399503a66027a317421da0de556f3135d2b64205",
-          "size": 6035456,
+          "sha256": "f964e903146e0a1452ee73f3f030db37db3713dd4078e2befe6d37871352662a",
+          "size": 2983424,
           "executable": true
         }
       ]
@@ -2572,14 +2588,14 @@
       "group": "application",
       "platform": "linux-amd64",
       "url": "embedded:engine/linux-amd64.gz",
-      "sha256": "8dd3bc0735213d0cffb549f6208964daa74930227cbbe70ab65972df897eb3db",
-      "size": 1742386,
+      "sha256": "ca61d2eed821f0adb9a098a4c895aa2cc1ddeff30efc3176e42037c8de8fd763",
+      "size": 1812730,
       "format": "gzip",
       "files": [
         {
           "path": "bin/manga-translator-server",
-          "sha256": "d04ffad875ec2b093c4a22fea3749820aa76be07842b740d566d262db8a40b43",
-          "size": 3647880,
+          "sha256": "9c43eb02972adb43feb351c4091feee7168c37cb608e02154b7ce73908c3f6ff",
+          "size": 3779664,
           "executable": true
         }
       ]
@@ -5107,14 +5123,14 @@
       "group": "runtime",
       "platform": "windows-amd64",
       "url": "embedded:engine/tensorrt-server-windows-amd64.gz",
-      "sha256": "bb6dc59d7bda4233c7db65887463294ad2e721e470aa5c1d4e28f3959d04ea29",
-      "size": 1408444,
+      "sha256": "8838f5dd82ea32714c1d692545796eacf53eaeef87173cfa2a6a65c462ba2251",
+      "size": 1475671,
       "format": "gzip",
       "files": [
         {
           "path": "runtime/tensorrt/10.14.1/manga-translator-trt.exe",
-          "sha256": "7c9858fc78ca6e65ac81faf0361184fa44bb9173c29b99f1ced6d294a5750533",
-          "size": 2904576,
+          "sha256": "483c5392a37bf7deba0f511ef1dfdefea3ba75ca16b72c6a109e303a6b1417bc",
+          "size": 3033088,
           "executable": true
         }
       ]
@@ -5161,14 +5177,14 @@
       "group": "runtime",
       "platform": "linux-arm64",
       "url": "embedded:engine/tensorrt-server-linux-arm64.gz",
-      "sha256": "c4bee6d9517893220c066eb375ad7a562036d83e208ad83eebfb4214f8884579",
-      "size": 1828400,
+      "sha256": "4698001e4819e9c1ff27f5e488315e96e3a4ddc062b62448410ba3c2afc75ea5",
+      "size": 1914795,
       "format": "gzip",
       "files": [
         {
           "path": "runtime/tensorrt/10.14.1/manga-translator-trt",
-          "sha256": "104403debe5dce1f62ab8206a5802214b8a6983e816d4b7fccb4d049e5ab42b9",
-          "size": 3966464,
+          "sha256": "58be8a63cbf7cb99bc808c9b7efff22fe8deab45c8529ab0f96285c040dd90da",
+          "size": 4116592,
           "executable": true
         }
       ]
@@ -5473,14 +5489,14 @@
       "group": "runtime",
       "platform": "linux-amd64",
       "url": "embedded:engine/tensorrt-server-linux-amd64.gz",
-      "sha256": "0e44ca7730fd54f9460be0f7b7ab9cfe59ff7fb0004141f5966fc335c5a9ead7",
-      "size": 1806766,
+      "sha256": "baeaa954a637411475fd6d20f6ebfed7b2ea8faef871c34bbeb6acb3814427b9",
+      "size": 1880059,
       "format": "gzip",
       "files": [
         {
           "path": "runtime/tensorrt/10.14.1/manga-translator-trt",
-          "sha256": "61ff4d047f5ebdf5c27471ac94858ffa0ca65e56db4bea8a15001202170dfd1d",
-          "size": 3760688,
+          "sha256": "16311f9d7201f5a19c98e8a8e76b4c8e9e1e4de53ba43d7b21d9f92a596c165b",
+          "size": 3904048,
           "executable": true
         }
       ]
@@ -5516,6 +5532,40 @@
           "path": "models/exposure/dino.onnx",
           "sha256": "70bf2d3310d1ae73769c96a71e00cbf2861eb33a1f4d97d84a108a7bf02c03c9",
           "size": 203824675
+        }
+      ]
+    },
+    {
+      "id": "sound-effect-graph",
+      "name": "Manga Text Segmentation 2025",
+      "group": "restoration",
+      "platform": "all",
+      "url": "embedded:sound-effect-graph.gz",
+      "sha256": "908b9bca5d45e098d555c57802c00480c3245f420759a751269acfc9b4577630",
+      "size": 37533,
+      "format": "gzip",
+      "files": [
+        {
+          "path": "models/manga-text-segmentation/segment.onnx",
+          "sha256": "48e8a5d3650b78ad10e201f64cf477100b98ec81234a6a69f1f341bcc796c003",
+          "size": 567873
+        }
+      ]
+    },
+    {
+      "id": "sound-effect-weights",
+      "name": "Manga Text Segmentation 2025",
+      "group": "restoration",
+      "platform": "all",
+      "url": "https://huggingface.co/iamokish/manga-text-segmentation-safetensors/resolve/6db356959301634df943d8a5798c397bfdc30a7a/model.safetensors",
+      "sha256": "3b643b3578bd1a7b669c0015d38c6191809e8e46d470cb96f6b84be4631ea7fe",
+      "size": 216516916,
+      "format": "raw",
+      "files": [
+        {
+          "path": "models/manga-text-segmentation/model.safetensors",
+          "sha256": "3b643b3578bd1a7b669c0015d38c6191809e8e46d470cb96f6b84be4631ea7fe",
+          "size": 216516916
         }
       ]
     }

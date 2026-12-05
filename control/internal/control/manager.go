@@ -614,6 +614,8 @@ func (m *Manager) writeNativeConfig() error {
 		cfg["llm_protocol"] = model.LLM.Protocol
 	}
 	cfg["control_port"] = ControlPort
+	cfg["ko_sound_palette"] = json.RawMessage(koreanSoundPalette)
+	cfg["ja_ko_sound_effects"] = json.RawMessage(defaultSoundEffects)
 	cfg["default_usage_notes"] = json.RawMessage(defaultUsageNotes)
 	cfg["llm_execution"] = execution(settings.LLMExecution)
 	cfg["layout_execution"] = execution(settings.LayoutExecution)

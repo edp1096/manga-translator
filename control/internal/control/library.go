@@ -337,10 +337,11 @@ func (m *Manager) editorData(id string) (map[string]any, error) {
 			out["sourceURL"] = metadata.SourceURL
 		}
 	}
-	if saved, err := readLibraryJSON(m.root, id, "restoration-v1.json"); err == nil {
-		folder, _ := jobPath(m.root, id)
-		if !absent(filepath.Join(folder, "restored-v1.png")) {
+	folder, _ := jobPath(m.root, id)
+	for _, suffix := range []string{"-sfx-v1", "-v1"} {
+		if saved, err := readLibraryJSON(m.root, id, "restoration"+suffix+".json"); err == nil && !absent(filepath.Join(folder, "restored"+suffix+".png")) {
 			out["restoration"] = saved
+			break
 		}
 	}
 	return out, nil
@@ -447,7 +448,7 @@ func (m *Manager) libraryRoutes(mux *http.ServeMux) {
 			return
 		}
 		defer release()
-		valid := map[string]bool{"original.png": true, "cleaned.png": true, "mask.png": true, "result.json": true, "restored-v1.png": true, "restoration-v1.json": true}
+		valid := map[string]bool{"original.png": true, "cleaned.png": true, "mask.png": true, "result.json": true, "restored-v1.png": true, "restoration-v1.json": true, "restored-sfx-v1.png": true, "restoration-sfx-v1.json": true}
 		if !valid[name] && !regexp.MustCompile(`^manual-[0-9a-f]{32}\.png$`).MatchString(name) {
 			http.NotFound(w, r)
 			return

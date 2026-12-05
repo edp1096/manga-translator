@@ -32,6 +32,7 @@ function buildRole(id,title,rule){
  for(const group of MangaFonts.groups)for(const font of group.ids){
   const option=document.createElement('label'),input=document.createElement('input');
   input.type='checkbox';input.checked=rule.candidates.includes(font);
+  option.style.fontFamily=MangaFontPreview.family(font);
   option.append(input,MangaFonts.label(font));list.append(option);choices.set(font,input);
  }
  function syncCandidates(){
@@ -42,14 +43,15 @@ function buildRole(id,title,rule){
   for(const [font,input] of choices)input.disabled=font===select.value;
   syncCandidates();
  }
+ details.addEventListener('toggle',()=>{if(details.open)MangaFontPreview.warmPicker();});
  details.append(summary,list);fieldset.append(legend,row,details);roles.append(fieldset);
- const preview=MangaFontPreview.attach(select,()=>({region:{fontChoice:select.value,fontWeight:bold.checked?700:400}}));
+ const preview=MangaFontPreview.attach(select,()=>({region:{type:id==='impact'?'effect':'text',fontStyle:{role:id},translation:id==='impact'?MangaFontPreview.effectSample:'',fontChoice:select.value,fontWeight:bold.checked?700:400}}));
  select.value=[...select.options].some(option=>option.value===rule.fallback)?rule.fallback:MangaFonts.presetPolicy(preset.value).roles[id].fallback;
  syncFallback();
  select.addEventListener('change',syncFallback);
  bold.addEventListener('change',preview.update);
  list.addEventListener('change',syncCandidates);
- fields.set(id,{select,bold,choices});
+ fields.set(id,{select,bold,choices,prior:rule.candidates});
  preview.update();
 }
 function display(profile){
@@ -68,9 +70,11 @@ form.addEventListener('submit',async event=>{
  let profile=null;
  if(preset.value!=='inherit'){
   const values={};
-  for(const [role,{select,bold,choices}] of fields)values[role]={
-   fallback:select.value,bold:bold.checked,candidates:[...choices].filter(([,input])=>input.checked&&!input.disabled).map(([font])=>font)
-  };
+  for(const [role,{select,bold,choices,prior}] of fields){
+   const ordered=new Set([...prior,...choices.keys()]);
+   const candidates=[...ordered].filter(font=>choices.get(font)?.checked&&!choices.get(font).disabled);
+   values[role]={fallback:select.value,bold:bold.checked,candidates};
+  }
   profile={preset:preset.value,roles:values};
  }
  working=true;save.disabled=true;

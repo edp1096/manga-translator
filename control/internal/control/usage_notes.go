@@ -11,6 +11,12 @@ import (
 	"strings"
 )
 
+//go:embed ko-sound-palette.json
+var koreanSoundPalette []byte
+
+//go:embed ja-ko-sounds.json
+var defaultSoundEffects []byte
+
 //go:embed ja-ko-usage.json
 var defaultUsageNotes []byte
 

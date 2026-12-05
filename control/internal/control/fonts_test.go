@@ -90,17 +90,36 @@ func TestBundledFontPublisherPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	explicit := map[string]string{
-		"euljiro":    "https://www.kogl.or.kr/recommend/recommendDivView.do?division=font&recommendIdx=10435",
-		"yeonsung":   "https://www.kogl.or.kr/recommend/recommendDivView.do?division=font&recommendIdx=10434",
-		"anjunggeun": "https://gscaltexmediahub.com/esg/independence_font_remind/",
-		"heejoy":     "https://heejoykim.com/fonts/heejoy",
+		"tteoksang":       "https://bydisset.com/fonts/tteoksang",
+		"myeongwon":       "https://www.kookmin.ac.kr/comm/menu/user/0a4f7cf187cc3164678352bc3f4575b3/content/index.do",
+		"dimibang":        "https://www.yyg.go.kr/www/introduce/yyg_symbol/font",
+		"chosun":          "https://event.chosun.com/100/100font.html",
+		"yisunshin":       "https://www.asan.go.kr/main/cms/?no=49",
+		"hallasan":        "https://www.jeju.go.kr/jeju/symbol/font/hallasan.htm",
+		"imkwontaek":      "https://gongu.copyright.or.kr/gongu/wrt/wrt/view.do?menuNo=200023&wrtSn=13285735",
+		"nanum-brush":     "https://m-hangeul.naver.com/font/detail/nanum-brush",
+		"nanum-pen":       "https://m-hangeul.naver.com/font/detail/nanum-pen",
+		"clova-tip":       "https://m-hangeul.naver.com/font/detail/NanumGgeuTeuMeoRiCe",
+		"clova-somi":      "https://m-hangeul.naver.com/font/detail/NanumSoMiCe",
+		"clova-wild":      "https://m-hangeul.naver.com/font/detail/NanumWaIrDeu",
+		"clova-willow":    "https://m-hangeul.naver.com/font/detail/NanumBeoDeuNaMu",
+		"clova-ttobak":    "https://m-hangeul.naver.com/font/detail/NanumDdoBagDdoBag",
+		"clova-minkyeong": "https://m-hangeul.naver.com/font/detail/NanumYeBbeunMinGyeongCe",
+		"euljiro":         "https://www.kogl.or.kr/recommend/recommendDivView.do?division=font&recommendIdx=10435",
+		"yeonsung":        "https://www.kogl.or.kr/recommend/recommendDivView.do?division=font&recommendIdx=10434",
+		"anjunggeun":      "https://gscaltexmediahub.com/esg/independence_font_remind/",
+		"heejoy":          "https://heejoykim.com/fonts/heejoy",
 	}
 	for _, font := range fonts {
 		if expected, ok := explicit[font.ID]; ok {
-			if font.PublisherPage != expected || font.Source == font.PublisherPage {
+			if font.PublisherPage != expected || (font.Source == font.PublisherPage && font.ID != "imkwontaek") {
 				t.Errorf("%s publisher page: %q", font.ID, font.PublisherPage)
 			}
 			delete(explicit, font.ID)
+		} else if strings.HasPrefix(font.ID, "clova-") {
+			if !strings.HasPrefix(font.PublisherPage, "https://m-hangeul.naver.com/font/detail/Nanum") || font.Source == font.PublisherPage {
+				t.Errorf("%s publisher page: %q", font.ID, font.PublisherPage)
+			}
 		} else if font.PublisherPage != font.Source || !strings.HasPrefix(font.PublisherPage, "https://copyright.keris.or.kr/wft/fntDwnldView?") {
 			t.Errorf("%s publisher page: %q", font.ID, font.PublisherPage)
 		}

@@ -8,7 +8,7 @@ inline bool panel_text_bounds_allowed(const Box& box,const Box& frame,const std:
 }
 // Extra detections remain provisional until independent OCR/classification.
 // Existing detections keep their IDs, erasure decisions and source geometry.
-inline size_t refine_panel_text(const PageImage& image,OnnxLayout& detector,std::vector<Region>& regions,int mask_side,const std::function<void()>& check={}){
+inline size_t refine_panel_text(const PageImage& image,OnnxLayout& detector,std::vector<Region>& regions,int mask_side,const std::function<void()>& check={},bool includeEffects=false,std::vector<Region>* confirmedEffects=nullptr){
  std::vector<Region> frames;
  for(const auto& r:regions)if(r.cls==3&&r.score>=.65f&&area(r.box)>=int64_t(image.width)*image.height*.03&&area(r.box)<=int64_t(image.width)*image.height*.6)frames.push_back(r);
  std::stable_sort(frames.begin(),frames.end(),[](const Region&a,const Region&b){return area(a.box)<area(b.box);});if(frames.size()>6)frames.resize(6);
@@ -19,9 +19,26 @@ inline size_t refine_panel_text(const PageImage& image,OnnxLayout& detector,std:
   for(int y=0;y<height;y++)std::copy_n(image.rgb.data()+(size_t(bounds[1]+y)*image.width+bounds[0])*3,size_t(width)*3,crop.rgb.data()+size_t(y)*width*3);
   auto input=layout_input(crop,false,false,detector.input_side());auto found=decode_regions(detector.run(input),width,height);passes++;
   for(const auto& local:found){
-   if(local.cls!=0||local.box[0]<3||local.box[1]<3||local.box[2]>width-3||local.box[3]>height-3)continue;
+   if((local.cls!=0&&!(includeEffects&&local.cls==1&&local.score>=.65f))||local.box[0]<3||local.box[1]<3||local.box[2]>width-3||local.box[3]>height-3)continue;
    auto candidate=project_region(local,bounds,image.width,image.height,mask_side);
+   if(confirmedEffects&&candidate.cls==1){
+    // A second, finer detection of the same inscription can resolve weak
+    // ownership. Preserve the saved OCR box and use only its new pixel mask.
+    for(const auto& prior:regions){
+     if(prior.cls!=1||prior.panel_candidate||prior.score>=.48f||box_similarity(prior.box,candidate.box)<.64)continue;
+     auto confirmed=candidate;confirmed.box=prior.box;confirmedEffects->push_back(std::move(confirmed));
+    }
+   }
    if(!panel_text_bounds_allowed(candidate.box,frame.box,regions))continue;
+   // A panel crop can separate two small neighboring inscriptions that the
+   // page detector saw as a single effect. Existing rows keep their boxes.
+   if(local.cls==1){
+    const int reach=std::max(candidate.box[2]-candidate.box[0],candidate.box[3]-candidate.box[1]);
+    const auto nearby=expand_box(candidate.box,reach,image.width,image.height);
+    if(std::none_of(regions.begin(),regions.end(),[&](const Region& other){
+     return other.cls==1&&!other.panel_candidate&&overlap(other.box,frame.box)&&overlap(other.box,nearby);
+    }))continue;
+   }
    candidate.panel_candidate=true;regions.push_back(std::move(candidate));
   }
  }

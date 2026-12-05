@@ -27,6 +27,36 @@ function estimate(region,result){
  }
  cache.set(m,{signature,angle:found});return found;
 }
+// The full-resolution restoration mask owns individual source strokes. Its
+// principal axis follows an inscription even when another detector crosses it.
+const soundFrames=new WeakMap();
+function soundFrame(mask){
+ if(soundFrames.has(mask))return soundFrames.get(mask);
+ const [left,top,right]=mask.bounds,w=right-left,spans=[];
+ let n=0,sx=0,sy=0,xx=0,xy=0,yy=0;
+ for(let i=0;i<mask.runs.length;i+=2){
+  const end=mask.runs[i]+mask.runs[i+1];
+  for(let at=mask.runs[i];at<end;){
+   const x=at%w,y=Math.floor(at/w)+.5,k=Math.min(w-x,end-at),mid=x+k/2;
+   n+=k;sx+=k*mid;sy+=k*y;xx+=k*(mid*mid+(k*k-1)/12);yy+=k*y*y;xy+=k*mid*y;
+   spans.push([x,x+k,y]);at+=k;
+  }
+ }
+ if(n<48)return null;
+ const vx=xx/n-(sx/n)**2,vy=yy/n-(sy/n)**2,cov=xy/n-sx*sy/(n*n);
+ const spread=vx+vy,gap=Math.hypot(vx-vy,2*cov);
+ let degrees=spread>0&&gap/spread>.55?tilt(Math.atan2(2*cov,vx-vy)/2/rad):0;
+ degrees=Math.abs(degrees)<3?0:Math.round(degrees*10)/10;
+ const c=Math.cos(degrees*rad),s=Math.sin(degrees*rad);
+ let l=Infinity,t=Infinity,r=-Infinity,b=-Infinity;
+ for(const [x0,x1,y] of spans)for(const x of [x0,x1]){
+  const u=x*c+y*s,v=-x*s+y*c;
+  l=Math.min(l,u);r=Math.max(r,u);t=Math.min(t,v);b=Math.max(b,v);
+ }
+ const u=(l+r)/2,v=(t+b)/2;
+ const frame={degrees,cx:left+u*c-v*s,cy:top+u*s+v*c,width:r-l+Math.abs(s),height:b-t+Math.abs(c)};
+ soundFrames.set(mask,frame);return frame;
+}
 function allowed(region,result,degrees=angle(region)){
  const polygon=corners(region.box,degrees);if(!inside(polygon,result))return false;
  const bg=region.mode==='white'?region.whiteBackground:region.restorationMask?.bubble||region.restorationMask?.enclosure;
@@ -59,5 +89,5 @@ function resize(box,degrees,handle,dx,dy){
  if(handle.includes('w'))l=Math.min(r-12,l+u);if(handle.includes('e'))r=Math.max(l+12,r+u);if(handle.includes('n'))t=Math.min(b-12,t+v);if(handle.includes('s'))b=Math.max(t+12,b+v);
  const x=(box[0]+box[2])/2+(l+r)/2*c-(t+b)/2*s,y=(box[1]+box[3])/2+(l+r)/2*s+(t+b)/2*c;return [x-(r-l)/2,y-(b-t)/2,x+(r-l)/2,y+(b-t)/2];
 }
-globalThis.MangaRotation={angle,normalize,corners,inside,estimate,allowed,apply,resize};
+globalThis.MangaRotation={angle,normalize,corners,inside,estimate,soundFrame,allowed,apply,resize};
 })();

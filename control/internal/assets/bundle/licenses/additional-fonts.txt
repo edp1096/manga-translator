@@ -1,3 +1,52 @@
+디셋 떡상체 (Tteoksang)
+Copyright (c) 2026 디셋 (Disset) (https://bydisset.com | by.disset@gmail.com).
+Original WOFF2 by Disset, licensed under the SIL Open Font License 1.1 reproduced below.
+https://bydisset.com/fonts/tteoksang
+https://bydisset.com/licenses/tteoksang.txt
+
+국민대학교 명원체 (한글재민체4.0, Hangeuljaemin4-Regular)
+Copyright (c) 2023 by Jae-gahb Park, Min Kim, Kyusun Lee, Huang-jia Chen, Ji-yeong Kim. All rights reserved.
+Bundled as WOFF2 under the SIL Open Font License 1.1 reproduced below.
+https://www.kookmin.ac.kr/comm/menu/user/0a4f7cf187cc3164678352bc3f4575b3/content/index.do
+
+영양군 음식디미방체 (영양군, 헤움디자인)
+공공누리 제1유형. 영양군이 공개한 원본 서체입니다.
+https://www.yyg.go.kr/www/introduce/yyg_symbol/font
+
+조선100년체 (방일영문화재단)
+재단의 원본 그대로 무료로 제공합니다. 복사·배포에 대한 대가를 받을 수 없습니다.
+https://event.chosun.com/100/100font.html
+
+이순신체 Regular · Bold (아산시, 한그리아)
+아산시가 공개한 원본 서체입니다. 서체의 유료 양도 및 판매는 금지됩니다.
+https://www.asan.go.kr/main/cms/?no=49
+
+제주한라산체 (제주특별자치도, 산돌커뮤니케이션)
+제주특별자치도가 공개한 원본 서체입니다. 서체의 유료 양도 및 판매는 금지됩니다.
+https://www.jeju.go.kr/jeju/symbol/font/hallasan.htm
+
+KCC임권택체 (한국저작권위원회)
+Copyright © 2020 Korea Copyright Commission. Bundled as WOFF2 under the SIL Open Font License 1.1 below.
+https://gongu.copyright.or.kr/gongu/wrt/wrt/view.do?menuNo=200023&wrtSn=13285735
+
+선택 설치 · 국방부 호국체 (국방부, 한그리아)
+관리 페이지의 ‘글꼴 가져오기’에서 국방부 배포본의 Std TTF와 Bold TTF를 각각 등록하면
+확장에서 한 가족의 두 굵기로 사용할 수 있습니다. 공공누리 목록에 제4유형으로 표시되어 있습니다.
+https://www.korea.kr/news/issueQAView.do?newsId=148837421
+https://www.kogl.or.kr/search/curationList.do?cPage=23
+
+네이버 나눔손글씨 붓 · 펜
+Copyright © 2010 NHN Corporation. Font designed by Sandoll Communications Inc.
+
+클로바 나눔손글씨 끄트머리체 · 소미체 · 와일드 · 버드나무 · 또박또박 · 예쁜 민경체
+갈맷글 · 강부장님체 · 강인한 위로 · 규리의 일기 · 기쁨밝음 · 김유이체 · 나무정원 · 느릿느릿체 · 다진체 · 달의궤도 · 대한민국 열사체 · 둥근인연 · 딸에게 엄마가 · 마고체 · 미래나무 · 바른정신 · 사랑해 아들 · 상해찬미체 · 세계적인 한글 · 손편지체 · 아빠의 연애편지 · 아줌마 자유 · 안쌍체 · 여름글씨 · 예당체 · 의미있는 한글 · 철필글씨 · 할아버지의나눔 · 혁이체 · 효남 늘 화이팅 · 흰꼬리수리
+Copyright © 2019 NAVER Corporation. Font created by CLOVA AI OCR Team.
+
+The MT Specimen files contain subsets for the font picker.
+These NAVER fonts are bundled in WOFF2 format under the SIL Open Font License 1.1 reproduced below.
+https://hangeul.naver.com/font
+https://clova.ai/handwriting/list.html
+
 배달의민족 을지로체 · 연성체
 Copyright © 2019, 2016 Woowa Brothers Corporation. Designed by Sandoll.
 Reserved Font Names: BM EULJIRO, BM EULJIRO TTF, BM YEONSUNG_TTF, BM YEONSUNGstd_OTF.

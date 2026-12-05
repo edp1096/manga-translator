@@ -2,7 +2,7 @@
 if(globalThis.__mangaTranslator)return;globalThis.__mangaTranslator=true;
 const rpc=async msg=>{const r=await chrome.runtime.sendMessage(msg);if(!r?.ok)throw Error(r?.error||'확장 연결이 끊어졌습니다. 새로고침하세요.');return r.value;};
 MangaRender.setAssetLoader((id,name)=>rpc({type:'asset',id,name}));
-globalThis.MangaFonts?.setLoader((id,weight)=>rpc({type:'font',id,weight}));
+globalThis.MangaFonts?.setLoader((id,weight)=>rpc({type:'font',id,weight,file:MangaFonts.isAdded(id)?undefined:MangaFonts.fileName(id,weight)}));
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const pageIdentity=()=>{if(globalThis.MangaReaders)return MangaReaders.pageIdentity(location.href);const u=new URL(location.href);u.hash='';return u.href;};
 const captureReader=async()=>{if((await rpc({type:'settings'})).captureFallback===false)throw Error('이 뷰어는 확장 설정의 화면 캡처 허용이 필요합니다.');return rpc({type:'capture'});};
@@ -46,7 +46,15 @@ function setDisplayModes(mode,outside,retry=false,light=lightweightDisplay,force
 }
 const needsDisplay=entry=>!entry.applyingEdit&&entry.result&&entry.original&&entry.cleaned&&!entry.restoring&&!entry.cachedRestore&&!entry.pendingJob&&(entry.displayRevision!==displayRevision||entry.displayResult!==entry.result||!lightweightDisplay&&displayMode==='white'&&entry.whiteRevision!==displayRevision);
 const needsGeometry=result=>!lightweightDisplay&&(displayMode==='white'&&result.regions.some(MangaRender.whiteCandidate)||result.regions.some(MangaRender.outsideCandidate));
-const restorationReady=entry=>lightweightDisplay||!(outsideTextMode==='restore'&&entry.result.regions.some(MangaRender.outsideCandidate)||entry.result.regions.some(r=>MangaRender.bubbleRestorationCandidate(r,entry.result,entry.bubbles)))||!!entry.restored&&entry.restoration?.version===1;
+const needsSound=result=>outsideTextMode==='restore'&&result.target==='Korean'&&result.regions.some(MangaRender.soundCandidate);
+const needsDialogueRestoration=entry=>outsideTextMode==='restore'&&entry.result.regions.some(MangaRender.outsideCandidate)||entry.result.regions.some(r=>MangaRender.bubbleRestorationCandidate(r,entry.result,entry.bubbles));
+const restorationReady=entry=>{
+ if(lightweightDisplay)return true;
+ const sound=needsSound(entry.result),dialogue=needsDialogueRestoration(entry);
+ const missing=entry.soundMissingJob===entry.job&&entry.soundMissingRevision===displayRevision;
+ if(!dialogue&&(!sound||missing))return true;
+ return !!entry.restored&&entry.restoration?.version===1&&(!sound||entry.restoration.soundEffectsChecked||missing);
+};
 const geometryReady=entry=>entry.bubbles&&(entry.bubbles.version>=3||entry.geometryChecked===entry.job);
 async function applyEntryDisplay(entry,active=()=>true,progress=()=>{}){
  const revision=displayRevision,job=entry.job,result=entry.result;
@@ -61,10 +69,12 @@ async function applyEntryDisplay(entry,active=()=>true,progress=()=>{}){
   entry.bubbles=geometry;entry.geometryChecked=job;remember(entry);
  }
  if(!restorationReady(entry)){
-  stage('이미지 복원');const restoration=await rpc({type:'restoration',id:job});if(!current())return false;
-  if(restoration?.version!==1||restoration.width!==result.width||restoration.height!==result.height||!Array.isArray(restoration.regions)||restoration.asset!=='restored-v1.png')throw Error('복원 응답이 올바르지 않습니다.');
+  stage('이미지 복원');const restoration=await rpc({type:'restoration',id:job,sounds:needsSound(result),onlySounds:!needsDialogueRestoration(entry)});if(!current())return false;
+  if(restoration?.soundModelMissing){entry.soundMissingJob=job;entry.soundMissingRevision=revision;}else{
+  if(restoration?.version!==1||restoration.width!==result.width||restoration.height!==result.height||!Array.isArray(restoration.regions)||!['restored-v1.png','restored-sfx-v1.png'].includes(restoration.asset))throw Error('복원 응답이 올바르지 않습니다.');
   const restored=await rpc({type:'asset',id:job,name:restoration.asset});if(!current())return false;
   entry.restoration=restoration;entry.restored=restored;
+  }
  }
  if(!current())return false;
  if(displayMode==='white'&&!lightweightDisplay){
@@ -88,7 +98,7 @@ async function applyEntryDisplay(entry,active=()=>true,progress=()=>{}){
 function displaySummary(){
  if(lightweightDisplay)return '경량 처리 · 추가 경계 분석·복원 생략 · 개별 편집과 툴팁 겹침 방지 유지';
  const count=entries.reduce((sum,entry)=>sum+(entry.presentation?.regions.filter(region=>outsideTextMode==='restore'?region.automaticRestoration:region.automaticOutside).length||0),0);
- return (displayMode==='white'?'말풍선 흰 배경':'말풍선 기본 표시')+' · '+(outsideTextMode==='white'?`바깥 글자 흰 배경 ${count}곳`:outsideTextMode==='restore'?`대사·독백 이미지 복원 ${count}곳 · 나머지 툴팁`:'바깥 글자 툴팁')+(forceTooltipRestoration?` · 추가 복원 ${entries.reduce((n,e)=>n+(e.presentation?.regions.filter(r=>r.automaticForced).length||0),0)}곳 · 보류 ${entries.reduce((n,e)=>n+(e.forceFailed||0),0)}곳`:'')+' · 개별 편집 유지';
+ return (displayMode==='white'?'말풍선 흰 배경':'말풍선 기본 표시')+' · '+(outsideTextMode==='white'?`바깥 글자 흰 배경 ${count}곳`:outsideTextMode==='restore'?`글자 이미지 복원 ${count}곳 · 나머지 툴팁`:'바깥 글자 툴팁')+(forceTooltipRestoration?` · 추가 복원 ${entries.reduce((n,e)=>n+(e.presentation?.regions.filter(r=>r.automaticForced).length||0),0)}곳 · 보류 ${entries.reduce((n,e)=>n+(e.forceFailed||0),0)}곳`:'')+' · 개별 편집 유지';
 }
 function queueDisplay(){
  if(displayTask||displayPaused||running||exporting||pageIdentity()!==scannedURL||!entries.some(needsDisplay))return;
@@ -474,7 +484,7 @@ function place(e){
 async function overlay(e){
  const epoch=e.renderEpoch=(e.renderEpoch||0)+1,job=e.job,result=e.result,revision=displayRevision;
  const original=e.original||await rpc({type:'asset',id:job,name:'original.png'});
- const fontChanged=await globalThis.MangaFonts?.analyze(result,original,e.bubbles,lightweightDisplay);
+ const fontChanged=await globalThis.MangaFonts?.analyze(result,original,e.bubbles,lightweightDisplay,e.restoration);
  await globalThis.MangaFonts?.ensure(result,lightweightDisplay);
  if(e.renderEpoch!==epoch||e.job!==job||e.result!==result||displayRevision!==revision)return;
  if(fontChanged)e.presentationBase=null;
