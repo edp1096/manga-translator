@@ -15,10 +15,10 @@ const tell=t=>{$('status').textContent=t;$('status').title=t;};
 const fontPreview=MangaFontPreview.attach($('font-family'),()=>({region:MangaFonts.withPage(result?.regions[selected]||{},result||{}),target:result?.target||'Korean',fontDefaults:result?.fontDefaults,light:lightweightDisplay}));
 async function draw(){
  const seq=++drawSeq;await globalThis.MangaFonts?.analyze(result,original,displayGeometry,lightweightDisplay,restoration);await globalThis.MangaFonts?.ensure(result,lightweightDisplay);if(seq!==drawSeq)return;
- result=MangaRender.presentation(MangaRender.editedBase(result,baseResult),displayMode,displayGeometry,outsideTextMode,restoration,lightweightDisplay,forceTooltipRestoration);
+ const shown=MangaRender.presentation(MangaRender.editedBase(result,baseResult),displayMode,displayGeometry,outsideTextMode,restoration,lightweightDisplay,forceTooltipRestoration);
  const canvas=document.createElement('canvas');
- if(showOriginal){canvas.width=result.width;canvas.height=result.height;const ctx=canvas.getContext('2d');ctx.drawImage(await MangaRender.image(original),0,0);MangaRender.paintExposure(ctx,result,coverMode);}else await MangaRender.render(canvas,result,original,cleaned,restored,coverMode);
- if(seq!==drawSeq)return;fontPreview.update();syncEditMode(result.regions[selected]);$('canvas').width=canvas.width;$('canvas').height=canvas.height;$('canvas').getContext('2d',{willReadFrequently:true}).drawImage(canvas,0,0);if(document.activeElement!==$('rotation'))$('rotation').value=result.regions[selected]?MangaRotation.angle(result.regions[selected]):0;handles();
+ if(showOriginal){canvas.width=shown.width;canvas.height=shown.height;const ctx=canvas.getContext('2d');ctx.drawImage(await MangaRender.image(original),0,0);MangaRender.paintExposure(ctx,shown,coverMode);}else await MangaRender.render(canvas,shown,original,cleaned,restored,coverMode);
+ if(seq!==drawSeq)return;result=shown;fontPreview.update();syncEditMode(result.regions[selected]);$('canvas').width=canvas.width;$('canvas').height=canvas.height;$('canvas').getContext('2d',{willReadFrequently:true}).drawImage(canvas,0,0);if(document.activeElement!==$('rotation'))$('rotation').value=result.regions[selected]?MangaRotation.angle(result.regions[selected]):0;handles();
 }
 function refreshRegions(){
  $('regions').replaceChildren();for(const [i,r]of result.regions.entries())$('regions').append(new Option(`${i+1}. ${r.text.slice(0,24)||'새 글상자'}`,String(i)));

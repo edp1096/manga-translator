@@ -3,7 +3,23 @@
 #include "../../../native/sound_effect_mask.hpp"
 #include <cassert>
 
+static void colored_line_duplicates(){
+ const int w=100,h=100;PageImage image{w,h,std::vector<uint8_t>(3*w*h,255)};
+ sound_effect::ProbabilityMap fine{w,h,std::vector<uint8_t>(w*h)};
+ Region a{1,1,.41f,{8,14,74,35},std::vector<uint8_t>(w*h,1),w};
+ Region b{2,1,.29f,{5,19,94,71},std::vector<uint8_t>(w*h,1),w};
+ json row={{"text","ガシャー...ン...!"}},peer={{"text","ガシャーン…"},{"bbox",b.box}};
+ for(int block:{16,28,52})for(int y=21;y<28;++y)for(int x=block;x<block+5;++x){
+  const int i=y*w+x;image.rgb[i*3+2]=0;fine.pixels[i]=250;
+ }
+ assert(sound_effect::duplicate_colored_line(fine,image,a,b,row,peer,2));
+ peer["text"]="ガシュン";assert(!sound_effect::duplicate_colored_line(fine,image,a,b,row,peer,2));
+ peer["text"]="ガシャーン";for(int x=10;x<60;++x)fine.pixels[60*w+x]=255;
+ assert(!sound_effect::duplicate_colored_line(fine,image,a,b,row,peer,2));
+}
+
 int main(){
+ colored_line_duplicates();
  const auto rules=read_json("control/internal/control/ja-ko-sounds.json");
  assert(sound_effect::gloss(rules,"パチパチ",json::array({"みんなで拍手！"}))=="짝짝");
  assert(sound_effect::gloss(rules,"パチパチ",json::array({"焚き火を見ろ"}))=="타닥타닥");

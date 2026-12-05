@@ -125,28 +125,46 @@ function blackInk(color){
  const max=Math.max(r,g,b);
  return max<=64&&max-Math.min(r,g,b)<=24;
 }
-function resolvePaint(r,samples,light=false){
+const paintRGB=color=>[1,3,5].map(i=>parseInt(color.slice(i,i+2),16));
+function whiteInk(color){
+ const rgb=paintRGB(color),min=Math.min(...rgb);
+ return min>=224&&Math.max(...rgb)-min<=16;
+}
+function luminance(rgb){
+ return rgb.map(c=>{c/=255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;}).reduce((sum,c,i)=>sum+c*[.2126,.7152,.0722][i],0);
+}
+function resolvePaint(r,samples,light=false,planOutline=false){
  const manual=paintOverride(r);if(manual)return manual;
  const original=r.restorationScope==='sound-effect'&&r.restorationMask?.sourceEffectPaint;
  if(!light&&original&&paintColor(original.fill)&&(original.stroke===null||paintColor(original.stroke))){
+  if(!r.manual&&!r.manualRestoration&&(!r.outlineChoice||r.outlineChoice==='auto')&&
+     whiteInk(original.fill)&&(!original.stroke||whiteInk(original.stroke))){
+   // Reserve the possible rim in glyph fitting and collision checks. Only paint
+   // it where the restored artwork lacks contrast with the light source ink.
+   const ink=luminance(paintRGB(original.fill)),paper=paintColor(r.backgroundColor);
+   const lowContrast=level=>(Math.max(ink,level)+.05)/(Math.min(ink,level)+.05)<3;
+   const rim=planOutline||(samples?.length
+    ?samples.filter(rgb=>lowContrast(luminance(rgb))).length>=samples.length/4
+    :paper&&lowContrast(luminance(paintRGB(paper))));
+   return {fill:original.fill,stroke:rim?'#111111':original.stroke,width:null,widthRatio:.07};
+  }
   const needsRim=blackInk(original.fill)&&(!original.stroke||blackInk(original.stroke));
   const stroke=r.outlineChoice==='none'?null:r.outlineChoice==='white'||needsRim?'#ffffff':original.stroke;
   return {fill:original.fill,stroke,width:null,...(needsRim&&stroke?{widthRatio:.07}:{})};
  }
  let fill=paintColor(r.color)||'#111111',stroke=r.mode==='restore'?'#ffffff':null;
  if(!light&&samples?.length){
-  const lum=rgb=>rgb.map(c=>{c/=255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;}).reduce((sum,c,i)=>sum+c*[.2126,.7152,.0722][i],0);
-  const levels=samples.map(lum).sort((a,b)=>a-b),median=levels[Math.floor(levels.length/2)],spread=levels[Math.floor(levels.length*.9)]-levels[Math.floor(levels.length*.1)];
+  const levels=samples.map(luminance).sort((a,b)=>a-b),median=levels[Math.floor(levels.length/2)],spread=levels[Math.floor(levels.length*.9)]-levels[Math.floor(levels.length*.1)];
   fill=median<.22?'#ffffff':'#111111';stroke=median<.22||spread>.25||r.mode==='restore'?(fill==='#ffffff'?'#111111':'#ffffff'):null;
-  const source=paintColor(r._sourceColor||r.color);if(source){const rgb=[1,3,5].map(i=>parseInt(source.slice(i,i+2),16)),value=lum(rgb);if(Math.max(...rgb)-Math.min(...rgb)>=60&&(Math.max(value,median)+.05)/(Math.min(value,median)+.05)>=4.5){fill=source;if(stroke)stroke=value>.35?'#111111':'#ffffff';}}
+  const source=paintColor(r._sourceColor||r.color);if(source){const rgb=paintRGB(source),value=luminance(rgb);if(Math.max(...rgb)-Math.min(...rgb)>=60&&(Math.max(value,median)+.05)/(Math.min(value,median)+.05)>=4.5){fill=source;if(stroke)stroke=value>.35?'#111111':'#ffffff';}}
  }
  if(r.outlineChoice==='none')stroke=null;else if(r.outlineChoice==='white')stroke='#ffffff';
  return {fill,stroke,width:null};
 }
 function outlineWidth(region,size){
  const p=region._paintStyle||(region.restorationScope==='sound-effect'?resolvePaint(region,null,region._fontLight):paintOverride(region));
- if(p&&!p.stroke)return 0;
  if(p?.widthRatio)return Math.max(2,size*p.widthRatio);
+ if(p&&!p.stroke)return 0;
  if(p&&p.width!==null)return p.width;
  const original=region.restorationMask?.sourceEffectPaint,source=region.sourceTypography;
  if(region.restorationScope==='sound-effect'&&original&&region.outlineChoice!=='none'&&original.stroke&&
@@ -651,6 +669,15 @@ function smallTextPresentation(source,result,mask,checked){
  if(!best){const alternatives=[];for(const box of boxes.slice(0,4))for(const axis of [0,1]){const length=box[axis+2]-box[axis];for(const fraction of [.1,.2,.3,.4,.5])for(const end of [0,1]){const b=[...box];if(end)b[axis+2]-=Math.ceil(length*fraction);else b[axis]+=Math.ceil(length*fraction);if(validBox(b,result))alternatives.push(b);}}best=choose(alternatives);if(!best)best=smallTextInkLayout(source,[...boxes,...alternatives],maximum,guards,result);}if(!best)return source;
  const shown={...source,mode:'restore',box:[...best.box],fontSize:best.layout.fontSize,automaticFontMaximum:maximum,automaticLayout:true,automaticRestoration:true,restorationMask:mask,restorationScope:'small-text',color:'#111'};delete shown.whiteBackground;delete shown.whiteScope;return shown;
 }
+// Geometry edits retain the verified source mask while the caption moves independently.
+function editedSound(row){
+ const mask=row.restorationMask;
+ if(row.type!=='effect'||row.mode!=='restore'||row.manualRestoration||!(row.layoutOverride||row.displayOverride)||
+    mask?.scope!=='sound-effect'||mask.proof!=='instance-and-glyphs-v1'||mask.id!==row.id||
+    mask.sourceText!==row.text||JSON.stringify(mask.sourceBox)!==JSON.stringify(row.bbox))return row;
+ const translation=!row.textEdited&&row.translation===mask.sourceTranslation?mask.translation:row.translation;
+ return row.restorationScope==='sound-effect'&&row.translation===translation?row:{...row,restorationScope:'sound-effect',translation};
+}
 function soundCandidate(r){
  return r.type==='effect'&&r.mode==='tooltip'&&!r.manual&&!r.layoutOverride&&!r.displayOverride&&!r.textEdited&&!r.ocrTruncated&&!r.ocrUnreliable&&!!r.translation?.trim()&&!['DIALOGUE','LABEL'].includes(r.textVerification?.role)&&/[ぁ-ヺ]/u.test(r.text||'');
 }
@@ -703,8 +730,8 @@ function letteringBounds(region){
 }
 function soundFootprint(region,result){
  const mask=region.restorationMask;
- const styled={...region,_paintStyle:resolvePaint(region,null,result._fontLight)};
- if(!paintOverride(region)&&direct(region)&&!direct(styled))styled._paintStyle={...styled._paintStyle,stroke:null};
+ const styled={...region,_paintStyle:resolvePaint(region,null,result._fontLight,true)};
+ if(!paintOverride(region)&&direct(region)&&!direct(styled))styled._paintStyle={...styled._paintStyle,stroke:null,widthRatio:undefined};
  return {
   mask:{bounds:mask.bounds,read(x,y){
    restorationMaskCanvas(mask,result);
@@ -787,7 +814,7 @@ function alignSoundLettering(displayed,source){
  for(const r of displayed.regions)if(r.restorationScope==='sound-effect')footprints.set(r.id,soundFootprint(r,displayed));
  return {...displayed,regions:displayed.regions.map(region=>{
   const own=footprints.get(region.id),mask=region.restorationMask;
-  if(!own||region.layoutOverride||Number.isFinite(region.rotation)||mask.maskPixels<48)return region;
+  if(!own||region.layoutOverride||region.displayOverride||Number.isFinite(region.rotation)||mask.maskPixels<48)return region;
   restorationMaskCanvas(mask,displayed);
   const frame=rotation.soundFrame(mask);if(!frame)return region;
   const {degrees,width,height}=frame;
@@ -1477,9 +1504,9 @@ function presentation(result,mode,geometry,outsideMode='tooltip',restoration,lig
  if(globalThis.MangaRotation)displayed=MangaRotation.apply(displayed,textLayout,lightweight);
  if(!hasSounds)return displayed;
  const fixed=displayed.regions.filter(r=>direct(r)&&r.restorationScope!=='sound-effect').map(letteringBounds);
- const accepted=[];
+ const accepted=displayed.regions.filter(r=>r.restorationScope==='sound-effect'&&(r.layoutOverride||r.displayOverride)).map(r=>soundFootprint(r,displayed));
  const placed={...displayed,regions:displayed.regions.map((r,i)=>{
-  if(r.restorationScope!=='sound-effect')return r;
+  if(r.restorationScope!=='sound-effect'||r.layoutOverride||r.displayOverride)return r;
   const bounds=letteringBounds(r);
   const obstacles=fixed.filter(box=>intersection(box,bounds)||intersection(box,r.restorationMask.bounds));
   const fit=(letteringObstacles=[])=>{
@@ -1567,6 +1594,8 @@ function originalPunctuation(r){
  return !explicitTextEdit(r)&&typeof r.text==='string'&&r.text.trim()!==''&&/^[\p{P}\s⋯～]+$/u.test(r.text);
 }
 function prepare(result){
+ const edited=result.regions.map(editedSound);
+ if(edited.some((r,i)=>r!==result.regions[i]))result={...result,regions:edited};
  if(!result.regions.some(originalPunctuation))return result;
  const regions=[],preservedRegions=[...(result.preservedRegions||[])];
  for(const r of result.regions){
@@ -1705,7 +1734,7 @@ async function render(canvas,result,original,cleaned,restored,coverMode='off'){
   }
   const styled={...r,_paintStyle:resolvePaint(r,samples,result._fontLight)};
   // An automatic stroke must not make an already authorized tiny caption vanish.
-  if(!paintOverride(r)&&direct(r)&&!direct(styled))styled._paintStyle={...styled._paintStyle,stroke:null};
+  if(!paintOverride(r)&&direct(r)&&!direct(styled))styled._paintStyle={...styled._paintStyle,stroke:null,widthRatio:undefined};
   return styled;
  });
  protect(false);
@@ -1715,5 +1744,5 @@ async function render(canvas,result,original,cleaned,restored,coverMode='off'){
  sample.width=sample.height=0;
  return canvas;
 }
-globalThis.MangaRender={originalPunctuation,exposureBoxes,paintExposure,sourceWhiteBackground,resolvedDialogueDuplicates,forceInkMask,forceCandidate,soundCandidate,forcePlan,forceRestore,forcePresentation,setAssetLoader,image,render,prepare,direct,tooltipRegions,tooltipClip,tooltipContours,whiteBackground,coverage,whiteCandidate,outsideCandidate,bubbleRestorationCandidate,resolvePaint,paintOverride,presentation,editedBase,textLayout};
+globalThis.MangaRender={editedSound,originalPunctuation,exposureBoxes,paintExposure,sourceWhiteBackground,resolvedDialogueDuplicates,forceInkMask,forceCandidate,soundCandidate,forcePlan,forceRestore,forcePresentation,setAssetLoader,image,render,prepare,direct,tooltipRegions,tooltipClip,tooltipContours,whiteBackground,coverage,whiteCandidate,outsideCandidate,bubbleRestorationCandidate,resolvePaint,paintOverride,presentation,editedBase,textLayout};
 })();

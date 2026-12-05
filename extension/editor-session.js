@@ -20,7 +20,24 @@
  }
  async function load(id,sender){
   const saved=await route(id,sender);
-  if(Number.isInteger(saved.tabId)&&saved.key)try{const snapshot=await chrome.tabs.sendMessage(saved.tabId,{type:'getEditState',id,key:saved.key});if(snapshot?.result&&!snapshot.error)return {...snapshot,tabId:saved.tabId,key:saved.key};}catch{}
+  if(Number.isInteger(saved.tabId)&&saved.key)try{
+   const snapshot=await chrome.tabs.sendMessage(saved.tabId,{type:'getEditState',id,key:saved.key});
+   if(snapshot?.result&&!snapshot.error){
+    const live={...snapshot,tabId:saved.tabId,key:saved.key};
+    // A freshly opened source tab can have the OCR rows before its saved lettering masks.
+    if(snapshot.outsideTextMode==='restore'&&!snapshot.lightweightDisplay&&!snapshot.restoration?.soundEffectsChecked&&
+       snapshot.result.regions.some(r=>r.type==='effect'&&r.mode==='tooltip')){
+     try{
+      const stored=await(await MangaLibrary.request('/editor/'+encodeURIComponent(id))).json();
+      const mask=stored.restoration;
+      if(mask?.version===1&&mask.width===snapshot.result.width&&mask.height===snapshot.result.height&&mask.soundEffectsChecked){
+       live.restoration=mask;live.geometry??=stored.geometry;
+      }
+     }catch{}
+    }
+    return live;
+   }
+  }catch{}
   try{const data=await(await MangaLibrary.request('/editor/'+encodeURIComponent(id))).json();if(!data.result||!Array.isArray(data.result.regions))throw Error('Invalid editor data');return {...data,tabId:saved.tabId,key:saved.key,...preferences(saved)};}catch(error){
    // Pre-change snapshots remain readable; never delete them as a quota fix.
    if(saved.result)return saved;

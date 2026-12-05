@@ -645,11 +645,12 @@ async function analyze(result,original,geometry,light=false,restoration){
  for(const source of result.regions){
   const mask=proofs.get(source.id);
   const confirmed=mask&&source.type==='effect'&&source.mode==='tooltip'&&!source.displayOverride&&!source.layoutOverride&&!source.textEdited&&mask.sourceText===source.text&&mask.sourceTranslation===source.translation&&JSON.stringify(mask.sourceBox)===JSON.stringify(source.bbox);
-  const r=confirmed?{...source,restorationScope:'sound-effect',restorationMask:mask,translation:mask.translation,_pageFontDefaults:pageDefaults(result.fontDefaults)}:source;
+  const displayed=globalThis.MangaRender?.editedSound?.(source)||source;
+  const r=withPage(confirmed?{...source,restorationScope:'sound-effect',restorationMask:mask,translation:mask.translation}:displayed,result);
   if(!sourceEligible(r))continue;
   const key=sourceKey(r),inside=sourceInside(r,result,geometry);
   if(source.sourceTypography?.key===key&&source.sourceTypography.inside===inside)continue;
-  const role=category(r);rules.push({source,r,key,inside,role,mask:confirmed?mask:null,fonts:candidatesFor(r),rule:workPolicy?.[role]});
+  const role=category(r);rules.push({source,r,key,inside,role,mask:r.restorationScope==='sound-effect'?r.restorationMask:null,fonts:candidatesFor(r),rule:workPolicy?.[role]});
  }
  if(!rules.length)return false;
  if(analysisTasks.has(result))return analysisTasks.get(result);

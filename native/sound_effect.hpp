@@ -67,6 +67,58 @@ inline bool korean_caption(const std::string& value){
  }
  return syllables>0;
 }
+// Compare an entire sound reading. Small kana, voicing, extenders and repetitions
+// are significant. OCR can insert ellipses between syllables or append emphasis.
+inline std::vector<uint32_t> kana_reading(const std::string& text){
+ std::vector<uint32_t> out;
+ for(auto cp:codepoints(text)){
+  if(cp=='.'||cp==0x2026||cp==0x2025||cp=='!'||cp==0xff01)continue;
+  if(cp>=0x3041&&cp<=0x3096)cp+=0x60;
+  if(cp!=0x30fc&&(cp<0x30a1||cp>0x30f6))return {};
+  out.push_back(cp);
+ }
+ return out;
+}
+inline bool has_cue(const json& rule,const json& nearby){
+ const auto& cues=rule.at("cues");
+ const auto limit=std::min(nearby.size(),rule.value("cueLines",nearby.size()));
+ for(size_t i=0;i<limit;i++){
+  const auto& text=nearby.at(i).get_ref<const std::string&>();
+  for(const auto& cue:cues){
+   const auto& word=cue.get_ref<const std::string&>();
+   if(!word.empty()&&text.find(word)!=std::string::npos)return true;
+  }
+  if(!rule.contains("cueCompounds"))continue;
+  const auto& compound=rule.at("cueCompounds");
+  for(const auto& prefix:compound.at("prefixes")){
+   const auto& stem=prefix.get_ref<const std::string&>();
+   if(stem.empty())continue;
+   for(auto at=text.find(stem);at!=std::string::npos;at=text.find(stem,at+stem.size())){
+    auto end=at+stem.size();
+    if(text.compare(end,std::string("・").size(),"・")==0)end+=std::string("・").size();
+    for(const auto& suffix:compound.at("suffixes")){
+     const auto& head=suffix.get_ref<const std::string&>();
+     if(!head.empty()&&text.compare(end,head.size(),head)==0)return true;
+    }
+   }
+  }
+ }
+ return false;
+}
+inline std::string standalone_gloss(const json& rules,const std::string& text,const json& nearby=json::array(),bool requireCue=false){
+ const auto reading=kana_reading(text);if(reading.size()<2||reading.size()>24)return {};
+ for(const auto& rule:rules){
+  if(!rule.value("standalone",false)||(requireCue&&!rule.contains("cues")))continue;
+  for(const auto& form:rule.at("forms"))if(kana_reading(form.get_ref<const std::string&>())==reading){
+   if(rule.contains("cues")&&!has_cue(rule,nearby))break;
+   std::string word=rule.at("ko");
+   if(text.find("...")!=std::string::npos||text.find("…")!=std::string::npos)word+="…";
+   if(!text.empty()&&(text.back()=='!'||(text.size()>=3&&text.compare(text.size()-3,3,"！")==0)))word+="!";
+   return word;
+  }
+ }
+ return {};
+}
 inline std::string gloss(const json& rules,const std::string& text,const json& context,const json& peers=json::array()){
  if(!rules.is_array())return {};
  for(const auto& rule:rules){
@@ -75,12 +127,7 @@ inline std::string gloss(const json& rules,const std::string& text,const json& c
    const auto& family=rule.at("nearbyEffects");
    if(std::none_of(peers.begin(),peers.end(),[&](const json& sound){return std::find(family.begin(),family.end(),sound)!=family.end();}))continue;
   }
-  if(rule.contains("cues")){
-   bool matched=false;
-   for(const auto& line:context)for(const auto& cue:rule.at("cues"))
-    if(line.get_ref<const std::string&>().find(cue.get_ref<const std::string&>())!=std::string::npos)matched=true;
-   if(!matched)continue;
-  }
+  if(rule.contains("cues")&&!has_cue(rule,context))continue;
   return rule.at("ko").get<std::string>();
  }
  return {};
@@ -97,6 +144,7 @@ inline std::string scene_gloss(const json& rules,const json& row,const json& row
    if(!overlap(box,b)&&std::max({b[0]-box[2],box[0]-b[2],b[1]-box[3],box[1]-b[3]})<=reach)peers.push_back(other.at("text"));
   }
  }
+ const auto standalone=standalone_gloss(rules,text,nearby);if(!standalone.empty())return standalone;
  const auto exact=gloss(rules,text,nearby,peers);
  if(!exact.empty()||!row.contains("bbox"))return exact;
  const auto word=codepoints(text);if(word.size()<5||word.size()>16)return {};

@@ -85,6 +85,80 @@ inline int stroke_hue(const ProbabilityMap& fine,const PageImage& im,const Regio
  const int best=int(std::max_element(votes.begin(),votes.end())-votes.begin());
  return votes[best]+votes[(best+11)%12]+votes[(best+1)%12]>=chromatic*.58?best:-1;
 }
+// Recover the missing end of a single line only when independently segmented
+// letters establish both its fill hue and a contrasting dark rim.
+inline bool complete_colored_line(const ProbabilityMap& fine,const PageImage& image,const Region& owner,
+                                  const Box& crop,int hue,std::vector<int>& extra,json& paint){
+ const auto b=owner.box;
+ const int w=crop[2]-crop[0],h=crop[3]-crop[1],bw=b[2]-b[0],bh=b[3]-b[1];
+ if(hue<0||bw<bh*2.5||int64_t(w)*h>180000)return false;
+ std::vector<uint8_t> fill(w*h);std::array<int64_t,3> fillColor{},rimColor{};
+ auto rgb=[&](int i){return &image.rgb[(size_t(crop[1]+i/w)*image.width+crop[0]+i%w)*3];};
+ for(int y=b[1];y<b[3];++y)for(int x=b[0];x<b[2];++x){
+  const int i=(y-crop[1])*w+x-crop[0];
+  if(region_pixel(owner,x,y,image.width,image.height)&&same_hue(hue,hue_bin(rgb(i))))fill[i]=1;
+ }
+ std::vector<std::vector<int>> parts;label_pixels(fill,w,h,true,parts);
+ std::vector<int> queue;std::vector<uint8_t> visited(w*h);
+ int verified=0,significant=0,letters=0,left=w,right=0,first=w,last=0;
+ double sx=0,sy=0,sxx=0,sxy=0;std::vector<std::pair<double,double>> centers;
+ for(const auto& part:parts){
+  if(part.size()<4)continue;
+  int confirmed=0,edge=0,rim=0;double cx=0,cy=0;
+  for(int i:part){
+   int x=i%w,y=i/w;if(x<2||x+2>=w||y<2||y+2>=h)return false;
+   cx+=x;cy+=y;confirmed+=fine.at(x+crop[0],y+crop[1],image)>=155;
+   for(int d:{-1,1,-w,w})if(!fill[i+d]){
+    ++edge;const auto* p=rgb(i+d);const auto* q=rgb(i+2*d);
+    if(std::max({p[0],p[1],p[2]})<100||std::max({q[0],q[1],q[2]})<100)++rim;
+   }
+  }
+  // A patch of painted scenery has no independently bounded lettering rim.
+  if(!edge||rim<edge*.76){if(part.size()>15)return false;continue;}
+  cx/=part.size();cy/=part.size();centers.emplace_back(cx,cy);
+  if(confirmed>=part.size()*.45){++letters;first=std::min(first,int(cx));last=std::max(last,int(cx));}
+  sx+=cx;sy+=cy;sxx+=cx*cx;sxy+=cx*cy;verified+=confirmed;significant+=int(part.size());
+  for(int i:part){
+   queue.push_back(i);visited[i]=1;left=std::min(left,i%w);right=std::max(right,i%w);
+   for(int k=0;k<3;++k)fillColor[k]+=rgb(i)[k];
+  }
+ }
+ const double n=double(centers.size()),denom=n*sxx-sx*sx;
+ if(letters<3||last-first<bw*.34||significant<48||verified<significant*.44||right-left<bw*.78||denom<=0)return false;
+ const double slope=(n*sxy-sx*sy)/denom,intercept=(sy-slope*sx)/n;
+ for(const auto& [x,y]:centers)if(std::abs(y-slope*x-intercept)>std::max(5.,bh*.23))return false;
+ // Follow only the immediate dark rim. A touching panel border or piece of art
+ // cannot grow past the measured scale of the lettering.
+ size_t begin=0,end=queue.size();int dark=0;
+ const int reach=std::clamp(int(std::ceil(bh*.06)),2,6);
+ for(int step=0;step<reach;++step){
+  for(size_t j=begin;j<end;++j){const int i=queue[j];const int x=i%w,y=i/w;
+   if(x==0||x+1==w||y==0||y+1==h)return false;
+   for(int d:{-1,1,-w,w}){int v=i+d;if(visited[v])continue;const auto* p=rgb(v);
+    if(std::max({p[0],p[1],p[2]})>150)continue;
+    visited[v]=1;queue.push_back(v);
+    if(std::max({p[0],p[1],p[2]})<65){++dark;for(int k=0;k<3;++k)rimColor[k]+=p[k];}
+   }
+  }
+  begin=end;end=queue.size();
+ }
+ if(dark<significant*.25)return false;
+ Color f{},r{};for(int k=0;k<3;++k){f[k]=uint8_t(fillColor[k]/significant);r[k]=uint8_t(rimColor[k]/dark);}
+ paint={{"fill",hex_color(f)},{"stroke",hex_color(r)}};extra=std::move(queue);return true;
+}
+inline bool duplicate_colored_line(const ProbabilityMap& fine,const PageImage& image,const Region& owner,const Region& other,const json& row,const json& peer,int hue){
+ if(other.cls!=1||other.box!=peer.at("bbox").get<Box>()||other.score>=owner.score||area(other.box)<2*area(owner.box)||
+    overlap(other.box,owner.box)<.65*area(owner.box))return false;
+ const auto reading=kana_reading(row.at("text"));if(reading.size()<3||reading!=kana_reading(peer.at("text")))return false;
+ int common=0,apart=0,sharedInk=0,separateInk=0;
+ for(int y=other.box[1];y<other.box[3];++y)for(int x=other.box[0];x<other.box[2];++x){
+  if(!region_pixel(other,x,y,image.width,image.height))continue;
+  const bool shared=x>=owner.box[0]&&x<owner.box[2]&&y>=owner.box[1]&&y<owner.box[3]&&region_pixel(owner,x,y,image.width,image.height);
+  if(fine.at(x,y,image)>=155){if(shared)++sharedInk;else ++separateInk;}
+  if(same_hue(hue,hue_bin(&image.rgb[(size_t(y)*image.width+x)*3]))){if(shared)++common;else ++apart;}
+ }
+ return common>=32&&apart<=std::max(2.,common*.015)&&sharedInk>=24&&separateInk<=std::max(3.,sharedInk*.06);
+}
 inline RestorationMask glyph_mask(const ProbabilityMap& fine,const PageImage& image,const Region& instance,const std::vector<Region>& detected,const json& row,const json& rows,json* covered=nullptr,json* paint=nullptr){
  RestorationMask mask;
  auto reject=[&](const char* reason){mask.reason=reason;return std::move(mask);};
@@ -162,6 +236,16 @@ inline RestorationMask glyph_mask(const ProbabilityMap& fine,const PageImage& im
    ink={std::min(ink[0],x),std::min(ink[1],y),std::max(ink[2],x+1),std::max(ink[3],y+1)};}
   if(added){sizes.push_back(added);colored.push_back(false);}
  }
+ json recoveredPaint;std::vector<int> recovery;
+ if(instance.score<.48f&&overlap(ink,box)<area(box)*.72&&
+    complete_colored_line(fine,image,instance,crop,hue,recovery,recoveredPaint)){
+  const int label=int(sizes.size());size_t added=0;
+  for(int i:recovery)if(!mask.pixels[i]){
+   int x=crop[0]+i%w,y=crop[1]+i/w;mask.pixels[i]=1;labels[i]=label;++added;ownedInk+=region_pixel(instance,x,y,width,height);
+   ink={std::min(ink[0],x),std::min(ink[1],y),std::max(ink[2],x+1),std::max(ink[3],y+1)};
+  }
+  sizes.push_back(added);colored.push_back(false);allInk+=added;
+ }
  // Lower-scoring instances need corroboration from the independent fine mask.
  if(instance.score<.48f&&(allInk<24||ownedInk<allInk*.70||overlap(ink,box)<area(box)*.72))
   return reject("unconfirmed-effect-instance");
@@ -171,7 +255,7 @@ inline RestorationMask glyph_mask(const ProbabilityMap& fine,const PageImage& im
  const bool horizontal=box[2]-box[0]>box[3]-box[1];const int span=horizontal?ink[2]-ink[0]:ink[3]-ink[1];
  std::vector<bool> projected(span);for(int y=0;y<h;y++)for(int x=0;x<w;x++)if(mask.pixels[y*w+x])projected[horizontal?x+crop[0]-ink[0]:y+crop[1]-ink[1]]=true;
  int gap=0;for(bool hit:projected){gap=hit?0:gap+1;if(gap>std::max(6.,span*.22)&&(codepoints(row.at("text")).size()!=2||row.at("text").get_ref<const std::string&>().find("ー")!=std::string::npos))return reject("gap-in-effect-contour");}
- if(paint)*paint=glyph_paint(image,crop,mask.pixels);
+ if(paint)*paint=recoveredPaint.is_null()?glyph_paint(image,crop,mask.pixels):recoveredPaint;
  mask.margin=std::clamp(int(std::ceil(std::min(width,height)/450.)),2,5);auto seeds=mask.pixels;
  for(int y=0;y<h;y++)for(int x=0;x<w;x++)if(seeds[y*w+x]){
   for(int dy=-mask.margin;dy<=mask.margin;dy++)for(int dx=-mask.margin;dx<=mask.margin;dx++)
@@ -181,6 +265,7 @@ inline RestorationMask glyph_mask(const ProbabilityMap& fine,const PageImage& im
  for(const auto& part:rows){
   if(part.at("id")==row.at("id")||!eligible(part))continue;
   auto it=std::find_if(detected.begin(),detected.end(),[&](const Region& r){
+   if(!recoveredPaint.is_null()&&duplicate_colored_line(fine,image,instance,r,row,part,hue))return true;
    if(contained_repeat(instance,r,row,part,width,height))return true;
    // A weaker query can run beyond the end of the same OCR string into art.
    // The smaller, better instance erases only its own independently proven ink.
@@ -205,6 +290,7 @@ inline RestorationMask glyph_mask(const ProbabilityMap& fine,const PageImage& im
    }
    if(occupied>=4&&shared>=occupied*.88)continue;
   }
+  if(std::find(repeats.begin(),repeats.end(),&peer)!=repeats.end())continue;
   const auto fragment=std::find_if(rows.begin(),rows.end(),[&](const json& r){return contained_repeat(instance,peer,row,r,width,height);});
   if(fragment==rows.end()&&peer.cls==1&&std::none_of(rows.begin(),rows.end(),[&](const json& r){return r.at("bbox").get<Box>()==peer.box;})){
    // A suppressed sibling may be the other half of a repeated detector

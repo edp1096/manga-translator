@@ -14,6 +14,31 @@ const report=await p.evaluate(async()=>{
  check(soundPaint('#040404','#f0cb75').stroke==='#f0cb75','Distinct colored outline changed');
  check(soundPaint('#050303',null,{outlineChoice:'none'}).stroke===null,'No-outline override ignored');
  check(soundPaint('#050303',null,{textPaint:manual}).stroke==='#112244','Manual SFX paint ignored');
+ const pale={...sound,mode:'restore',box:[0,0,86,110],fontSize:84,translation:'슉',backgroundColor:'#ffffff',
+  restorationMask:{sourceEffectPaint:{fill:'#fbfbfb',stroke:null}}};
+ const white=samples([255,255,255]),dark=samples([18,18,18]);
+ const paint=(region,pixels)=>MangaRender.resolvePaint(region,pixels);
+ const planned=paint(pale,null),onWhite=paint(pale,white),onDark=paint(pale,dark);
+ check(planned.stroke==='#111111'&&onWhite.stroke===planned.stroke&&onDark.stroke===null,'White SFX rim must follow the restored paper');
+ check(paint({...pale,backgroundColor:'#161616'},white).stroke==='#111111','Actual pixels take priority over source background');
+ check(paint({...pale,restorationMask:{sourceEffectPaint:{fill:'#fbfbfb',stroke:'#fafafa'}}},white).stroke==='#111111','Indistinguishable white rim');
+ check(paint({...pale,restorationMask:{sourceEffectPaint:{fill:'#fbfbfb',stroke:'#ffde9b'}}},white).stroke==='#ffde9b','Colored SFX stroke');
+ check(paint({...pale,outlineChoice:'none'},white).stroke===null&&paint({...pale,outlineChoice:'white'},white).stroke==='#ffffff','Explicit outline');
+ check(paint({...pale,textPaint:manual},white).width===5&&paint({...pale,manual:true},white).stroke===null,'Manual SFX paint');
+ check(MangaRender.resolvePaint(pale,white,true).fill==='#111111','Lightweight SFX paint');
+ const layout=MangaRender.textLayout(pale),size=layout.fontSize;
+ check(onWhite.widthRatio===.07&&layout.metrics.every(m=>m.width<=86-size*.07-2),'White SFX outline space');
+ check(MangaRender.textLayout({...pale,_paintStyle:onDark}).fontSize===size,'Sampling dark paper moved the glyph');
+ const art=document.createElement('canvas'),painted=document.createElement('canvas');art.width=100;art.height=120;
+ const soundRow={...pale,bbox:pale.box,restorationMask:{...pale.restorationMask,bounds:[0,0,1,1],runs:[0,1]}};
+ const sheet={width:100,height:120,regions:[soundRow]};
+ for(const [paper,wantRim] of [['#ffffff',true],['#333333',false]]){
+  const ctx=art.getContext('2d');ctx.fillStyle=paper;ctx.fillRect(0,0,100,120);const asset=art.toDataURL();
+  await MangaRender.render(painted,sheet,asset,asset,asset);
+  const rgba=painted.getContext('2d').getImageData(0,0,100,120).data;
+  const hasColor=value=>rgba.some((c,i)=>i%4===0&&c===value&&rgba[i+1]===value&&rgba[i+2]===value);
+  check(hasColor(251)&&hasColor(17)===wantRim,'Rendered white SFX fill and outline on '+paper);
+ }
  const bg=document.createElement('canvas');bg.width=180;bg.height=180;const x=bg.getContext('2d');x.fillStyle='#111';x.fillRect(0,0,180,180);const source=bg.toDataURL(),canvas=document.querySelector('canvas');const result={width:180,height:180,target:'Korean',regions:[r]};const before=JSON.stringify(result);await MangaRender.render(canvas,result,source,source);const auto=canvas.toDataURL();check(JSON.stringify(result)===before,'Automatic paint mutated saved result');const pixels=canvas.getContext('2d').getImageData(0,0,180,180).data;check(pixels.some((n,i)=>i%4===0&&n>230),'White auto text not painted');
  r.textPaint=manual;await MangaRender.render(canvas,result,source,source);const custom=canvas.toDataURL();check(custom!==auto,'Custom paint ignored');const saved=MangaRender.editedBase(result,result);await MangaRender.render(canvas,JSON.parse(JSON.stringify(saved)),source,source);check(canvas.toDataURL()===custom,'Save/export pixels changed');
  const a=MangaRender.textLayout(r);r.textPaint={fill:'#ffffff',stroke:'#000000',width:12};const c=MangaRender.textLayout(r);check(a!==c,'Stroke metric cache stale');check(c.metrics.every(m=>m.width<=r.box[2]-r.box[0]-14),'Stroke clipped horizontally');
