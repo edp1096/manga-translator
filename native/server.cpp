@@ -6,6 +6,7 @@
 #include "exposure.hpp"
 #include "job_json.hpp"
 #include "job_lock.hpp"
+#include "cover_restoration.hpp"
 #include <condition_variable>
 #include <deque>
 #include <mutex>
@@ -47,8 +48,11 @@ int run(int argc,char**argv){try{
   return 0;
  }
 #endif
- require(argc==3&&std::string(argv[1])=="--root","Usage: manga-translator-server --root ABSOLUTE_DATA_DIRECTORY");fs::path root=fs::u8path(argv[2]);require(root.is_absolute(),"Data directory must be absolute");root=root.lexically_normal();
- auto config=read_json(root/"config/native_api.json");
+ const bool cover_mode=argc==4&&std::string(argv[1])=="--cover-restore";
+ require(cover_mode||(argc==3&&std::string(argv[1])=="--root"),"Usage: manga-translator-server --root ABSOLUTE_DATA_DIRECTORY");fs::path root=fs::u8path(argv[2]);require(root.is_absolute(),"Data directory must be absolute");root=root.lexically_normal();
+ const auto cover_work=cover_mode?fs::u8path(argv[3]):fs::path{};
+ require(!cover_mode||cover_work.is_absolute(),"Cover workspace must be absolute");
+ auto config=read_json(cover_mode?cover_work/"request.json":root/"config/native_api.json");
 #ifdef _WIN32
  require(config.contains("ort_library"),"Missing selected ONNX Runtime DLL path; update and start through the control app");
  fs::path ort_relative=fs::u8path(config.at("ort_library").get<std::string>());
@@ -57,6 +61,7 @@ int run(int argc,char**argv){try{
  manga_ort::library_path=root/ort_relative;
 #endif
  manga_ort::initialize();
+ if(cover_mode){poster_restore::run(root,cover_work,config);return 0;}
 
  if(config.value("ocr_backend",std::string("litert"))=="litert"){
   require(config.value("ocr_execution",std::string("cpu"))=="cpu","Hayai INT8 requires CPU; select the ONNX FP32 model for GPU OCR");
@@ -102,7 +107,7 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
  };
  server.set_pre_routing_handler([&](const httplib::Request&req,httplib::Response&res){auto origin=req.get_header_value("Origin");if(origin.rfind("chrome-extension://",0)==0){res.set_header("Access-Control-Allow-Origin",origin);res.set_header("Access-Control-Allow-Methods","GET,POST,OPTIONS");res.set_header("Access-Control-Allow-Headers","Authorization,Content-Type");res.set_header("Access-Control-Allow-Private-Network","true");res.set_header("Vary","Origin");}if(req.method=="OPTIONS"){res.status=204;return httplib::Server::HandlerResponse::Handled;}if(req.path.rfind("/api/",0)==0&&!token_equal(req.get_header_value("Authorization"),token)&&!device_authorized(req.get_header_value("Authorization"))){reply(res,{{"error","Invalid access token"}},401);return httplib::Server::HandlerResponse::Handled;}return httplib::Server::HandlerResponse::Unhandled;});
  server.set_exception_handler([&](const httplib::Request&,httplib::Response&res,std::exception_ptr ep){try{std::rethrow_exception(ep);}catch(const std::exception&e){reply(res,{{"error",std::string(e.what()).substr(0,1000)}},500);}catch(...){reply(res,{{"error","Internal error"}},500);}});
- server.Get("/health",[&](const httplib::Request&,httplib::Response&res){std::lock_guard<std::mutex> lock(mutex);reply(res,{{"ok",true},{"version","0.7.2-native"},{"native",true},{"pageOcrEngine",config.value("page_ocr_engine",std::string("default"))},{"jobLocksVersion",1},{"jobStore",jobs.u8string()},{"restorationBackend",config.value("inpaint_backend",std::string("onnx"))},{"restorationReady",bool(pipeline.resident_restorer)},{"active",active.size()+manual_active.load()},{"maxRssMiB",peak_rss_mib()},{"models",{{"layout",config.at("layout_model")},{"ocr",config.at("ocr_dir")},{"ocrBackend",config.value("ocr_backend",std::string("litert"))},{"translation",config.at("llm_model")}}}});});
+ server.Get("/health",[&](const httplib::Request&,httplib::Response&res){std::lock_guard<std::mutex> lock(mutex);reply(res,{{"ok",true},{"version","0.7.3-native"},{"native",true},{"pageOcrEngine",config.value("page_ocr_engine",std::string("default"))},{"jobLocksVersion",1},{"jobStore",jobs.u8string()},{"restorationBackend",config.value("inpaint_backend",std::string("onnx"))},{"restorationReady",bool(pipeline.resident_restorer)},{"active",active.size()+manual_active.load()},{"maxRssMiB",peak_rss_mib()},{"models",{{"layout",config.at("layout_model")},{"ocr",config.at("ocr_dir")},{"ocrBackend",config.value("ocr_backend",std::string("litert"))},{"translation",config.at("llm_model")}}}});});
  server.Post("/api/jobs",[&](const httplib::Request&req,httplib::Response&res){
   if(stopping){reply(res,{{"error","Server stopping"}},503);return;}
   if(!req.has_file("image")){reply(res,{{"error","Missing image"}},400);return;}
@@ -278,7 +283,7 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
    outcome["result"]=view.at("result");reply(res,outcome);
   }catch(const std::exception& error){reply(res,{{"error",error.what()}},400);}
  });
- server.Get("/api/ping",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true},{"version","0.7.2-native"},{"manualDraftVersion",1},{"dialectMapping",!pipeline.uses_plamo()},{"automaticDialect",!pipeline.uses_plamo()},{"contextReview",!pipeline.uses_plamo()}});});
+ server.Get("/api/ping",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true},{"version","0.7.3-native"},{"manualDraftVersion",1},{"dialectMapping",!pipeline.uses_plamo()},{"automaticDialect",!pipeline.uses_plamo()},{"contextReview",!pipeline.uses_plamo()}});});
  server.Post("/api/shutdown",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true}});stop_requested=1;});
  std::signal(SIGINT,request_stop);std::signal(SIGTERM,request_stop);
 #ifdef _WIN32

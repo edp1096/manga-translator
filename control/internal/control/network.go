@@ -104,6 +104,9 @@ func (m *Manager) controlAccess(w http.ResponseWriter, r *http.Request) bool {
 	if r.URL.Path == "/api/extension/pair" {
 		return true
 	} // one-use code + extension check in handler
+	if r.Method == http.MethodPost && r.URL.Path == "/api/covers/import" && m.coverImportAllowed(r) {
+		return true
+	}
 	bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		if m.matchesCredential("data/control-access-token", bearer) {

@@ -17,7 +17,7 @@ import (
 
 // Only persistent user assets move between releases. Executables, extension
 // code, caches, process locks and logs always belong to the new installation.
-var migrationPaths = []string{"data/control-access-token", "data/library-groups.json", "config", "models", "runtime", "data/api-key", "data/native_api", "data/install-state.json", "data/downloads", AddedFontsPath}
+var migrationPaths = []string{"data/control-access-token", "data/library-groups.json", "config", "models", "runtime", "data/api-key", "data/native_api", "data/cover-jobs", "data/install-state.json", "data/downloads", AddedFontsPath}
 
 const migrationDir = ".data-import"
 
@@ -232,6 +232,17 @@ func scanMigrationOptions(source string, options ImportOptions) ([]migrationFile
 				marker, err := os.Lstat(filepath.Join(path, "keep.json"))
 				if err != nil || !marker.Mode().IsRegular() {
 					return filepath.SkipDir
+				}
+			}
+			if strings.HasPrefix(relative, "data/cover-jobs/") && strings.Count(relative, "/") == 2 && d.IsDir() {
+				if options.Jobs == "none" || !jobIdentifier.MatchString(d.Name()) {
+					return filepath.SkipDir
+				}
+				if options.Jobs == "kept" {
+					var job coverJob
+					if err := readJobMetadata(filepath.Join(path, "job.json"), &job); err != nil || !job.Kept {
+						return filepath.SkipDir
+					}
 				}
 			}
 			info, e := d.Info()

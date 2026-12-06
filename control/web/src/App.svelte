@@ -7,9 +7,25 @@
  import Icon from './Icon.svelte';
  import InfoPopover from './InfoPopover.svelte';
  import Library from './Library.svelte';
+ import Covers from './Covers.svelte';
  import Devices from './Devices.svelte';
  import {updateLabel} from './update-label.js';
- let state=$state(null),view=$state('overview'),error=$state(''),notice=$state(''),offline=$state(false),quitting=$state(false);
+ const startQuery=new URLSearchParams(location.search);
+ let state=$state(null),view=$state(startQuery.get('view')==='covers'?'covers':'overview'),error=$state(''),notice=$state(''),offline=$state(false),quitting=$state(false);
+ let linkedCover=$state(startQuery.get('cover')||'');
+ function coverAddress(id=''){
+  const url=new URL(location.href);
+  if(view==='covers')url.searchParams.set('view','covers');else url.searchParams.delete('view');
+  if(view==='covers'&&id)url.searchParams.set('cover',id);else url.searchParams.delete('cover');
+  history.replaceState(history.state,'',url);
+ }
+ function showView(next){
+  if(view==='covers'&&next==='covers')return;
+  const coversChanged=view==='covers'||next==='covers';
+  view=next;error='';notice='';
+  if(coversChanged){linkedCover='';coverAddress();}
+  if(next==='jobs')loadJobs(0);
+ }
  let extension=$state({installed:false,connected:false}),probing=$state(false),acting=$state(false),logTab=$state('control'),logText=$state('기록을 불러오는 중…');
  let draftRestoration=$state('onnx'),draftLLM=$state('cpu'),draftLayout=$state('cpu'),draftOCR=$state('cpu'),draftGPU=$state('');
  let importSource=$state(''),importJobs=$state('all'),importPreview=$state(null);
@@ -34,7 +50,7 @@
  const locked=()=>acting||state?.busy||running()||quitting;
  const selectedName=group=>group==='exposure'?(state?.models?.some(m=>m.group===group&&m.installed)?'설치됨':'선택 다운로드'):group==='restoration'?(state?.settings?.restorationBackend==='libtorch'?'LibTorch CUDA · API 시작 시 상주 로딩':state?.models?.some(m=>m.id==='manga-lama'&&m.installed)?'설치됨 · 복원 사용 가능':'선택 기능 · 복원하려면 다운로드하세요'):state?.models?.find(m=>m.group===group&&m.selected)?.name||'모델을 선택하세요';
  const remoteServer=!['localhost','127.0.0.1','[::1]'].includes(location.hostname);
- const menus=[['overview','grid','개요'],['setup','download','설치 관리'],['library','folder','번역 서재'],['usage','text','용법 메모'],['speech','bubble','작품 말투'],['jobs','folder','작업 데이터'],['extension','chrome','크롬 확장'],['devices','link','기기 연결'],['logs','activity','실행 기록']];
+ const menus=[['overview','grid','개요'],['setup','download','설치 관리'],['library','folder','번역 서재'],['covers','text','표지·타이틀'],['usage','text','용법 메모'],['speech','bubble','작품 말투'],['jobs','folder','작업 데이터'],['extension','chrome','크롬 확장'],['devices','link','기기 연결'],['logs','activity','실행 기록']];
  const groupIcons={application:'server',runtime:'cpu',layout:'bubble',ocr:'text',translation:'translate'};
  const descriptions={application:'페이지 분석부터 번역 결과까지 처리합니다.',runtime:'이 기기에 맞는 네이티브 실행 환경입니다.',layout:'Koharu 768 · 말풍선과 글자 영역을 찾습니다.',ocr:'Hayai v2 INT8 · 원문을 읽습니다.',translation:'선택한 언어모델로 대사를 옮깁니다.'};
  const stages={verifying:'파일 확인 중',downloading:'다운로드 중',installing:'설치 중',prerequisites:'실행 환경 확인',done:'준비 완료',paused:'일시 정지',error:'준비 실패'};
@@ -72,9 +88,9 @@
 <svelte:head><title>Manga Translator · 관리</title></svelte:head>
 <div class="app-shell">
  <aside class="sidebar">
-  <a class="brand" href="#overview" onclick={(e)=>{e.preventDefault();view='overview';}}><span class="brand-icon"><Icon name="bubble" size={24}/></span><span>Manga Translator<small>LOCAL WORKSPACE</small></span></a>
+  <a class="brand" href="#overview" onclick={(e)=>{e.preventDefault();showView('overview');}}><span class="brand-icon"><Icon name="bubble" size={24}/></span><span>Manga Translator<small>LOCAL WORKSPACE</small></span></a>
   <div class="nav-label">워크스페이스</div>
-  <nav aria-label="관리 메뉴">{#each menus as [id,icon,label]}<button class:chosen={view===id} onclick={()=>{view=id;error='';notice='';if(id==='jobs')loadJobs(0);}}><Icon name={icon}/><span>{label}</span>{#if id==='extension'&&extension.connected}<span class="nav-dot"></span>{/if}</button>{/each}</nav>
+  <nav aria-label="관리 메뉴">{#each menus as [id,icon,label]}<button class:chosen={view===id} onclick={()=>showView(id)}><Icon name={icon}/><span>{label}</span>{#if id==='extension'&&extension.connected}<span class="nav-dot"></span>{/if}</button>{/each}</nav>
   <div class="sidebar-bottom"><button class="exit" onclick={quit} disabled={quitting}><Icon name="power" size={16}/>API를 중지하고 앱 종료</button><span class="version">v{state?.version||'…'}</span></div>
  </aside>
  <div class="workspace">
@@ -181,6 +197,8 @@
     <UsageNotes {request}/>
    {:else if view==='library'}
     <Library {request} {extensionMessage} locked={dataLocked}/>
+   {:else if view==='covers'}
+    <Covers initialId={linkedCover} onselect={coverAddress} local={!remoteServer}/>
    {:else if view==='jobs'}
     <section class="page-heading"><div class="heading-title"><h1>작업 데이터</h1><InfoPopover title="작업 데이터 관리"><p>원본·번역 결과·복원 이미지를 작업별로 관리합니다. 기존 작업에는 작품 제목·주소가 없을 수 있습니다.</p><p>API 실행 중에도 사용하지 않는 작업은 삭제·보관할 수 있습니다. 번역·복원·저장 중인 작업은 보호됩니다. 자동 정리 설정 변경은 API를 중지한 뒤 가능합니다. 보관 작업은 자동 정리와 전체 미보관 정리에서 제외됩니다.</p><p>삭제한 작업은 되돌릴 수 없습니다. 명칭 사전과 모델·설정은 삭제하지 않습니다.</p></InfoPopover></div><button class="button secondary" onclick={()=>loadJobs()} disabled={jobLoading||acting}>목록 새로고침</button></section>
     <section class="card jobs-summary"><strong>{jobList?.total||0}개 작업 · {bytes(jobList?.bytes||0)}</strong><span>보관 {jobList?.kept||0}개 · 미보관 {bytes(jobList?.unkeptBytes||0)}</span>

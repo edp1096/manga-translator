@@ -54,6 +54,65 @@ function browserImage(url,referrer){
   });
   imageChain=task;return task;
 }
+async function coverPageBlob(data){
+  if(!data?.startsWith('data:image/'))throw Error('원본 이미지 데이터를 받지 못했습니다.');
+  let blob=await (await fetch(data)).blob();
+  if(!blob.size)throw Error('원본 이미지가 비어 있습니다.');
+  if(!['image/png','image/jpeg'].includes(blob.type)){
+    const bitmap=await createImageBitmap(blob).catch(()=>{throw Error('원본을 PNG로 변환할 수 없습니다.');});
+    try{
+      const canvas=new OffscreenCanvas(bitmap.width,bitmap.height);
+      canvas.getContext('2d').drawImage(bitmap,0,0);
+      blob=await canvas.convertToBlob({type:'image/png'});
+    }finally{bitmap.close();}
+  }
+  if(blob.size>12*1024*1024)throw Error('원본 이미지가 12 MiB를 넘습니다.');
+  return blob;
+}
+async function importCoverPages({tabId,pageIdentity,keys,direction}){
+  if(!Array.isArray(keys)||keys.length<1||keys.length>2||new Set(keys).size!==keys.length||keys.some(key=>typeof key!=='string'||!key))
+    throw Error('포스터에 보낼 원본 페이지를 1~2장 선택하세요.');
+  if(!['rtl','ltr'].includes(direction))throw Error('페이지 순서가 올바르지 않습니다.');
+  const s=await settings();
+  if(!s.managementServer||!s.token)throw Error('관리 앱의 크롬 확장에서 ‘확장 연결하기’를 먼저 누르세요.');
+  const origin=MangaServers.origin(s.managementServer);
+  if(!Number.isInteger(tabId)||tabId<0)throw Error('만화 페이지에서 원본을 선택하세요.');
+  const tab=await chrome.tabs.get(tabId);
+  if(!/^https?:/.test(tab.url||'')||MangaReaders.pageIdentity(tab.url)!==pageIdentity)
+    throw Error('만화 페이지가 바뀌었습니다. 새로고침 후 다시 선택하세요.');
+  const exportId=crypto.randomUUID();
+  const command=async(action,key)=>{
+    const result=await chrome.tabs.sendMessage(tabId,{type:'control',action,key,exportId,pageIdentity,originalOnly:action==='export'});
+    if(result?.error)throw Error(result.error);
+    return result;
+  };
+  const form=new FormData();
+  form.append('direction',direction);
+  try{
+    const state=await command('exportStart');
+    const pages=(state?.items||[]).filter(page=>keys.includes(page.key)).sort((a,b)=>a.index-b.index);
+    if(pages.length!==keys.length)throw Error('선택한 페이지가 바뀌었습니다. 새로고침 후 다시 선택하세요.');
+    for(const page of pages){
+      try{
+        const item=await command('export',page.key);
+        if(item?.kind!=='original')throw Error('원본 이미지를 읽지 못했습니다.');
+        const blob=await coverPageBlob(item.data);
+        form.append('pages',blob,`page-${page.index+1}.${blob.type==='image/jpeg'?'jpg':'png'}`);
+      }catch(error){throw Error(`${page.index+1}번 페이지 · ${error.message}`);}
+    }
+  }finally{await command('exportEnd').catch(()=>{});}
+  const response=await fetch(new URL('/api/covers/import',origin),{
+    method:'POST',body:form,redirect:'error',signal:AbortSignal.timeout(60000),
+    headers:{Authorization:`Bearer ${s.token}`,'X-Manga-Extension':chrome.runtime.id}
+  });
+  const data=await response.json().catch(()=>null);
+  if(!response.ok)throw Error(data?.error||`포스터 가져오기 실패 (HTTP ${response.status})`);
+  if(typeof data?.id!=='string'||!data.id.trim())throw Error('포스터 초안 번호를 받지 못했습니다.');
+  const url=new URL('/',origin);
+  url.search=new URLSearchParams({view:'covers',cover:data.id});
+  await chrome.tabs.create({windowId:tab.windowId,url:url.href});
+  return true;
+}
 const pageCacheKey=url=>'page:'+MangaReaders.pageIdentity(url);
 async function nameContext(url,target){const saved=await chrome.storage.local.get('nameWorks'),works=saved.nameWorks||[];target=target||(await settings()).target;return {works,target,work:url?MangaNames.forURL(works,url,target):null};}
 async function checkDialectSupport(dictionary){
@@ -427,6 +486,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       case 'remember':return rememberPage(msg,sender);
       case 'restore':return sender.tab?.url?MangaLibrary.restore(sender.tab.url,sender.tab.id):[];
       case 'openOptions':await chrome.runtime.openOptionsPage();return true;
+      case 'importCoverPages':return importCoverPages(msg);
       case 'thumbnail':{
         const data=await browserImage(msg.url,msg.referrer);
         const bitmap=await createImageBitmap(await (await fetch(data)).blob());

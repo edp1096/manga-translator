@@ -117,6 +117,7 @@ const defaultSaveOptions=()=>({mode:'single',direction:'rtl',firstSingle:false,p
 let saveOptions=defaultSaveOptions(),saveIdentity='',saveReady=false,saveLoad=Promise.resolve(),saveWrite=Promise.resolve();
 function saveEntries(){return [...rows.values()].map(r=>r.entry).sort((a,b)=>a.index-b.index);}
 function savePlan(){return MangaZip.plan(saveEntries(),selected,saveOptions);}
+const hasCoverSelection=()=>selected.size===1||selected.size===2;
 function positionSaveOptions(){
  const popup=$('save-options');if(!popup.matches(':popover-open'))return;
  const main=popup.closest('main').getBoundingClientRect(),button=$('save-options-toggle').getBoundingClientRect(),width=Math.min(310,main.width-16,innerWidth-16);
@@ -125,7 +126,7 @@ function positionSaveOptions(){
 }
 function syncSaveOptions(){
  $('save-group-mode').value=saveOptions.mode;$('save-first-single').checked=saveOptions.firstSingle;$('save-direction').value=saveOptions.direction;
- $('save-group-mode').disabled=!saveReady||saving;$('save-first-single').disabled=!saveReady||saving||saveOptions.mode!=='pairs';$('save-direction').disabled=!saveReady||saving||saveOptions.mode==='single';
+ $('save-group-mode').disabled=!saveReady||saving;$('save-first-single').disabled=!saveReady||saving||saveOptions.mode!=='pairs';$('save-direction').disabled=!saveReady||saving;
  $('save-group-note').textContent=saveOptions.mode==='manual'?'목록의 ‘다음과 묶기’로 인접한 두 페이지를 지정하세요. 두 장 모두 선택한 경우 가로 PNG 한 장으로 저장합니다.':'묶은 두 페이지는 가로 PNG 한 장으로 저장합니다. 한쪽만 선택하면 그 페이지만 개별 저장합니다.';
  const groups=savePlan(),labels=new Map();for(const group of groups)if(group.length===2)for(const entry of group)labels.set(entry.key,`${group[0].index+1}–${group[1].index+1}`);
  const all=saveEntries();for(let i=0;i<all.length;i++){
@@ -159,6 +160,8 @@ function togglePair(key){
 }
 function selectionState(){
  $('run').disabled=running||saving||displayBusy;$('preload').disabled=running||saving||displayBusy;
+ $('import-cover-pages').disabled=running||saving||displayBusy||!saveReady||!hasCoverSelection();
+ $('cover-selection-note').hidden=hasCoverSelection();
  const groups=syncSaveOptions();$('zip').disabled=running||saving||displayBusy||!selected.size||!saveReady;$('save-options-toggle').disabled=saving;$('zip').textContent=`선택 저장 (${groups.length<selected.size?selected.size+'→'+groups.length:selected.size})`;
  $('cover-mode').disabled=saving||changingDisplay||running;
  $('cover-scan').disabled=saving||changingDisplay||running||displayBusy||!['chest','body'].includes($('cover-mode').value);
@@ -300,9 +303,22 @@ chrome.tabs?.onActivated?.addListener(()=>{
  connect().catch(e=>{$('status').textContent=e.message;});
 });
 
+$('import-cover-pages').onclick=async()=>{
+ if(saving||running||displayBusy||!saveReady||!hasCoverSelection()||!Number.isInteger(tabId))return;
+ const keys=[...selected];
+ $('save-options').hidePopover();
+ saving=true;selectionState();
+ try{
+  $('status').textContent=`원본 ${keys.length}장 포스터로 보내는 중…`;
+  await rpc({type:'importCoverPages',tabId,pageIdentity:saveIdentity,keys,direction:saveOptions.direction});
+  $('status').textContent='관리 앱에서 포스터 초안을 열었습니다.';
+ }catch(error){$('status').textContent=error.message;}
+ finally{noticeUntil=Date.now()+6000;saving=false;selectionState();}
+};
+
 $('zip').onclick=async()=>{
  if(saving||running||displayBusy||!selected.size||!saveReady)return;
- const groups=savePlan(),direction=saveOptions.direction,files=[],manifest=[];let read=0;saving=true;selectionState();
+ const target=tabId,groups=savePlan(),direction=saveOptions.direction,files=[],manifest=[];let read=0,started=false;saving=true;selectionState();
  const filename=e=>String(e.index+1).padStart(4,'0');
  async function single(e,item,warning=''){
   const name=filename(e);
@@ -311,9 +327,9 @@ $('zip').onclick=async()=>{
   files.push({name:name+'.'+ext,data:new Uint8Array(await blob.arrayBuffer())});manifest.push({index:e.index+1,file:name+'.'+ext,state:item.state,kind:item.kind,warning:[item.warning,warning].filter(Boolean).join(' · ')});
  }
  try{
-  await rpc({type:'control',tabId,action:'exportStart'});
+  await rpc({type:'control',tabId:target,action:'exportStart'});started=true;
   for(const group of groups){
-   const items=[];for(const e of group){$('status').textContent=`ZIP 준비 ${++read}/${selected.size}`;try{const item=await rpc({type:'control',tabId,action:'export',key:e.key});if(!item?.data?.startsWith('data:image/'))throw Error('이미지 데이터를 받지 못했습니다.');items.push(item);}catch(error){items.push({error:error.message});}}
+   const items=[];for(const e of group){$('status').textContent=`ZIP 준비 ${++read}/${selected.size}`;try{const item=await rpc({type:'control',tabId:target,action:'export',key:e.key});if(!item?.data?.startsWith('data:image/'))throw Error('이미지 데이터를 받지 못했습니다.');items.push(item);}catch(error){items.push({error:error.message});}}
    let warning='';
    if(group.length===2&&!items.some(x=>x.error)){
     try{const merged=await MangaZip.merge(items.map(x=>x.data),direction),name=group.map(filename).join('-')+'.png';files.push({name,data:merged.data});manifest.push({indices:group.map(e=>e.index+1),file:name,direction,width:merged.width,height:merged.height,pages:group.map((e,i)=>({index:e.index+1,position:direction==='ltr'?(i?'right':'left'):(i?'left':'right'),state:items[i].state,kind:items[i].kind,warning:items[i].warning})),warning:items.map(x=>x.warning).filter(Boolean).join(' · ')});continue;}catch(error){warning='묶음 저장 실패 · 개별 저장: '+error.message;}
@@ -323,7 +339,7 @@ $('zip').onclick=async()=>{
   files.push({name:'manifest.json',data:new TextEncoder().encode(JSON.stringify(manifest,null,2))});
   const url=URL.createObjectURL(MangaZip.create(files)),a=document.createElement('a');a.href=url;a.download='manga-selected.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
   const failures=manifest.filter(x=>x.error||x.warning).length,images=manifest.filter(x=>x.file).length;$('status').textContent=`${selected.size}페이지 → ${images}개 이미지 ZIP 저장${failures?` · ${failures}건은 manifest.json 확인`:''}`;noticeUntil=Date.now()+10000;
- }catch(error){$('status').textContent=error.message;noticeUntil=Date.now()+6000;}finally{try{await rpc({type:'control',tabId,action:'exportEnd'});}catch{}saving=false;selectionState();}
+ }catch(error){$('status').textContent=error.message;noticeUntil=Date.now()+6000;}finally{if(started)try{await rpc({type:'control',tabId:target,action:'exportEnd'});}catch{}saving=false;selectionState();}
 };
 
 $('lightweight-display').onchange=async()=>{const enabled=$('lightweight-display').checked;changingDisplay=true;selectionState();try{await control('lightweightDisplay',{enabled});}finally{changingDisplay=false;await control('status');}};

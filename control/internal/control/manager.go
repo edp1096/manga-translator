@@ -98,6 +98,9 @@ type managedProcess struct {
 	resource processResource
 }
 type Manager struct {
+	coverOnce     sync.Once
+	covers        *coverWorkspace
+	coverGPU      bool
 	speechScan    sync.Mutex
 	libraryMu     sync.Mutex
 	libraryCache  map[string]libraryRecord
@@ -620,13 +623,6 @@ func (m *Manager) writeNativeConfig() error {
 	cfg["llm_execution"] = execution(settings.LLMExecution)
 	cfg["layout_execution"] = execution(settings.LayoutExecution)
 	cfg["ocr_execution"] = execution(settings.OCRExecution)
-	// Restoration is an optional local model. Its absence must not block normal
-	// translation or cause an implicit model download at startup.
-	const restorationModel = "models/manga-lama/manga-lama-512.onnx"
-	if info, err := os.Stat(filepath.Join(m.root, filepath.FromSlash(restorationModel))); err == nil && info.Mode().IsRegular() {
-		cfg["inpaint_model"] = restorationModel
-		cfg["inpaint_execution"] = execution(settings.LayoutExecution)
-	}
 	if ort := m.runtimeForSettings("ort", settings); ort != nil && ort.Library != "" {
 		cfg["ort_library"] = ort.Library
 	}
@@ -662,22 +658,36 @@ func (m *Manager) writeNativeConfig() error {
 		cfg["tensorrt_device"] = *gpu.CUDAIndex
 		cfg["reuse_cuda_sessions"] = m.platform == "linux-arm64"
 	}
-	if settings.RestorationBackend == "libtorch" {
-		model := m.modelForGroup("manga-lama-torch", "restoration")
-		runtime := m.runtimeByID("torch-cuda")
-		if model == nil || runtime == nil || gpu.CUDAIndex == nil {
-			return fmt.Errorf("Manga LaMa LibTorch CUDA 구성을 사용할 수 없습니다")
-		}
-		cfg["inpaint_model"] = model.Path
-		cfg["inpaint_backend"] = "libtorch"
-		cfg["inpaint_execution"] = "cuda"
-		cfg["inpaint_gpu_index"] = *gpu.CUDAIndex
-		cfg["inpaint_library"] = runtime.Library
+	if err := m.configureRestoration(cfg, settings, gpu); err != nil {
+		return err
 	}
 	if r := m.runtimeForSettings("litert", settings); m.selectedOCRBackend() == "litert" && r != nil {
 		cfg["litert_library"] = r.Library
 	}
 	return writeJSON(filepath.Join(m.root, "config", "native_api.json"), cfg)
+}
+
+func (m *Manager) configureRestoration(cfg map[string]any, settings Settings, gpu GPUInfo) error {
+	// Restoration is optional. Its absence must not trigger a download or block translation.
+	const restorationModel = "models/manga-lama/manga-lama-512.onnx"
+	if info, err := os.Stat(filepath.Join(m.root, filepath.FromSlash(restorationModel))); err == nil && info.Mode().IsRegular() {
+		cfg["inpaint_model"] = restorationModel
+		cfg["inpaint_execution"] = execution(settings.LayoutExecution)
+	}
+	if settings.RestorationBackend != "libtorch" {
+		return nil
+	}
+	model := m.modelForGroup("manga-lama-torch", "restoration")
+	runtime := m.runtimeByID("torch-cuda")
+	if model == nil || runtime == nil || gpu.CUDAIndex == nil {
+		return fmt.Errorf("Manga LaMa LibTorch CUDA 구성을 사용할 수 없습니다")
+	}
+	cfg["inpaint_model"] = model.Path
+	cfg["inpaint_backend"] = "libtorch"
+	cfg["inpaint_execution"] = "cuda"
+	cfg["inpaint_gpu_index"] = *gpu.CUDAIndex
+	cfg["inpaint_library"] = runtime.Library
+	return nil
 }
 func (m *Manager) UpdateSettings(settings Settings) error {
 	if err := m.validateExecution(settings); err != nil {
@@ -726,6 +736,10 @@ func (m *Manager) Start() error {
 		return fmt.Errorf("먼저 필요한 파일을 준비하세요")
 	}
 	m.mu.Lock()
+	if m.coverGPU {
+		m.mu.Unlock()
+		return fmt.Errorf("표지 모델이 GPU를 사용 중입니다. 작업이 끝난 뒤 번역 API를 시작하세요")
+	}
 	if m.busy || len(m.processes) > 0 {
 		m.mu.Unlock()
 		return fmt.Errorf("API가 이미 실행 중이거나 준비 중입니다")
@@ -1202,6 +1216,9 @@ func (m *Manager) Close() {
 	m.operation.Lock()
 	m.stopProcesses()
 	m.operation.Unlock()
+	if m.covers != nil {
+		m.covers.workers.Wait()
+	}
 }
 func (m *Manager) InstalledPaths() []string {
 	var paths []string

@@ -761,12 +761,37 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
     const el=showOriginal?e.img:(e.overlay||e.img);const old=el.style.outline;el.style.outline='5px solid #f08a24';setTimeout(()=>el.style.outline=old,2200);
     status(`${e.index+1}번 이미지로 이동했습니다.`);
    }
-   if(m.action==='exportStart'){if(running)throw Error('작업이 끝난 뒤 저장하세요.');exporting=true;exportPosition=reader?{reader,position:reader.position(),identity:pageIdentity()}:null;return snapshot();}
-   if(m.action==='exportEnd'){const saved=exportPosition;exportPosition=null;exporting=false;if(pendingFontPreferences){const pending=pendingFontPreferences;pendingFontPreferences=undefined;if(applyFontPreferences(pending))setDisplayMode(displayMode,true);}if(pendingDisplayMode!==undefined){const pending=pendingDisplayMode;pendingDisplayMode=undefined;setDisplayModes(pending.mode,pending.outside,false,pending.light,pending.force);}if(saved&&saved.identity===pageIdentity())await saved.reader.restore(saved.position);queueDisplay();return snapshot();}
+   if(m.action==='exportStart'){
+    if(running||exporting)throw Error('진행 중인 작업이 끝난 뒤 저장하세요.');
+    const identity=pageIdentity();
+    if(m.pageIdentity&&m.pageIdentity!==identity)throw Error('만화 페이지가 바뀌었습니다. 새로고침 후 다시 선택하세요.');
+    const state=snapshot();
+    exportPosition={reader,position:reader?.position(),identity,id:m.exportId};
+    exporting=true;
+    return state;
+   }
+   if(m.action==='exportEnd'){
+    const saved=exportPosition;
+    if(!saved||saved.id!==m.exportId)return snapshot();
+    try{if(saved.reader&&saved.identity===pageIdentity())await saved.reader.restore(saved.position);}
+    finally{
+     exportPosition=null;exporting=false;
+     if(pendingFontPreferences){const pending=pendingFontPreferences;pendingFontPreferences=undefined;if(applyFontPreferences(pending))setDisplayMode(displayMode,true);}
+     if(pendingDisplayMode!==undefined){const pending=pendingDisplayMode;pendingDisplayMode=undefined;setDisplayModes(pending.mode,pending.outside,false,pending.light,pending.force);}
+     queueDisplay();
+    }
+    return snapshot();
+   }
    if(m.action==='export'){
     if(running)throw Error('작업이 끝난 뒤 저장하세요.');
+    const originalExport=()=>m.exportId&&exportPosition?.id===m.exportId&&exportPosition.identity===pageIdentity();
+    if(m.originalOnly&&!originalExport())throw Error('만화 페이지가 바뀌었습니다. 새로고침 후 다시 선택하세요.');
     const e=entries.find(e=>e.key===m.key);if(!e)throw Error('목록의 이미지를 찾지 못했습니다.');
     const original=e.original||await readImage(e,false);let data=original,kind='original',warning='';
+    if(m.originalOnly){
+     if(!originalExport()||!entries.includes(e))throw Error('만화 페이지가 바뀌었습니다. 새로고침 후 다시 선택하세요.');
+     return {data,kind};
+    }
     if(e.result&&(!e.error&&e.result.regions.length||MangaRender.exposureBoxes(e.result,coverMode).length)){try{
      const cleaned=e.cleaned||await rpc({type:'asset',id:e.job,name:'cleaned.png'});
      await globalThis.MangaFonts?.ensure(e.result,lightweightDisplay);const canvas=document.createElement('canvas');await MangaRender.render(canvas,presentation(e),original,cleaned,e.restored,coverMode);data=canvas.toDataURL('image/png');kind='translated';

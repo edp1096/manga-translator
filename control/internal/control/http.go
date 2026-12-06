@@ -22,6 +22,7 @@ func (m *Manager) Handler() http.Handler {
 	m.usageRoutes(mux)
 	m.dialogueStyleRoutes(mux)
 	m.deviceRoutes(mux)
+	m.coverRoutes(mux)
 	mux.HandleFunc("GET /api/jobs/data", func(w http.ResponseWriter, r *http.Request) {
 		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -353,11 +354,11 @@ func (m *Manager) Handler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
 		if !m.controlAccess(w, r) {
 			return
 		}
-		if r.URL.Path != "/api/extension/pair" && r.URL.Path != "/api/library/work-titles" && !strings.HasPrefix(r.URL.Path, "/api/library/presentation/") && r.Method != "GET" && r.Method != "HEAD" {
+		if r.URL.Path != "/api/extension/pair" && r.URL.Path != "/api/library/work-titles" && r.URL.Path != "/api/covers/import" && !strings.HasPrefix(r.URL.Path, "/api/library/presentation/") && r.Method != "GET" && r.Method != "HEAD" {
 			if r.Header.Get("Origin") != "http://"+r.Host || r.Header.Get("X-Manga-Control") != "1" {
 				respond(w, map[string]string{"error": "관리 화면에서 요청하세요"}, 403)
 				return
