@@ -2,27 +2,12 @@
 #include "restoration_mask.hpp"
 #include "sound_effect.hpp"
 #include "sound_effect_paint.hpp"
+#include "sound_effect_light.hpp"
 
 // Whole-page glyph probabilities distinguish stroke contours from the coarse
 // instance map. Keep separate components (dakuten, dots, outlines) if they
 // belong to the same instance, including ink just beyond the detector box.
 namespace sound_effect {
-struct ProbabilityMap {
- int width,height;
- std::vector<uint8_t> pixels;
- Box window{};
- const ProbabilityMap* whole=nullptr;
- uint8_t at(int x,int y,const PageImage& im)const{
-  if(whole){
-   if(x<window[0]||x>=window[2]||y<window[1]||y>=window[3])return whole->at(x,y,im);
-   const int sx=int(int64_t(2*(x-window[0])+1)*width/(2*(window[2]-window[0])));
-   const int sy=int(int64_t(2*(y-window[1])+1)*height/(2*(window[3]-window[1])));
-   return pixels[size_t(sy)*width+sx];
-  }
-  const int sx=int((int64_t(2*x+1)*width)/(2*im.width)),sy=int((int64_t(2*y+1)*height)/(2*im.height));
-  return pixels[size_t(sy)*width+sx];
- }
-};
 class Segmenter {
  Ort::Env env;
  Ort::Session session;
@@ -217,7 +202,22 @@ inline RestorationMask glyph_mask(const ProbabilityMap& fine,const PageImage& im
    if(!classify(false)&&component.size()<=cellArea*4)classify(true);
   }
   if(foreign)continue;
-  if(owned*3<component.size()||cut){
+  // A faint, detached accent can cross a quantized instance-cell boundary.
+  // Keep only the source-measured ridge of a corroborated repeated pair.
+  // Every centre must remain in the OCR box within one occupied grid cell.
+  const bool accent=owned*3<component.size()&&fine.window==crop&&!fine.accentCenters.empty()&&
+   std::all_of(component.begin(),component.end(),[&](int p){
+    if(std::find(fine.accentCenters.begin(),fine.accentCenters.end(),p)==fine.accentCenters.end())return false;
+    const int px=crop[0]+p%w,py=crop[1]+p/w;
+    if(px<box[0]||px>=box[2]||py<box[1]||py>=box[3])return false;
+    const int side=instance.mask_side;
+    const int gx=std::clamp(int((px+.5)*side/width),0,side-1),gy=std::clamp(int((py+.5)*side/height),0,side-1);
+    for(int y=std::max(0,gy-1);y<=std::min(side-1,gy+1);++y)
+     for(int x=std::max(0,gx-1);x<=std::min(side-1,gx+1);++x)
+      if(instance.mask[y*side+x])return true;
+    return false;
+   });
+  if((owned*3<component.size()&&!accent)||cut){
    const size_t significant=std::max<size_t>(8,size_t(std::ceil(double(width)*height/(instance.mask_side*instance.mask_side)*.5)));
    if(owned>=significant)return reject("incomplete-effect-contour");
    continue;
@@ -260,6 +260,9 @@ inline RestorationMask glyph_mask(const ProbabilityMap& fine,const PageImage& im
  for(int y=0;y<h;y++)for(int x=0;x<w;x++)if(seeds[y*w+x]){
   for(int dy=-mask.margin;dy<=mask.margin;dy++)for(int dx=-mask.margin;dx<=mask.margin;dx++)
    if(dx*dx+dy*dy<=mask.margin*mask.margin&&x+dx>=0&&x+dx<w&&y+dy>=0&&y+dy<h)mask.pixels[(y+dy)*w+x+dx]=1;
+ }
+ if(fine.window==crop&&fine.preservedArt.size()==mask.pixels.size()){
+  for(size_t i=0;i<mask.pixels.size();++i)if(fine.preservedArt[i])mask.pixels[i]=0;
  }
  std::vector<const Region*> repeats;
  for(const auto& part:rows){

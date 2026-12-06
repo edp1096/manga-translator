@@ -469,11 +469,27 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       }
       case 'manualRestoration':return (await api(`/api/jobs/${msg.id}/restoration/manual`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(msg.mask),timeout:240000})).json();
       case 'restoration':{
-        let saved;
-        try{saved=await(await MangaLibrary.request('/assets/'+msg.id+(msg.sounds?'/restoration-sfx-v1.json':'/restoration-v1.json'))).json();}catch{}
-        if(saved&&!msg.sounds)return saved;
-        try{return await(await api(`/api/jobs/${msg.id}/restoration${msg.sounds?(msg.onlySounds?"?sounds=only":"?sounds=1"):""}`,{method:'POST',timeout:240000})).json();}
-        catch(error){if(saved)return saved;throw error;}
+        const stored=async()=>{
+          const file=msg.sounds?'restoration-sfx-v1.json':'restoration-v1.json';
+          try{
+            const mask=await(await MangaLibrary.request('/assets/'+msg.id+'/'+file)).json();
+            delete mask.cacheKey;
+            return mask;
+          }catch{return null;}
+        };
+        if(msg.savedOnly||!msg.sounds){
+          const mask=await stored();
+          if(mask||msg.savedOnly)return mask;
+        }
+        try{
+          const query=msg.sounds?(msg.onlySounds?'?sounds=only':'?sounds=1'):'';
+          const mask=await(await api('/api/jobs/'+msg.id+'/restoration'+query,{method:'POST',timeout:240000})).json();
+          if(mask.soundModelMissing&&msg.sounds)return await stored()||mask;
+          return mask;
+        }catch(error){
+          if(msg.sounds){const mask=await stored();if(mask)return mask;}
+          throw error;
+        }
       }
       case 'font':{
         let file;

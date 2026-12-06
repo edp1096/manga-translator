@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-var Version = "0.7.1"
+var Version = "0.7.2"
 
 const ControlPort = 8794
 const VisionPort = 8793

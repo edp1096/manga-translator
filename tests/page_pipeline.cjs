@@ -37,7 +37,11 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
  for(const options of [{},{outside:'white'},{outside:'tooltip',mode:'auto'},{outside:'restore',mode:'white',light:true}]){
   const t=await setup({...options,hold:options.outside===undefined});await start(t);
   if(t.page&&options.outside===undefined){await t.page.waitForFunction(()=>fixture.events.includes('restoration:job-1'));const s=await t.page.evaluate(()=>call({action:'status'}));assert(s.running&&s.displayBusy);assert.equal(s.items[0].state,'이미지 복원');assert.match(s.message,/0\/3 완료/);assert.equal(await t.page.evaluate(()=>fixture.submits),1);await t.page.evaluate(()=>fixture.hold=false);}
-  const s=await idle(t.page);assert.match(s.message,/3장 완료 · 0장 실패/);assert(s.items.every(i=>i.state==='완료'));order(await t.page.evaluate(()=>fixture.events));assert.equal(await t.page.evaluate(()=>fixture.maximum),options.mode==='auto'||options.light?0:1);await t.page.close();checks++;
+  const s=await idle(t.page);assert.match(s.message,/3장 완료 · 0장 실패/);assert(s.items.every(i=>i.state==='완료'));const events=await t.page.evaluate(()=>fixture.events);order(events);
+  // Full display can consult balloon geometry even when outside text uses tooltips.
+  assert.equal(await t.page.evaluate(()=>fixture.maximum),options.light?0:1);
+  if(options.light||options.outside==='tooltip')assert(!events.some(event=>event.startsWith('restoration:')));
+  await t.page.close();checks++;
  }
  // Stop while inpainting, then continue from the completed translation.
  {const t=await setup({hold:true});await start(t);await t.page.waitForFunction(()=>fixture.events.includes('restoration:job-1'));await t.page.evaluate(()=>call({action:'stop'}));await t.page.evaluate(()=>fixture.hold=false);const stopped=await idle(t.page);assert.match(stopped.message,/중지됨 · 0장 완료/);assert.equal(await t.page.evaluate(()=>fixture.submits),1);assert.equal(await t.page.evaluate(()=>fixture.events.includes('asset:job-1:restored-v1.png')),false);await start(t);assert.match((await idle(t.page)).message,/3장 완료/);assert.equal(await t.page.evaluate(()=>fixture.submits),3);order(await t.page.evaluate(()=>fixture.events));await t.page.close();checks++;}

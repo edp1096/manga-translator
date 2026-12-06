@@ -1,6 +1,7 @@
 #pragma once
 #include "restoration_mask.hpp"
 #include <set>
+#include "restoration_effect_tone.hpp"
 
 // Remove inpainting ghosts only where the complete unmasked collar is nearly
 // white paper. Never expand the authorized mask or whiten a textured/ink edge.
@@ -37,5 +38,6 @@ inline size_t restoration_flat_paper(const PageImage& source,const RestorationMa
   if(!paper)continue;
   for(const int p:component){const auto q=(size_t(p/w+mask.bounds[1])*source.width+p%w+mask.bounds[0])*4;if(!rgba[q+3])continue;for(int c=0;c<3;c++)rgba[q+c]=fill[c];changed++;}
  }
+ if(darkInk)changed+=restoration_effect_tone::correct(source,mask,rgba);
  return changed;
 }

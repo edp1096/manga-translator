@@ -168,7 +168,7 @@ struct NativePipeline{
   const auto layout_path=root/config.at("layout_model").get<std::string>();
   const auto soundDir=root/"models"/"manga-text-segmentation";const auto soundGraph=soundDir/"segment.onnx",soundWeights=soundDir/"model.safetensors";
   const bool sounds=includeSounds&&fs::is_regular_file(soundGraph)&&fs::is_regular_file(soundWeights)&&result.value("target",std::string{})=="Korean";
-  json key={{"algorithm",sounds?52:45},{"model",relative.u8string()},{"bytes",fs::file_size(model)},{"modified",fs::last_write_time(model).time_since_epoch().count()},{"source",source},{"execution",config.value("inpaint_execution",config.value("layout_execution",std::string("cpu")))},{"layout",config.at("layout_model")},{"layoutModified",fs::last_write_time(layout_path).time_since_epoch().count()},{"layoutExecution",config.value("layout_execution",std::string("cpu"))}};
+  json key={{"algorithm",sounds?54:45},{"model",relative.u8string()},{"bytes",fs::file_size(model)},{"modified",fs::last_write_time(model).time_since_epoch().count()},{"source",source},{"execution",config.value("inpaint_execution",config.value("layout_execution",std::string("cpu")))},{"layout",config.at("layout_model")},{"layoutModified",fs::last_write_time(layout_path).time_since_epoch().count()},{"layoutExecution",config.value("layout_execution",std::string("cpu"))}};
   if(includeSounds&&!sounds){auto unchanged=restore_outside_on(folder,check_cancel,execution,fallback,false);unchanged["soundEffectsChecked"]=true;return unchanged;}
   key["includeSounds"]=includeSounds;
   if(sounds){for(const auto& r:result.at("regions"))if(r.value("type",std::string{})=="effect")key["soundSource"].push_back({r.at("id"),r.value("translation",std::string{}),r.value("textEdited",false)});key["soundPalette"]=config.value("ko_sound_palette",json::object());key["soundModel"]=config.value("llm_model",std::string{});key["soundDictionary"]=result.value("nameDictionary",json::object());}
@@ -268,6 +268,14 @@ struct NativePipeline{
      auto detail=segment(name_crop(image,window,3));detail.window=window;detail.whole=&*fine;
      covered=json::array();paint=nullptr;
      mask=sound_effect::glyph_mask(detail,image,*match,instances,row,rows,&covered,&paint);
+    }
+    if(mask.accepted()||mask.reason=="missing-effect-strokes"||mask.reason=="unconfirmed-effect-instance"||mask.reason=="gap-in-effect-contour"){
+     auto detail=sound_effect::light_glyph_detail(image,*match,*fine,row.at("text"),segment);
+     if(detail){
+      json localCovered=json::array(),localPaint;
+      auto refined=sound_effect::glyph_mask(*detail,image,*match,instances,row,rows,&localCovered,&localPaint);
+      if(refined.accepted()){mask=std::move(refined);covered=std::move(localCovered);paint=std::move(localPaint);}
+     }
     }
     if(!mask.accepted()){response["skipped"].push_back({{"id",row.at("id")},{"reason",mask.reason}});continue;}
     if(std::any_of(masks.begin(),masks.end(),[&](const auto& item){return restoration_masks_overlap(item.second,mask);})){
