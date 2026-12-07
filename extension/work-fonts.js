@@ -72,7 +72,10 @@ form.addEventListener('submit',async event=>{
   const values={};
   for(const [role,{select,bold,choices,prior}] of fields){
    const ordered=new Set([...prior,...choices.keys()]);
-   const candidates=[...ordered].filter(font=>choices.get(font)?.checked&&!choices.get(font).disabled);
+   const candidates=[...ordered].filter(font=>{
+    const checkbox=choices.get(font);
+    return checkbox?checkbox.checked&&!checkbox.disabled:MangaFonts.isAdded(font);
+   });
    values[role]={fallback:select.value,bold:bold.checked,candidates};
   }
   profile={preset:preset.value,roles:values};

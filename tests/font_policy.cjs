@@ -62,6 +62,10 @@ assert.equal(f.choice(row('dialogue'),'Korean'),'shout');
 assert.equal(f.weight(row('dialogue')),700);
 console.log('PASS presets, precedence, candidate allowlist, stale match invalidation, lightweight');
 
+const winterOne='added-c93f4154b9c711e17cf07c14174ea9e86ece652e44a7476ddd223a68aa08ed8c';
+const winterTwo='added-651ebc33f48ecada9ed458c708d3dc1e0ede06e1166b51007254d05d29c35859';
+const hoguk='added-ca8b243fd4e44cad32d633b68171c9af578674e74f74637ded0f7847031860b6';
+const hogukBold='added-5bfd397650f790fd6e670d81600487cb9a1a85d8169eb1325c2a909d53812d6c';
 const originalImpact={fallback:'impact',bold:true,candidates:['anjunggeun','euljiro','shower','kimdaegeon']};
 const originalShout={fallback:'shout',bold:false,candidates:[]};
 const oldPreset=(preset,version=2)=>({preset,version,roles:{shout:originalShout,impact:originalImpact}});
@@ -69,19 +73,19 @@ const dramaUpdated=f.normalizeWorkPolicy(oldPreset('drama'));
 assert.equal(dramaUpdated.roles.shout.fallback,'narration');
 assert.equal(dramaUpdated.roles.shout.bold,false);
 assert.equal(dramaUpdated.roles.impact.fallback,'yisunshin');
-assert.deepEqual(Array.from(dramaUpdated.roles.impact.candidates),['myeongwon','kimdaegeon','hallasan','clova-patriot','anjunggeun']);
+assert.deepEqual(Array.from(dramaUpdated.roles.impact.candidates),['myeongwon','kimdaegeon','hallasan','clova-patriot','anjunggeun',hoguk,hogukBold,winterTwo,'dimibang']);
 const sliceUpdated=f.normalizeWorkPolicy(oldPreset('slice'));
 assert.equal(sliceUpdated.roles.shout.fallback,'reflective');
 assert.deepEqual(Array.from(sliceUpdated.roles.shout.candidates),['yeonsung','clova-eagle']);
 assert.equal(sliceUpdated.roles.impact.fallback,'clova-galmaet');
-assert.deepEqual(Array.from(sliceUpdated.roles.impact.candidates),['clova-free','clova-moon','pluspen','clova-tip']);
+assert.deepEqual(Array.from(sliceUpdated.roles.impact.candidates),['clova-free','clova-moon','pluspen','clova-tip',winterOne,'euljiro']);
 const customized=oldPreset('slice');
 customized.roles.impact={...originalImpact,candidates:['stone']};
 assert.deepEqual(Array.from(f.normalizeWorkPolicy(customized).roles.impact.candidates),['stone']);
 assert.equal(f.normalizeWorkPolicy(oldPreset('slice',slice.version)).roles.shout.fallback,'shout');
 const generalUpdated=f.normalizeWorkPolicy(oldPreset('general'));
 assert.equal(generalUpdated.roles.shout.fallback,'shout');
-assert.deepEqual(Array.from(generalUpdated.roles.impact.candidates),['clova-galmaet','shower','hallasan','tteoksang','clova-tip']);
+assert.deepEqual(Array.from(generalUpdated.roles.impact.candidates),['clova-galmaet','shower','hallasan','tteoksang','clova-tip',winterOne,hoguk,hogukBold]);
 console.log('PASS genre-specific emphasis/effects, migration of original defaults and preservation of custom rules');
 
 const candidateSets={
@@ -119,7 +123,7 @@ for(const [preset,[dialogue,shout,narration,shoutBold]] of Object.entries(fixedS
  }
  assert.equal(f.choice({...row('impact'),type:'effect'},'Korean'),{clean:'shower',lyrical:'myeongwon',rounded:'clova-free',sketch:'clova-patriot'}[preset]);
  profile.roles.impact.candidates.length=0;
- assert.equal(f.presetPolicy(preset).roles.impact.candidates.length,{clean:4,lyrical:4,rounded:4,sketch:4}[preset]);
+ assert.equal(f.presetPolicy(preset).roles.impact.candidates.filter(id=>!f.isAdded(id)).length,{clean:4,lyrical:5,rounded:5,sketch:5}[preset]);
 }
 const cleanDialogue=(version,fallback,candidates)=>f.normalizeWorkPolicy({
  preset:'clean',version,roles:{dialogue:{fallback,candidates,bold:true}}
@@ -171,6 +175,32 @@ const editedPen=f.presetPolicy('cleanPen');
 editedPen.roles.shout.candidates.pop();
 assert.deepEqual(f.normalizeWorkPolicy(editedPen),editedPen);
 
+const oldDrama=f.presetPolicy('drama',12);
+const newDrama=f.presetPolicy('drama');
+assert.deepEqual(f.normalizeWorkPolicy(oldDrama),newDrama);
+assert.deepEqual(f.normalizeWorkPolicy(f.presetPolicy('drama',13)),newDrama);
+for(const [preset,id] of Object.entries({drama:'dimibang',slice:'euljiro',cleanPen:'timetable',lyrical:'imkwontaek',rounded:'clova-minkyeong',sketch:'clova-wild'})){
+ const profile=f.presetPolicy(preset);
+ assert(profile.roles.impact.candidates.includes(id));
+ assert.deepEqual(f.normalizeWorkPolicy(f.presetPolicy(preset,13)),profile);
+}
+oldDrama.roles.impact.candidates.splice(0);
+assert.deepEqual(f.normalizeWorkPolicy(oldDrama).roles.impact,oldDrama.roles.impact);
+for(const [id,preset,expected] of [[winterOne,'slice','clova-galmaet'],[winterTwo,'drama','yisunshin'],[hoguk,'clean','shower'],[hogukBold,'clean','shower']]){
+ const profile=f.presetPolicy(preset);
+ const effect={...row('impact'),type:'effect'};
+ f.registerAdded([]);
+ f.configure({},profile);
+ effect.sourceTypography={version:1,key:f.sourceKey(effect),choice:id};
+ assert.equal(f.choice(effect,'Korean'),expected);
+ f.registerAdded([{id,name:'추가 글꼴',format:'ttf',weight:400}]);
+ f.configure({},profile);
+ effect.sourceTypography.key=f.sourceKey(effect);
+ assert.equal(f.choice(effect,'Korean'),id);
+ assert.equal(f.choice(effect,'Korean',true),'default');
+}
+f.registerAdded([]);
+
 const previousClean={version:5,preset:'clean',roles:{
  dialogue:{fallback:'chalk',bold:false,candidates:['sowooju','cleansans']},
  shout:{fallback:'sowooju',bold:true,candidates:['straighttitle','boardmarker']},
@@ -197,7 +227,7 @@ assert.equal(f.category({...verified,textVerification:{role:'LABEL'}}),'dialogue
 const oldGeneral={version:7,preset:'general',roles:{impact:{bold:false,fallback:'impact',candidates:['kimdaegeon','shower','euljiro','anjunggeun','nanum-brush','clova-tip']}}};
 const migrated=f.normalizeWorkPolicy(oldGeneral).roles.impact;
 assert.equal(migrated.fallback,'nanum-brush');
-assert.equal(migrated.candidates.at(-1),'clova-tip');
+assert.equal(migrated.candidates.filter(id=>!f.isAdded(id)).at(-1),'clova-tip');
 assert.equal(migrated.bold,false);
 oldGeneral.roles.impact.candidates=['shower'];
 assert.equal(f.normalizeWorkPolicy(oldGeneral).roles.impact.fallback,'impact');
@@ -233,5 +263,5 @@ for(const [preset,[fallback,...candidates]] of Object.entries(oldEffects)){
  }
  const custom=f.normalizeWorkPolicy({version:10,preset,roles:{impact:{fallback,candidates:[],bold:false}}}).roles.impact;
  assert.equal(custom.fallback,fallback);assert.equal(custom.candidates.length,0);
- assert(![defaults.fallback,...defaults.candidates].includes('euljiro'));
+ assert.notEqual(defaults.fallback,'euljiro');
 }

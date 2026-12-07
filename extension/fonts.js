@@ -150,7 +150,26 @@ const dialoguePalettes={
  rounded:{dialogue:['clova-bond','clova-hyonam'],narration:['clova-mago','clova-son']},
  sketch:{dialogue:['clova-dajin','clova-joy'],narration:['clova-hyeok','clova-anssang']}
 };
-const workPolicyVersion=12;
+// Optional choices stay in the saved profile; only installed faces are used.
+const optionalImpactPalettes={
+ general:[winterOne,hoguk,hogukBold],
+ drama:[hoguk,hogukBold,winterTwo],
+ slice:[winterOne],
+ clean:[hoguk,hogukBold],
+ cleanPen:[winterOne],
+ lyrical:[winterTwo],
+ rounded:[winterOne],
+ sketch:[winterTwo]
+};
+const reviewedImpactCandidates={
+ drama:'dimibang',
+ slice:'euljiro',
+ cleanPen:'timetable',
+ lyrical:'imkwontaek',
+ rounded:'clova-minkyeong',
+ sketch:'clova-wild'
+};
+const workPolicyVersion=14;
 const cleanPenAdditions={shout:'chalk',narration:'clova-steel',impact:'clova-sanghae'};
 // Each call gives settings and the editor independent, editable role rules.
 function roleRule(fallback,bold=false,candidates=[]){return {fallback,bold,candidates:[...candidates]};}
@@ -198,13 +217,17 @@ function presetPolicy(preset,version=workPolicyVersion,available=id=>Object.hasO
  if(preset==='cleanPen'&&version>=12){
   for(const [role,id] of Object.entries(cleanPenAdditions))profile.roles[role].candidates.push(id);
  }
+ if(version>=13)profile.roles.impact.candidates.push(...optionalImpactPalettes[preset]);
+ if(version>=14&&reviewedImpactCandidates[preset])profile.roles.impact.candidates.push(reviewedImpactCandidates[preset]);
  return profile;
 }
 function usesPreviousRoleDefault(input,role,rule,current){
  const {preset,version}=input,{fallback,candidates}=rule;
  if(!Array.isArray(candidates))return false;
- if(version===11&&preset==='cleanPen'&&Object.hasOwn(cleanPenAdditions,role)){
-  const old=presetPolicy(preset,11).roles[role];
+ const addsCleanPenCandidate=version===11&&preset==='cleanPen'&&Object.hasOwn(cleanPenAdditions,role);
+ const addsImpactCandidate=role==='impact'&&(version===11||version===12||(version===13&&Object.hasOwn(reviewedImpactCandidates,preset)));
+ if(addsCleanPenCandidate||addsImpactCandidate){
+  const old=presetPolicy(preset,version).roles[role];
   return old.fallback===fallback&&old.candidates.length===candidates.length&&old.candidates.every(id=>candidates.includes(id));
  }
  if((version??0)>=11)return false;
@@ -437,13 +460,13 @@ function sourceKey(r){
  }
  const rule=workPolicy?.[category(r)];
  if(rule)key.push(rule.fallback,rule.candidates);
- else if(category(r)==='impact')key.push(addedFonts.has(winterOne),addedFonts.has(winterTwo));
+ else if(category(r)==='impact')key.push([winterOne,winterTwo,hoguk,hogukBold].filter(id=>addedFonts.has(id)));
  return JSON.stringify(key);
 }
 function candidatesFor(r){
  const rule=workPolicy?.[category(r)];
  if(rule)return [rule.fallback==='default'?'dialogue':rule.fallback,...rule.candidates];
- if(r.type==='effect')return [defaultImpact,...originalWorkImpactCandidates,'clova-galmaet','clova-patriot','clova-tip','clova-somi','clova-wild','hallasan','yisunshin','pluspen','umbrella','myeongwon','tteoksang',...[winterOne,winterTwo].filter(id=>addedFonts.has(id)),'impact'];
+ if(r.type==='effect')return [defaultImpact,...originalWorkImpactCandidates,'clova-galmaet','clova-patriot','clova-tip','clova-somi','clova-wild','hallasan','yisunshin','pluspen','umbrella','myeongwon','tteoksang',...[winterOne,winterTwo,hoguk,hogukBold].filter(id=>addedFonts.has(id)),'impact'];
  return [...narrationCandidates,'nanum-pen','clova-willow','clova-letter'];
 }
 function sourceEligible(r){
