@@ -683,7 +683,7 @@
       ]
     }
   ],
-  "version": "0.7.3",
+  "version": "0.7.4",
   "artifacts": [
     {
       "id": "ort-linux-arm64",

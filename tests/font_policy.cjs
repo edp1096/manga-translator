@@ -148,6 +148,29 @@ for(const id of Object.keys(f.catalog))for(const weight of [400,700]){
 for(const id of ['yisunshin','sowooju','roundsmile','outing','dictation','straighttitle'])assert.notEqual(f.fileName(id,400),f.fileName(id,700));
 console.log('PASS four work sets, stable dialogue roles, actual face files and source checksums');
 
+for(const preset of ['clean2','clean3']){
+ assert(!Object.hasOwn(f.workPresets,preset));
+ const saved={preset,version:12,roles:{dialogue:{fallback:'roundsmile',candidates:[]}}};
+ assert.deepEqual(f.normalizeWorkPolicy(saved),f.presetPolicy('clean'));
+}
+
+const pen=f.presetPolicy('cleanPen');
+assert.equal(pen.roles.dialogue.fallback,'sussticks');
+assert.equal(pen.roles.narration.fallback,'clova-eagle');
+assert(!Object.hasOwn(f.workPresets,'cleanNarrow'));
+assert.deepEqual(f.normalizeWorkPolicy({preset:'cleanNarrow',version:11}),pen);
+const oldPen=f.presetPolicy('cleanPen',11);
+oldPen.roles.shout.candidates.reverse();
+assert.deepEqual(f.normalizeWorkPolicy(oldPen),pen);
+for(const [role,extra] of Object.entries({shout:'chalk',narration:'clova-steel',impact:'clova-sanghae'})){
+ assert(pen.roles[role].candidates.includes(extra));
+}
+oldPen.roles.impact.candidates.splice(0);
+assert.deepEqual(f.normalizeWorkPolicy(oldPen).roles.impact,oldPen.roles.impact);
+const editedPen=f.presetPolicy('cleanPen');
+editedPen.roles.shout.candidates.pop();
+assert.deepEqual(f.normalizeWorkPolicy(editedPen),editedPen);
+
 const previousClean={version:5,preset:'clean',roles:{
  dialogue:{fallback:'chalk',bold:false,candidates:['sowooju','cleansans']},
  shout:{fallback:'sowooju',bold:true,candidates:['straighttitle','boardmarker']},

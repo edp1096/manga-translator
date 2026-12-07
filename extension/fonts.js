@@ -135,6 +135,7 @@ const impactPalettes={
  general:['nanum-brush','clova-galmaet','shower','hallasan','tteoksang','clova-tip'],
  drama:['yisunshin','myeongwon','kimdaegeon','hallasan','clova-patriot','anjunggeun'],
  slice:['clova-galmaet','clova-free','clova-moon','pluspen','clova-tip'],
+ cleanPen:['clova-galmaet','pluspen','clova-patriot'],
  clean:['shower','clova-moon','pluspen','tteoksang','clova-sanghae'],
  lyrical:['myeongwon','kimdaegeon','nanum-brush','umbrella','clova-future'],
  rounded:['clova-free','clova-galmaet','clova-sanghae','pluspen','clova-tip'],
@@ -149,7 +150,8 @@ const dialoguePalettes={
  rounded:{dialogue:['clova-bond','clova-hyonam'],narration:['clova-mago','clova-son']},
  sketch:{dialogue:['clova-dajin','clova-joy'],narration:['clova-hyeok','clova-anssang']}
 };
-const workPolicyVersion=11;
+const workPolicyVersion=12;
+const cleanPenAdditions={shout:'chalk',narration:'clova-steel',impact:'clova-sanghae'};
 // Each call gives settings and the editor independent, editable role rules.
 function roleRule(fallback,bold=false,candidates=[]){return {fallback,bold,candidates:[...candidates]};}
 const workSets={
@@ -158,6 +160,8 @@ const workSets={
  slice:{label:'생활만화',dialogue:'reflective',narration:'heejoy',shout:'reflective',dialogueOptions:['yeonsung'],narrationOptions:['yeonsung','reflective','handwritten'],shoutOptions:['yeonsung'],impact:'euljiro',effects:['shower','impact']},
  clean:{label:'단정한 대사',dialogue:'chalk',shout:'ocarina',narration:'picturediary',impact:'shower',
   dialogueOptions:['cleansans','ocarina'],shoutOptions:['boardmarker','straighttitle'],narrationOptions:['freetime','dictation'],effects:['impact','kimdaegeon','anjunggeun']},
+ cleanPen:{label:'단정한 대사2',dialogue:'sussticks',shout:'bookmark',narration:'clova-eagle',
+  dialogueOptions:['clova-eagle','clova-hyonam'],shoutOptions:['ocarina','milkyway'],narrationOptions:['clova-global','clova-yui']},
  lyrical:{label:'서정적인 극화',dialogue:'serif',shout:'nature',shoutBold:false,narration:'nightsky',
   dialogueOptions:['narration'],shoutOptions:['certificate','boardmarker'],narrationOptions:['stone']},
  rounded:{label:'둥근 생활만화',dialogue:'roundsmile',shout:'roundsmile',narration:'milkyway',
@@ -175,7 +179,7 @@ function presetPolicy(preset,version=workPolicyVersion,available=id=>Object.hasO
   shout:roleRule(set.shout,set.shoutBold??true,set.shoutOptions),
   impact:roleRule(set.impact||defaultImpact,true,set.effects||['shower','kimdaegeon'])
  }};
- for(const [role,ids] of Object.entries(handwritingOptions[preset])){
+ for(const [role,ids] of Object.entries(handwritingOptions[preset]||{})){
   profile.roles[role].candidates.push(...ids.filter(available));
  }
  for(const {profiles} of letteringOptions){
@@ -189,14 +193,21 @@ function presetPolicy(preset,version=workPolicyVersion,available=id=>Object.hasO
  if(version>=11){
   const [fallback,...candidates]=impactPalettes[preset];
   profile.roles.impact=roleRule(fallback,true,candidates);
-  for(const [role,choices] of Object.entries(dialoguePalettes[preset]))profile.roles[role].candidates.push(...choices);
+  for(const [role,choices] of Object.entries(dialoguePalettes[preset]||{}))profile.roles[role].candidates.push(...choices);
+ }
+ if(preset==='cleanPen'&&version>=12){
+  for(const [role,id] of Object.entries(cleanPenAdditions))profile.roles[role].candidates.push(id);
  }
  return profile;
 }
 function usesPreviousRoleDefault(input,role,rule,current){
  const {preset,version}=input,{fallback,candidates}=rule;
  if(!Array.isArray(candidates))return false;
- if((version??0)>=workPolicyVersion)return false;
+ if(version===11&&preset==='cleanPen'&&Object.hasOwn(cleanPenAdditions,role)){
+  const old=presetPolicy(preset,11).roles[role];
+  return old.fallback===fallback&&old.candidates.length===candidates.length&&old.candidates.every(id=>candidates.includes(id));
+ }
+ if((version??0)>=11)return false;
  // The settings form used to save checkboxes in display order. Recognize both
  // serializations, including optional faces installed when the work was saved.
  current=presetPolicy(preset,10,id=>isAdded(id)?candidates.includes(id):Object.hasOwn(catalog,id)).roles[role];
@@ -249,6 +260,8 @@ function usesPreviousRoleDefault(input,role,rule,current){
   originalWorkImpactCandidates.every(id=>candidates.includes(id));
 }
 function normalizeWorkPolicy(input){
+ if(input?.preset==='cleanNarrow')return presetPolicy('cleanPen');
+ if(input?.preset==='clean2'||input?.preset==='clean3')return presetPolicy('clean');
  const defaults=presetPolicy(input?.preset);
  if(!defaults)return null;
  const valid=id=>Object.hasOwn(catalog,id)||isAdded(id);
