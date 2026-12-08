@@ -1701,7 +1701,7 @@ function paintExposure(ctx,result,mode){
   ctx.restore();
  }
 }
-async function render(canvas,result,original,cleaned,restored,coverMode='off'){
+async function render(canvas,result,original,cleaned,restored,coverMode='off',unavailable){
  result=prepare(result);
  if(globalThis.MangaFonts){await MangaFonts.ensure(result);result=MangaFonts.decorate(result);}
  if(globalThis.MangaRotation&&!result._rotationPrepared)result=MangaRotation.apply(result,textLayout,result._fontLight===true);
@@ -1710,24 +1710,71 @@ async function render(canvas,result,original,cleaned,restored,coverMode='off'){
  // backing stores off the inference GPU and avoid delayed texture reclamation.
  const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(await image(original),0,0);
  const protect=punctuationProtection(ctx,result);
- const clean=await image(cleaned);
+ const locallyUnavailable=(region,error)=>{
+  if(!unavailable)throw error;
+  unavailable.add(region.id);
+ };
  const restoring=result.regions.filter(region=>region.mode==='restore'&&!region.manualRestoration&&direct(region));
  if(restoring.length){
-  if(!restored)throw Error('복원 이미지가 아직 준비되지 않았습니다. 다시 적용하세요.');
-  const restoredImage=await image(restored);
-  if(restoredImage.width!==result.width||restoredImage.height!==result.height)throw Error('복원 이미지 크기가 다릅니다.');
-  for(const region of restoring){protect(!explicitTextEdit(region));const mask=region.restorationMask,alpha=restorationMaskCanvas(mask,result),[x0,y0,x1,y1]=mask.bounds;const patch=document.createElement('canvas');patch.width=x1-x0;patch.height=y1-y0;const surface=patch.getContext('2d',{willReadFrequently:true});try{surface.drawImage(restoredImage,x0,y0,patch.width,patch.height,0,0,patch.width,patch.height);surface.globalCompositeOperation='destination-in';surface.drawImage(alpha,0,0);ctx.drawImage(patch,x0,y0);}finally{patch.width=0;patch.height=0;}}
+  let restoredImage;
+  try{
+   if(!restored)throw Error('복원 이미지가 아직 준비되지 않았습니다. 다시 적용하세요.');
+   restoredImage=await image(restored);
+   if(restoredImage.width!==result.width||restoredImage.height!==result.height)throw Error('복원 이미지 크기가 다릅니다.');
+  }catch(error){
+   restoredImage=null;
+   for(const region of restoring)locallyUnavailable(region,error);
+  }
+  if(restoredImage)for(const region of restoring){
+   try{
+    const mask=region.restorationMask,alpha=restorationMaskCanvas(mask,result),[x0,y0,x1,y1]=mask.bounds;
+    const patch=document.createElement('canvas');patch.width=x1-x0;patch.height=y1-y0;
+    try{
+     const surface=patch.getContext('2d',{willReadFrequently:true});
+     surface.drawImage(restoredImage,x0,y0,patch.width,patch.height,0,0,patch.width,patch.height);
+     surface.globalCompositeOperation='destination-in';surface.drawImage(alpha,0,0);
+     protect(!explicitTextEdit(region));ctx.drawImage(patch,x0,y0);
+    }finally{patch.width=0;patch.height=0;}
+   }catch(error){locallyUnavailable(region,error);}
+  }
  }
- // Restore original per region when user chooses tooltip/original mode.
- for(const r of result.regions)if(r.mode==='replace'&&!r.manual&&direct(r)){
-   protect(!explicitTextEdit(r));
-   const [x1,y1,x2,y2]=r.bbox;const x=Math.max(0,x1-3),y=Math.max(0,y1-3),w=Math.min(result.width,x2+3)-x,h=Math.min(result.height,y2+3)-y;
+ const replacing=result.regions.filter(r=>r.mode==='replace'&&!r.manual&&direct(r));
+ if(replacing.length){
+  let clean;
+  try{
+   if(!cleaned)throw Error('글자를 지운 페이지 이미지를 불러올 수 없습니다.');
+   clean=await image(cleaned);
+   if(clean.width!==result.width||clean.height!==result.height)throw Error('글자를 지운 페이지의 크기가 다릅니다.');
+  }catch(error){
+   clean=null;
+   for(const region of replacing)locallyUnavailable(region,error);
+  }
+  if(clean)for(const region of replacing){
+   protect(!explicitTextEdit(region));
+   const [x1,y1,x2,y2]=region.bbox;
+   const x=Math.max(0,x1-3),y=Math.max(0,y1-3);
+   const w=Math.min(result.width,x2+3)-x,h=Math.min(result.height,y2+3)-y;
    ctx.drawImage(clean,x,y,w,h,x,y,w,h);
+  }
  }
- for(const region of result.regions)if(region.mode==='white'){protect(!explicitTextEdit(region));paintWhite(ctx,result,region);}
- for(const r of result.regions)if(r.mode==='restore'&&r.manualRestoration){protect(!explicitTextEdit(r));const ref=checkedManual(r.manualRestoration,result),patch=await manualImage(ref,result),b=ref.mask.bounds;if(patch.width!==b[2]-b[0]||patch.height!==b[3]-b[1])throw Error('수동 복원 이미지 크기가 다릅니다.');const layer=document.createElement('canvas');layer.width=patch.width;layer.height=patch.height;const c=layer.getContext('2d',{willReadFrequently:true});try{c.drawImage(patch,0,0);c.globalCompositeOperation='destination-in';c.drawImage(restorationMaskCanvas(ref.mask,result),0,0);ctx.drawImage(layer,b[0],b[1]);}finally{layer.width=0;layer.height=0;}}
+ for(const region of result.regions)if(region.mode==='white'){
+  try{protect(!explicitTextEdit(region));paintWhite(ctx,result,region);}
+  catch(error){locallyUnavailable(region,error);}
+ }
+ for(const region of result.regions)if(region.mode==='restore'&&region.manualRestoration){
+  try{
+   const ref=checkedManual(region.manualRestoration,result),patch=await manualImage(ref,result),bounds=ref.mask.bounds;
+   if(patch.width!==bounds[2]-bounds[0]||patch.height!==bounds[3]-bounds[1])throw Error('수동 복원 이미지 크기가 다릅니다.');
+   const layer=document.createElement('canvas');layer.width=patch.width;layer.height=patch.height;
+   try{
+    const surface=layer.getContext('2d');surface.drawImage(patch,0,0);
+    surface.globalCompositeOperation='destination-in';surface.drawImage(restorationMaskCanvas(ref.mask,result),0,0);
+    protect(!explicitTextEdit(region));ctx.drawImage(layer,bounds[0],bounds[1]);
+   }finally{layer.width=layer.height=0;}
+  }catch(error){locallyUnavailable(region,error);}
+ }
  const sample=document.createElement('canvas');sample.width=sample.height=16;const sampler=sample.getContext('2d',{willReadFrequently:true});sampler.imageSmoothingEnabled=false;
- const painted=result.regions.map(r=>{
+ const painted=result.regions.filter(r=>!unavailable?.has(r.id)).map(r=>{
   let samples;
   if(!result._fontLight&&!paintOverride(r)&&direct(r)){
    const b=r.box;sampler.clearRect(0,0,16,16);sampler.drawImage(canvas,b[0],b[1],b[2]-b[0],b[3]-b[1],0,0,16,16);const pixels=sampler.getImageData(0,0,16,16).data;samples=[];for(let i=0;i<pixels.length;i+=4)if(pixels[i+3])samples.push([pixels[i],pixels[i+1],pixels[i+2]]);

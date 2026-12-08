@@ -259,7 +259,7 @@ func (m *Manager) savedJobs(jobs []JobInfo, page, target string) ([]SavedJob, er
 			continue
 		}
 		p, _ := jobPath(m.root, j.ID)
-		if absent(filepath.Join(p, "original.png")) || absent(filepath.Join(p, "cleaned.png")) {
+		if absent(filepath.Join(p, "original.png")) {
 			continue
 		}
 		raw, e := readLibraryJSON(m.root, j.ID, "result.json")

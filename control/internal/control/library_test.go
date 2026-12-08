@@ -100,8 +100,15 @@ func TestLibraryRereading(t *testing.T) {
 	if get("/api/library/assets/"+good+"/request.json").Code != 404 {
 		t.Fatal("unexpected file exposed")
 	}
-	// Removing disk data must remove it from rereading, regardless of browser cache.
 	p, _ = jobPath(root, good)
+	if err := os.Remove(filepath.Join(p, "cleaned.png")); err != nil {
+		t.Fatal(err)
+	}
+	w = get("/api/library/restore?pageURL=" + url.QueryEscape(page) + "&target=Korean")
+	if json.Unmarshal(w.Body.Bytes(), &saved) != nil || len(saved) != 2 {
+		t.Fatalf("a missing clean image hid the saved page: %s", w.Body.String())
+	}
+	// Removing disk data must remove it from rereading, regardless of browser cache.
 	os.RemoveAll(p)
 	w = get("/api/library/restore?pageURL=" + url.QueryEscape(page) + "&target=Korean")
 	json.Unmarshal(w.Body.Bytes(), &saved)

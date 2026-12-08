@@ -56,8 +56,8 @@ function select(i){selected=Number.isInteger(i)&&i>=0&&i<result.regions.length?i
 async function changeDisplay(){
  const region=result?.regions[selected];if(!region||busy)return;
  const mode=$('mode').value;let scope=$('white-area').value,fallback=false;
- if(mode==='restore'){if(region.manualRestoration||(region.restorationMask&&restored)){region.mode='restore';region.displayOverride=true;await draw();}else beginManualMask();return;}
- if(mode!=='white'){region.displayOverride=true;region.whiteScope=scope;region.mode=mode;await draw();return;}
+ if(mode==='restore'){if(region.manualRestoration||(region.restorationMask&&restored)){delete region.automaticForced;region.mode='restore';region.displayOverride=true;await draw();}else beginManualMask();return;}
+ if(mode!=='white'){delete region.automaticForced;region.displayOverride=true;region.whiteScope=scope;region.mode=mode;await draw();return;}
  busy=true;select(selected);tell('흰 배경을 준비하는 중…');
  try{
   let background={kind:'box'};
@@ -72,7 +72,7 @@ async function changeDisplay(){
    if(region.type==='text'){background=await MangaRender.sourceWhiteBackground(result,region,await bubbleGeometry,original);if(!background)throw error;region.box=background.box;region.layoutOverride=true;delete region.automaticForced;}
    else if(region.type==='effect'){background={kind:'box'};scope='box';fallback=true;$('white-area').value='box';}else throw error;
   }}
-  region.displayOverride=true;region.whiteBackground=background;region.whiteScope=scope;region.mode='white';showOriginal=false;$('toggle').textContent='원본 보기';
+  delete region.automaticForced;region.displayOverride=true;region.whiteBackground=background;region.whiteScope=scope;region.mode='white';showOriginal=false;$('toggle').textContent='원본 보기';
   await draw();tell(background.kind==='source-ink'?'말풍선 테두리를 보존하고 원문 획 주변만 흰색으로 교정했습니다.':fallback?'안전한 말풍선 경계가 없어 글상자 흰 배경으로 전환했습니다. 주변 대사를 보호한 미리보기를 확인하세요.':scope==='bubble'?'말풍선 내부를 흰색으로 표시합니다. 미리보기를 확인하고 페이지에 적용하세요.':'원문과 번역 글상자 범위를 흰색으로 표시합니다.');
  }catch(error){tell(/서버 409:/.test(error.message)?'번역 작업이 끝난 뒤 흰 배경 번역을 다시 선택하세요.':/서버 404:/.test(error.message)?'말풍선 경계를 불러오지 못했습니다. 관리 앱을 최신 버전으로 실행하고 기존 결과가 남아 있는지 확인하세요.':error.message);}
  finally{busy=false;select(selected);}
@@ -119,18 +119,18 @@ function handles(){
   };$('handles').append(node);
  });
 }
-$('rotation').onchange=()=>{const r=result?.regions[selected],angle=Number($('rotation').value);if(!r||busy||!Number.isFinite(angle))return;const value=MangaRotation.normalize(angle);r.rotation=value;r.layoutOverride=true;r.displayOverride=true;draw();};
+$('rotation').onchange=()=>{const r=result?.regions[selected],angle=Number($('rotation').value);if(!r||busy||!Number.isFinite(angle))return;const value=MangaRotation.normalize(angle);delete r.automaticForced;r.rotation=value;r.layoutOverride=true;r.displayOverride=true;draw();};
 $('rotation-auto').onclick=()=>{const r=result?.regions[selected];if(!r||busy)return;delete r.rotation;draw();};
-for(const [id,prop]of [['source','text'],['translation','translation'],['font','fontSize']])$(id).oninput=()=>{if(!result?.regions[selected])return;if(id==='font')result.regions[selected].layoutOverride=true;result.regions[selected][prop]=id==='font'?Math.max(8,Math.min(200,Number($(id).value)||24)):$(id).value;draw();};
+for(const [id,prop]of [['source','text'],['translation','translation'],['font','fontSize']])$(id).oninput=()=>{if(!result?.regions[selected])return;if(id==='font'){delete result.regions[selected].automaticForced;result.regions[selected].layoutOverride=true;}result.regions[selected][prop]=id==='font'?Math.max(8,Math.min(200,Number($(id).value)||24)):$(id).value;draw();};
 $('font-family').onchange=()=>{if(busy||maskDrawing())return;const choice=$('font-family').value;if(choice!=='auto'&&choice!=='default'&&!Object.hasOwn(MangaFonts.catalog,choice))return;for(const r of selectedRegions())if(choice==='auto')delete r.fontChoice;else r.fontChoice=choice;draw();};
 $('mode').onchange=changeDisplay;
 $('white-area').onchange=changeDisplay;
 $('regions').onchange=()=>{selectedIds.clear();select(Number($('regions').value));};
 $('select-all').onclick=()=>{if(busy||maskDrawing())return;for(const r of result.regions)selectedIds.add(r.id);select(selected>=0?selected:0);};
 $('select-single').onclick=()=>{selectedIds.clear();select(selected);};
-$('reset').onclick=()=>{if(result.regions[selected]){result.regions[selected].layoutOverride=true;result.regions[selected].box=[...result.regions[selected].bbox];draw();}};
+$('reset').onclick=()=>{if(result.regions[selected]){delete result.regions[selected].automaticForced;result.regions[selected].layoutOverride=true;result.regions[selected].box=[...result.regions[selected].bbox];draw();}};
 $('toggle').onclick=()=>{showOriginal=!showOriginal;$('toggle').textContent=showOriginal?'번역 보기':'원본 보기';draw();};
-$('apply').onclick=async()=>{if(busy)return;busy=true;select(selected);tell('페이지에 적용하는 중…');try{const applied=await rpc({type:'apply',id:job,result:MangaRender.editedBase(result,baseResult),previewResult:result});if(applied?.result){forceTooltipRestoration=applied.forceTooltipRestoration===true;lightweightDisplay=applied.lightweightDisplay===true;result=MangaRender.prepare(applied.result);baseResult=applied.baseResult;displayGeometry=applied.geometry;displayMode=applied.displayMode;outsideTextMode=applied.outsideTextMode;const priorAsset=restoration?.asset;restoration=applied.restoration;if(restoration?.version===1&&(!restored||priorAsset!==restoration.asset))restored=await rpc({type:'asset',id:job,name:restoration.asset||'restored-v1.png'});refreshRegions();await draw();}tell('원본 페이지에 적용했습니다.');}catch(e){tell(e.message);}finally{busy=false;select(selected);}};
+$('apply').onclick=async()=>{if(busy)return;busy=true;select(selected);tell('페이지에 적용하는 중…');try{const applied=await rpc({type:'apply',id:job,result:MangaRender.editedBase(result,baseResult)});if(applied?.result){forceTooltipRestoration=applied.forceTooltipRestoration===true;lightweightDisplay=applied.lightweightDisplay===true;result=MangaRender.prepare(applied.result);baseResult=applied.baseResult;displayGeometry=applied.geometry;displayMode=applied.displayMode;outsideTextMode=applied.outsideTextMode;const priorAsset=restoration?.asset;restoration=applied.restoration;if(restoration?.version===1&&(!restored||priorAsset!==restoration.asset))restored=await rpc({type:'asset',id:job,name:restoration.asset||'restored-v1.png'});refreshRegions();await draw();}tell('원본 페이지에 적용했습니다.');}catch(e){tell(e.message);}finally{busy=false;select(selected);}};
 function download(url,name){const a=document.createElement('a');a.href=url;a.download=name;a.click();}
 $('png').onclick=async()=>{try{const c=document.createElement('canvas');await MangaRender.render(c,result,original,cleaned,restored,coverMode);download(c.toDataURL('image/png'),`translated-${job}.png`);}catch(e){tell(e.message);}};
 $('project').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));download(url,`translation-${job}.json`);setTimeout(()=>URL.revokeObjectURL(url),10000);};

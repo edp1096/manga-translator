@@ -175,6 +175,36 @@ const editedPen=f.presetPolicy('cleanPen');
 editedPen.roles.shout.candidates.pop();
 assert.deepEqual(f.normalizeWorkPolicy(editedPen),editedPen);
 
+const brush=f.presetPolicy('cleanBrush');
+assert.equal(f.workPresets.cleanBrush,'단정한 대사3');
+for(const [role,fallback,bold,candidates] of [
+ ['dialogue','dictation',false,['chosun','clova-steel','narration']],
+ ['narration','dimibang',false,['clova-yedang','clova-garden','certificate','clova-manager']],
+ ['shout','yisunshin',true,['chosun','clova-grandpa','myeongwon','clova-somi','hallasan']],
+ ['impact','kimdaegeon',true,['imkwontaek','clova-patriot',winterTwo,'clova-galmaet']]
+]){
+ const rule=brush.roles[role];
+ assert.equal(rule.fallback,fallback);
+ assert.equal(rule.bold,bold);
+ assert.deepEqual(Array.from(rule.candidates),candidates);
+}
+assert.deepEqual(f.normalizeWorkPolicy(brush),brush);
+const priorBrush=f.presetPolicy('cleanBrush',14);
+priorBrush.roles.dialogue.candidates.reverse();
+assert.deepEqual(f.normalizeWorkPolicy(priorBrush),brush);
+const refinedBrush=f.presetPolicy('cleanBrush',15);
+assert.deepEqual(f.normalizeWorkPolicy(refinedBrush),brush);
+refinedBrush.roles.impact.candidates.splice(0);
+assert.deepEqual(f.normalizeWorkPolicy(refinedBrush).roles.impact,refinedBrush.roles.impact);
+priorBrush.roles.narration.candidates.splice(0);
+priorBrush.roles.shout.bold=false;
+const updatedBrush=f.normalizeWorkPolicy(priorBrush);
+assert.deepEqual(updatedBrush.roles.narration,priorBrush.roles.narration);
+assert.equal(updatedBrush.roles.shout.bold,false);
+assert(updatedBrush.roles.shout.candidates.includes('myeongwon'));
+assert.deepEqual(f.normalizeWorkPolicy({preset:'clean3',version:12}),f.presetPolicy('clean'));
+assert.deepEqual(f.normalizeWorkPolicy({preset:'cleanNarrow',version:11}),pen);
+
 const oldDrama=f.presetPolicy('drama',12);
 const newDrama=f.presetPolicy('drama');
 assert.deepEqual(f.normalizeWorkPolicy(oldDrama),newDrama);

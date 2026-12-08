@@ -584,7 +584,8 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         if(!Number.isInteger(saved.tabId)||!saved.key)throw Error('원본 만화 탭에서 편집을 다시 열어주세요.');
         let applied;try{applied=await chrome.tabs.sendMessage(saved.tabId,{type:'applyEdited',id:msg.id,key:saved.key,result:msg.result});}catch{throw Error('원본 만화 탭에 연결하지 못했습니다. 편집 내용은 현재 창에 남아 있습니다. 원본 탭을 확인하세요.');}
         if(applied?.error)throw Error(applied.error);
-        return applied?.result?applied:{result:msg.previewResult||msg.result,baseResult:msg.result};
+        if(!applied?.result||!applied.baseResult)throw Error('원본 페이지에서 편집 저장을 확인하지 못했습니다. 원본 탭을 확인하세요.');
+        return applied;
       }
     }
     throw Error('Unknown request');

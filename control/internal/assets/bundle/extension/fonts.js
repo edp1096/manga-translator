@@ -136,6 +136,7 @@ const impactPalettes={
  drama:['yisunshin','myeongwon','kimdaegeon','hallasan','clova-patriot','anjunggeun'],
  slice:['clova-galmaet','clova-free','clova-moon','pluspen','clova-tip'],
  cleanPen:['clova-galmaet','pluspen','clova-patriot'],
+ cleanBrush:['kimdaegeon','imkwontaek','clova-patriot'],
  clean:['shower','clova-moon','pluspen','tteoksang','clova-sanghae'],
  lyrical:['myeongwon','kimdaegeon','nanum-brush','umbrella','clova-future'],
  rounded:['clova-free','clova-galmaet','clova-sanghae','pluspen','clova-tip'],
@@ -157,6 +158,7 @@ const optionalImpactPalettes={
  slice:[winterOne],
  clean:[hoguk,hogukBold],
  cleanPen:[winterOne],
+ cleanBrush:[winterTwo],
  lyrical:[winterTwo],
  rounded:[winterOne],
  sketch:[winterTwo]
@@ -169,7 +171,13 @@ const reviewedImpactCandidates={
  rounded:'clova-minkyeong',
  sketch:'clova-wild'
 };
-const workPolicyVersion=14;
+const workPolicyVersion=16;
+const cleanBrushNewCandidates={shout:['clova-somi','hallasan'],impact:['clova-galmaet']};
+const earlierCleanBrushRoles={
+ dialogue:{fallback:'myeongwon',bold:false,candidates:['chosun','yisunshin']},
+ narration:{fallback:'dimibang',bold:false,candidates:['clova-yedang','clova-garden']},
+ shout:{fallback:'yisunshin',bold:true,candidates:['chosun','clova-grandpa']}
+};
 const cleanPenAdditions={shout:'chalk',narration:'clova-steel',impact:'clova-sanghae'};
 // Each call gives settings and the editor independent, editable role rules.
 function roleRule(fallback,bold=false,candidates=[]){return {fallback,bold,candidates:[...candidates]};}
@@ -181,6 +189,10 @@ const workSets={
   dialogueOptions:['cleansans','ocarina'],shoutOptions:['boardmarker','straighttitle'],narrationOptions:['freetime','dictation'],effects:['impact','kimdaegeon','anjunggeun']},
  cleanPen:{label:'단정한 대사2',dialogue:'sussticks',shout:'bookmark',narration:'clova-eagle',
   dialogueOptions:['clova-eagle','clova-hyonam'],shoutOptions:['ocarina','milkyway'],narrationOptions:['clova-global','clova-yui']},
+ cleanBrush:{label:'단정한 대사3',dialogue:'dictation',shout:'yisunshin',narration:'dimibang',impact:'kimdaegeon',
+  dialogueOptions:['chosun','clova-steel','narration'],shoutOptions:['chosun','clova-grandpa','myeongwon'],
+  narrationOptions:['clova-yedang','clova-garden','certificate','clova-manager'],
+  effects:['imkwontaek','clova-patriot']},
  lyrical:{label:'서정적인 극화',dialogue:'serif',shout:'nature',shoutBold:false,narration:'nightsky',
   dialogueOptions:['narration'],shoutOptions:['certificate','boardmarker'],narrationOptions:['stone']},
  rounded:{label:'둥근 생활만화',dialogue:'roundsmile',shout:'roundsmile',narration:'milkyway',
@@ -219,6 +231,14 @@ function presetPolicy(preset,version=workPolicyVersion,available=id=>Object.hasO
  }
  if(version>=13)profile.roles.impact.candidates.push(...optionalImpactPalettes[preset]);
  if(version>=14&&reviewedImpactCandidates[preset])profile.roles.impact.candidates.push(reviewedImpactCandidates[preset]);
+ if(preset==='cleanBrush'){
+  if(version<15){
+   for(const [role,rule] of Object.entries(earlierCleanBrushRoles))profile.roles[role]=roleRule(rule.fallback,rule.bold,rule.candidates);
+  }
+  if(version>=16){
+   for(const [role,ids] of Object.entries(cleanBrushNewCandidates))profile.roles[role].candidates.push(...ids);
+  }
+ }
  return profile;
 }
 function usesPreviousRoleDefault(input,role,rule,current){
@@ -226,7 +246,11 @@ function usesPreviousRoleDefault(input,role,rule,current){
  if(!Array.isArray(candidates))return false;
  const addsCleanPenCandidate=version===11&&preset==='cleanPen'&&Object.hasOwn(cleanPenAdditions,role);
  const addsImpactCandidate=role==='impact'&&(version===11||version===12||(version===13&&Object.hasOwn(reviewedImpactCandidates,preset)));
- if(addsCleanPenCandidate||addsImpactCandidate){
+ const updatesCleanBrush=preset==='cleanBrush'&&(
+  version===14&&Object.hasOwn(earlierCleanBrushRoles,role)||
+  (version===14||version===15)&&Object.hasOwn(cleanBrushNewCandidates,role)
+ );
+ if(addsCleanPenCandidate||addsImpactCandidate||updatesCleanBrush){
   const old=presetPolicy(preset,version).roles[role];
   return old.fallback===fallback&&old.candidates.length===candidates.length&&old.candidates.every(id=>candidates.includes(id));
  }
