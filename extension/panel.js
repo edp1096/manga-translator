@@ -7,6 +7,7 @@ const helpTopics={
  status:['진행 상태',[]],
  force:['대사·독백 툴팁 복원',['효과음을 제외한 대사·독백 툴팁에 원문 영역 제거와 배경 복원을 추가로 시도합니다. 말풍선 안팎 모두 포함합니다.','그림이 손상될 수 있습니다. 실패하거나 글자가 들어가지 않는 영역은 툴팁으로 유지합니다. 끄면 기존 표시로 돌아갑니다. 경량 처리에서는 실행하지 않습니다.']],
  lightweight:['경량 처리',['표시용 추가 말풍선 분석·흰 배경·이미지 복원·정밀 배치와 작품별 글꼴 분석을 생략합니다. OCR·중복 제거·툴팁 겹침 방지와 개별 편집은 유지합니다.','선택해 둔 표시 방식은 보존됩니다. 끄면 재번역 없이 해당 방식을 다시 적용합니다. 이미 실행 중인 서버 요청은 완료될 때까지 시간이 필요할 수 있습니다.']],
+ sound:['효과음 이미지 복원',['대사·독백이 이미지 복원으로 설정되어 있고 효과음 글자 분리 모델이 설치되어 있으면 효과음도 자동으로 복원합니다. 끄면 효과음 원본과 번역 툴팁이 표시됩니다.','재번역 없이 전환하며, 대사·독백과 직접 편집한 효과음은 유지됩니다.']],
  reader:['패널 사용',[
   '뒤쪽 이미지가 목록에 없으면 새로고침을 누르세요. 스크롤하거나 지원 뷰어의 페이지를 넘겨 본문을 불러옵니다.',
   '새로고침이나 번역이 끝나도 시작 위치로 돌아가지 않습니다. 토나리노 영점프처럼 화면을 읽는 뷰어는 만화 탭을 활성 상태로 유지하세요.',
@@ -21,8 +22,8 @@ const helpTopics={
   '선택 여부와 관계없이 모든 번역 페이지에 적용하고, 다음 번역에도 선택을 유지합니다. 개별 편집은 유지합니다.',
   '재번역 없이 표시만 바뀝니다. 경계가 확인되지 않은 페이지는 처음 적용할 때 분석 시간이 필요할 수 있습니다.']],
  outside:['대사·독백 표시',[
-  '말풍선 밖 대사·독백을 툴팁, 흰 배경, 이미지 복원 중에서 선택합니다. 이미지 복원은 말풍선 안에서 툴팁으로 남은 대사에도 적용합니다. 관리 앱에서 효과음 글자 분리 모델을 설치하면 일본어 효과음도 한국어로 복원합니다. 툴팁을 고르면 복원한 부분이 원문으로 돌아갑니다.',
-  '이미 직접 표시된 대사, 효과음으로 검출된 영역과 개별 편집은 변경하지 않습니다. 주변 글자를 가리거나 번역문이 들어가지 않는 영역은 툴팁으로 유지합니다.',
+  '말풍선 밖 대사·독백을 툴팁, 흰 배경, 이미지 복원 중에서 선택합니다. 이미지 복원은 말풍선 안에서 툴팁으로 남은 대사에도 적용합니다. 효과음은 효과음 이미지 복원 옵션으로 제어합니다. 툴팁을 고르면 복원한 부분이 원문으로 돌아갑니다.',
+  '이미 직접 표시된 대사와 개별 편집은 유지됩니다. 주변 글자를 가리거나 번역문이 들어가지 않는 영역은 툴팁으로 유지합니다.',
   '흰 배경은 그림을 가립니다. 이미지 복원은 원문을 지우고 가려진 그림을 추정하므로 선이나 무늬가 달라질 수 있습니다. 처음에는 복원 시간이 필요하고, 이후에는 재번역 없이 전환됩니다.']]
 };
 const follow=$('follow-page');
@@ -166,6 +167,7 @@ function selectionState(){
  $('cover-mode').disabled=saving||changingDisplay||running;
  $('cover-scan').disabled=saving||changingDisplay||running||displayBusy||!['chest','body'].includes($('cover-mode').value);
  $('force-tooltip-restoration').disabled=saving||changingDisplay||$('lightweight-display').checked;
+ $('sound-effect-restoration').disabled=saving||changingDisplay||$('lightweight-display').checked;
  $('lightweight-display').disabled=saving||changingDisplay;$('display-mode').disabled=saving||changingDisplay||$('lightweight-display').checked;$('outside-text-mode').disabled=saving||changingDisplay||$('lightweight-display').checked;$('display-retry').disabled=saving||changingDisplay||running||displayBusy;
  if($('name-scope'))$('name-scope').disabled=running||saving||displayBusy||!nameScopeReady||changingNameScope;
  if($('names-correct'))$('names-correct').disabled=running||saving||displayBusy||!nameScopeReady||changingNameScope||!nameWork?.entries?.some(entry=>entry.kind!=='honorific');
@@ -180,7 +182,7 @@ function display(s){
  namesSummary.textContent='명칭 도구'+(s.nameBusy?' · 적용 중':'');namesSummary.title=s.nameMessage||'';
  running=!!s.running||!!s.editing;
  displayBusy=!!s.displayBusy;
- if(!changingDisplay){$('cover-mode').value=s.coverMode||'off';$('force-tooltip-restoration').checked=!!s.forceTooltipRestoration;$('lightweight-display').checked=!!s.lightweightDisplay;$('display-mode').value=s.displayMode||'auto';$('outside-text-mode').value=s.outsideTextMode||'tooltip';}
+ if(!changingDisplay){$('cover-mode').value=s.coverMode||'off';$('force-tooltip-restoration').checked=!!s.forceTooltipRestoration;$('sound-effect-restoration').checked=s.soundEffectRestoration!==false;$('lightweight-display').checked=!!s.lightweightDisplay;$('display-mode').value=s.displayMode||'auto';$('outside-text-mode').value=s.outsideTextMode||'tooltip';}
  $('display-status').textContent=s.displayMessage||'';$('display-status').hidden=!s.displayMessage||!s.displayBusy&&!s.displayPaused&&!s.forceFailures;$('display-retry').hidden=!s.displayPaused&&!s.forceFailures;
  if(s.pageURL){loadSaveOptions(s.pageIdentity||s.pageURL);pageURL=s.pageURL;$('page').textContent=new URL(pageURL).hostname;}
  if($('name-status')){
@@ -255,6 +257,12 @@ $('cover-mode').onchange=async()=>{changingDisplay=true;try{await control('cover
 $('cover-scan').onclick=()=>control('coverScan');
 $('display-mode').onchange=async()=>{const mode=$('display-mode').value;changingDisplay=true;selectionState();try{await control('displayMode',{mode});}finally{changingDisplay=false;await control('status');}};
 $('outside-text-mode').onchange=async()=>{const mode=$('outside-text-mode').value;changingDisplay=true;selectionState();try{await control('outsideTextMode',{mode});}finally{changingDisplay=false;await control('status');}};
+$('sound-effect-restoration').onchange=async()=>{
+ const enabled=$('sound-effect-restoration').checked;
+ changingDisplay=true;selectionState();
+ try{await control('soundEffectRestoration',{enabled});}
+ finally{changingDisplay=false;await control('status');}
+};
 $('display-retry').onclick=()=>control('displayRetry');
 if($('work-fonts'))$('work-fonts').onclick=()=>rpc({type:'openWorkFonts',tabId}).catch(error=>{noticeUntil=Date.now()+6000;$('status').textContent=error.message;});
 if($('names-settings'))$('names-settings').onclick=()=>rpc({type:'openNames',tabId}).catch(error=>{$('name-status').textContent=error.message;$('name-status').hidden=false;});

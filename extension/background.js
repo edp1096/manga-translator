@@ -1,4 +1,4 @@
-const defaults = {server:'http://127.0.0.1:8793',token:'',managementServer:'',target:'Korean',selector:'',captureFallback:true,displayMode:'auto',outsideTextMode:'tooltip',lightweightDisplay:false,forceTooltipRestoration:false,nameCorrectionScope:'chapter',fontPolicy:{}};
+const defaults = {server:'http://127.0.0.1:8793',token:'',managementServer:'',target:'Korean',selector:'',captureFallback:true,displayMode:'auto',outsideTextMode:'tooltip',lightweightDisplay:false,forceTooltipRestoration:false,soundEffectRestoration:true,nameCorrectionScope:'chapter',fontPolicy:{}};
 importScripts('server-addresses.js','fonts.js','panel_scope.js','readers.js','names.js','glossary-search.js','work-font-settings.js','job_cache.js','library.js','editor-session.js');
 async function settings(){return {...defaults,...await chrome.storage.local.get(Object.keys(defaults))};}
 async function api(path, options={}) {
@@ -456,6 +456,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       }
       case 'nameReading':return (await api(`/api/jobs/${msg.id}/names/reading`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({region:msg.region,preview:!!msg.preview}),timeout:120000})).json();
       case 'forceTooltipRestoration':{const enabled=msg.enabled===true;await chrome.storage.local.set({forceTooltipRestoration:enabled});return enabled;}
+      case 'soundEffectRestoration':{const enabled=msg.enabled===true;await chrome.storage.local.set({soundEffectRestoration:enabled});return enabled;}
       case 'lightweightDisplay':{const enabled=msg.enabled===true;await chrome.storage.local.set({lightweightDisplay:enabled});return enabled;}
       case 'outsideTextMode':{const mode=['white','restore'].includes(msg.mode)?msg.mode:'tooltip';await chrome.storage.local.set({outsideTextMode:mode});return mode;}
       case 'displayMode':{

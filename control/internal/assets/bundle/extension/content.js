@@ -19,7 +19,7 @@ function setCover(mode){
  for(const e of entries)if(hasPageImages(e)&&e.result&&(MangaRender.exposureBoxes(e.result,previous).length||MangaRender.exposureBoxes(e.result,mode).length))overlay(e).catch(error=>status(error.message));
 }
 chrome.storage?.onChanged?.addListener((changes,area)=>{const change=changes[coverKey(pageIdentity())];if(area==='local'&&change)setCover(change.newValue);});
-let forceTooltipRestoration=false;
+let forceTooltipRestoration=false,soundEffectRestoration=true;
 let lightweightDisplay=false,displayMode='auto',outsideTextMode='tooltip',displayRevision=0,displayBusy=false,displayMessage='',displayPaused=false,displayTask=null,displayTimer=0,exporting=false,pendingDisplayMode;
 let nameMessage='',nameBusy=false;
 const hasPageImages=entry=>!!entry.original&&entry.cleaned!==undefined;
@@ -32,22 +32,22 @@ function matchesSavedMask(restoration,row){
 function presentation(entry){
  const mode=lightweightDisplay?'auto':displayMode,outside=lightweightDisplay?'tooltip':outsideTextMode;
  const restoration=entry.restored?entry.restoration:undefined;
- if(entry.presentationForce!==forceTooltipRestoration||entry.presentationLight!==lightweightDisplay||entry.presentationFontRevision!==(globalThis.MangaFonts?.revision||0)||entry.presentationBase!==entry.result||entry.presentationGeometry!==entry.bubbles||entry.presentationMode!==mode||entry.presentationOutsideMode!==outside||entry.presentationRestoration!==restoration||entry.presentationEditing!==entry.applyingEdit){
+ if(entry.presentationForce!==forceTooltipRestoration||entry.presentationLight!==lightweightDisplay||entry.presentationSound!==soundEffectRestoration||entry.presentationFontRevision!==(globalThis.MangaFonts?.revision||0)||entry.presentationBase!==entry.result||entry.presentationGeometry!==entry.bubbles||entry.presentationMode!==mode||entry.presentationOutsideMode!==outside||entry.presentationRestoration!==restoration||entry.presentationEditing!==entry.applyingEdit){
   const base=entry.result;
   const visible=entry.savedRestorationChecked&&!entry.applyingEdit?{...base,regions:base.regions.map(row=>
    hasSavedSharedRestoration(row)&&!matchesSavedMask(restoration,row)?{...row,mode:'tooltip'}:row)}:base;
-  entry.presentation=MangaRender.presentation(visible,mode,entry.bubbles,outside,restoration,lightweightDisplay,forceTooltipRestoration);entry.presentationForce=forceTooltipRestoration;entry.presentationLight=lightweightDisplay;entry.presentationFontRevision=globalThis.MangaFonts?.revision||0;entry.presentationRestoration=restoration;
+  entry.presentation=MangaRender.presentation(visible,mode,entry.bubbles,outside,restoration,lightweightDisplay,forceTooltipRestoration,soundEffectRestoration);entry.presentationSound=soundEffectRestoration;entry.presentationForce=forceTooltipRestoration;entry.presentationLight=lightweightDisplay;entry.presentationFontRevision=globalThis.MangaFonts?.revision||0;entry.presentationRestoration=restoration;
   entry.presentationEditing=entry.applyingEdit;entry.presentationBase=entry.result;entry.presentationGeometry=entry.bubbles;entry.presentationMode=mode;entry.presentationOutsideMode=outside;
  }
  return entry.presentation;
 }
 function setDisplayMode(mode,retry=false){setDisplayModes(mode,outsideTextMode,retry);}
-function setDisplayModes(mode,outside,retry=false,light=lightweightDisplay,force=forceTooltipRestoration){
- light=light===true;force=force===true;
+function setDisplayModes(mode,outside,retry=false,light=lightweightDisplay,force=forceTooltipRestoration,sounds=soundEffectRestoration){
+ light=light===true;force=force===true;sounds=sounds!==false;
  mode=mode==='white'?'white':'auto';outside=['white','restore'].includes(outside)?outside:'tooltip';
- if(exporting){pendingDisplayMode={mode,outside,light,force};return;}
- if(mode===displayMode&&outside===outsideTextMode&&light===lightweightDisplay&&force===forceTooltipRestoration&&!retry)return;
- forceTooltipRestoration=force;displayMode=mode;outsideTextMode=outside;lightweightDisplay=light;displayRevision++;displayPaused=false;displayMessage='';clearTimeout(displayTimer);
+ if(exporting){pendingDisplayMode={mode,outside,light,force,sounds};return;}
+ if(mode===displayMode&&outside===outsideTextMode&&light===lightweightDisplay&&force===forceTooltipRestoration&&sounds===soundEffectRestoration&&!retry)return;
+ forceTooltipRestoration=force;soundEffectRestoration=sounds;displayMode=mode;outsideTextMode=outside;lightweightDisplay=light;displayRevision++;displayPaused=false;displayMessage='';clearTimeout(displayTimer);
  const paused=globalThis.__mangaPausedBatch;
  if(!running&&paused?.phase==='display'&&(retry||paused.reason==='display-error')){run(paused.keys).catch(error=>status(error.message));return;}
  if(!running&&paused?.phase==='display')displayPaused=true;
@@ -56,7 +56,7 @@ function setDisplayModes(mode,outside,retry=false,light=lightweightDisplay,force
 }
 const needsDisplay=entry=>!entry.applyingEdit&&entry.result&&hasPageImages(entry)&&!entry.restoring&&!entry.cachedRestore&&!entry.pendingJob&&(entry.displayRevision!==displayRevision||entry.displayResult!==entry.result||!lightweightDisplay&&displayMode==='white'&&entry.whiteRevision!==displayRevision);
 const needsGeometry=result=>!lightweightDisplay&&(displayMode==='white'&&result.regions.some(MangaRender.whiteCandidate)||result.regions.some(MangaRender.outsideCandidate));
-const needsSound=result=>outsideTextMode==='restore'&&result.target==='Korean'&&result.regions.some(MangaRender.soundCandidate);
+const needsSound=result=>soundEffectRestoration&&outsideTextMode==='restore'&&result.target==='Korean'&&result.regions.some(MangaRender.soundCandidate);
 const needsDialogueRestoration=entry=>outsideTextMode==='restore'&&entry.result.regions.some(MangaRender.outsideCandidate)||entry.result.regions.some(r=>MangaRender.bubbleRestorationCandidate(r,entry.result,entry.bubbles));
 const restorationReady=entry=>{
  if(lightweightDisplay)return true;
@@ -88,14 +88,14 @@ async function applyEntryDisplay(entry,active=()=>true,progress=()=>{}){
  }
  if(!current())return false;
  if(displayMode==='white'&&!lightweightDisplay){
-  const shown=MangaRender.presentation(result,displayMode,entry.bubbles,outsideTextMode,entry.restoration,false),whites={...(result.sourceWhites||{})};
+  const shown=MangaRender.presentation(result,displayMode,entry.bubbles,outsideTextMode,entry.restoration,false,false,soundEffectRestoration),whites={...(result.sourceWhites||{})};
   for(const r of shown.regions){if(!MangaRender.forceCandidate(r))continue;await sleep(0);if(!current())return false;
    const background=await MangaRender.sourceWhiteBackground(shown,r,entry.bubbles,entry.original);if(!current())return false;if(background)whites[r.id]=background;
   }
   result.sourceWhites=whites;entry.whiteRevision=revision;entry.presentationBase=null;remember(entry);
  }
  if(forceTooltipRestoration&&!lightweightDisplay){
-  const shown=MangaRender.presentation(result,displayMode,entry.bubbles,outsideTextMode,entry.restoration,false);
+  const shown=MangaRender.presentation(result,displayMode,entry.bubbles,outsideTextMode,entry.restoration,false,false,soundEffectRestoration);
   const forced=await MangaRender.forceRestore(shown,job,rpc,current,()=>stage('대사·독백 툴팁 복원'),entry.bubbles);if(!current()||!forced)return false;
   result.forcedRestorations=forced.saved;entry.forceFailed=forced.failed;entry.forceRevision=revision;entry.forceResult=result;entry.presentationBase=null;remember(entry);
  }
@@ -143,7 +143,7 @@ async function refreshFontPreferences(){
  const page=pageIdentity(),preferences=await rpc({type:'settings'});
  if(pageIdentity()===page&&applyFontPreferences(preferences))setDisplayMode(displayMode,true);
 }
-chrome.storage?.onChanged?.addListener((changes,area)=>{if(area!=='local')return;if(changes.fontPolicy||changes.workFontPolicies||changes.lightweightDisplay)refreshFontPreferences().catch(()=>{});if(changes.displayMode||changes.outsideTextMode||changes.lightweightDisplay||changes.forceTooltipRestoration)setDisplayModes(changes.displayMode?changes.displayMode.newValue:(pendingDisplayMode?.mode||displayMode),changes.outsideTextMode?changes.outsideTextMode.newValue:(pendingDisplayMode?.outside||outsideTextMode),false,changes.lightweightDisplay?changes.lightweightDisplay.newValue:(pendingDisplayMode?.light??lightweightDisplay),changes.forceTooltipRestoration?changes.forceTooltipRestoration.newValue:(pendingDisplayMode?.force??forceTooltipRestoration));if(changes.nameWorks||changes.target)nameMessage='';});
+chrome.storage?.onChanged?.addListener((changes,area)=>{if(area!=='local')return;if(changes.fontPolicy||changes.workFontPolicies||changes.lightweightDisplay)refreshFontPreferences().catch(()=>{});if(changes.displayMode||changes.outsideTextMode||changes.lightweightDisplay||changes.forceTooltipRestoration||changes.soundEffectRestoration)setDisplayModes(changes.displayMode?changes.displayMode.newValue:(pendingDisplayMode?.mode||displayMode),changes.outsideTextMode?changes.outsideTextMode.newValue:(pendingDisplayMode?.outside||outsideTextMode),false,changes.lightweightDisplay?changes.lightweightDisplay.newValue:(pendingDisplayMode?.light??lightweightDisplay),changes.forceTooltipRestoration?changes.forceTooltipRestoration.newValue:(pendingDisplayMode?.force??forceTooltipRestoration),changes.soundEffectRestoration?changes.soundEffectRestoration.newValue:(pendingDisplayMode?.sounds??soundEffectRestoration));if(changes.nameWorks||changes.target)nameMessage='';});
 const status=t=>message=t;
 const updateRow=()=>{};
 function urlOf(img){return img.currentSrc||img.getAttribute('data-src')||img.getAttribute('data-original')||img.src;}
@@ -168,7 +168,7 @@ function currentPageKey(){
  }
  return best;
 }
-function snapshot(){return {coverMode,contextCount:contextSuggestions.filter(p=>p.identity===pageIdentity()).length,message,running,editing:editOpening||entries.some(e=>e.applyingEdit),nameMessage,nameBusy,displayMode,outsideTextMode,lightweightDisplay,forceTooltipRestoration,displayBusy:displayBusy||!!displayTask,displayMessage,displayPaused,forceFailures:forceTooltipRestoration&&!lightweightDisplay?entries.reduce((n,e)=>n+(e.forceFailed||0),0):0,pageURL:location.href,pageIdentity:pageIdentity(),reader:reader?.name,items:entries.map(e=>({key:e.key,index:e.index,sourceURL:e.sourceURL||urlOf(e.img),state:e.state,done:!!e.result&&(!e.result.manualDraft||e.result.regions.some(r=>r.translation?.trim())),error:e.error,preview:e.readerPage?(e.readerPreview||MangaReaders.placeholder(e.index)):(e.sourceURL||urlOf(e.img)),title:e.title||e.img?.alt||`이미지 ${e.index+1}`,sourceWarnings:e.result?.ocrWarnings||[],width:e.readerWidth||e.img?.naturalWidth||e.img?.width||0,height:e.readerHeight||e.img?.naturalHeight||e.img?.height||0}))};}
+function snapshot(){return {coverMode,contextCount:contextSuggestions.filter(p=>p.identity===pageIdentity()).length,message,running,editing:editOpening||entries.some(e=>e.applyingEdit),nameMessage,nameBusy,displayMode,outsideTextMode,lightweightDisplay,forceTooltipRestoration,soundEffectRestoration,displayBusy:displayBusy||!!displayTask,displayMessage,displayPaused,forceFailures:forceTooltipRestoration&&!lightweightDisplay?entries.reduce((n,e)=>n+(e.forceFailed||0),0):0,pageURL:location.href,pageIdentity:pageIdentity(),reader:reader?.name,items:entries.map(e=>({key:e.key,index:e.index,sourceURL:e.sourceURL||urlOf(e.img),state:e.state,done:!!e.result&&(!e.result.manualDraft||e.result.regions.some(r=>r.translation?.trim())),error:e.error,preview:e.readerPage?(e.readerPreview||MangaReaders.placeholder(e.index)):(e.sourceURL||urlOf(e.img)),title:e.title||e.img?.alt||`이미지 ${e.index+1}`,sourceWarnings:e.result?.ocrWarnings||[],width:e.readerWidth||e.img?.naturalWidth||e.img?.width||0,height:e.readerHeight||e.img?.naturalHeight||e.img?.height||0}))};}
 function readerScan(options={}){
  const previous=new Map(entries.map(e=>[e.sourceURL,e]));
  const next=reader.pages().map(page=>{
@@ -190,7 +190,7 @@ async function scan(options={}){
  if(coverIdentity!==identity){const key=coverKey(identity),value=await chrome.storage?.local?.get?.(key)||{};if(pageIdentity()!==identity)return snapshot();coverIdentity=identity;setCover(value[key]);}
  const settings=options.settings||await rpc({type:'settings'});
  const fontPolicyChanged=applyFontPreferences(settings);
- setDisplayModes(settings.displayMode,settings.outsideTextMode,!!fontPolicyChanged,settings.lightweightDisplay,settings.forceTooltipRestoration);
+ setDisplayModes(settings.displayMode,settings.outsideTextMode,!!fontPolicyChanged,settings.lightweightDisplay,settings.forceTooltipRestoration,settings.soundEffectRestoration);
  if(pageCache===null){const saved=await rpc({type:'restore'}).catch(()=>[]);pageCache=Array.isArray(saved)?saved:[];}
  if(reader){const active=reader;await active.prepare?.();if(reader!==active||active.identity!==pageIdentity())return snapshot();return readerScan(options);}
  let imgs;
@@ -464,7 +464,7 @@ async function openEditor(key){
    e.state='편집용 원본 준비';status(`${e.index+1}번 ${e.state}`);
    await createPageDraft(e,identity);
   }
-  await rpc({type:'edit',id:e.job,key:e.key,coverMode,displayMode:lightweightDisplay?'auto':displayMode,outsideTextMode:lightweightDisplay?'tooltip':outsideTextMode,forceTooltipRestoration,lightweightDisplay});
+  await rpc({type:'edit',id:e.job,key:e.key,coverMode,displayMode:lightweightDisplay?'auto':displayMode,outsideTextMode:lightweightDisplay?'tooltip':outsideTextMode,forceTooltipRestoration,lightweightDisplay,soundEffectRestoration});
  }catch(error){if(!e.result)e.state=priorState;throw error;}
  finally{editOpening=false;queueDisplay();}
 }
@@ -537,7 +537,7 @@ function place(e){
 async function overlay(e){
  const epoch=e.renderEpoch=(e.renderEpoch||0)+1,job=e.job,result=e.result,revision=displayRevision;
  const original=e.original||await rpc({type:'asset',id:job,name:'original.png'});
- const fontChanged=await globalThis.MangaFonts?.analyze(result,original,e.bubbles,lightweightDisplay,e.restoration);
+ const fontChanged=await globalThis.MangaFonts?.analyze(result,original,e.bubbles,lightweightDisplay,soundEffectRestoration?e.restoration:undefined);
  await globalThis.MangaFonts?.ensure(result,lightweightDisplay);
  if(e.renderEpoch!==epoch||e.job!==job||e.result!==result||displayRevision!==revision)return;
  if(fontChanged)e.presentationBase=null;
@@ -771,6 +771,11 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
     if(exporting)throw Error('저장이 끝난 뒤 표시 방식을 바꾸세요.');
     const mode=await rpc({type:'outsideTextMode',mode:m.mode});setDisplayModes(displayMode,mode);queueDisplay();
    }
+   if(m.action==='soundEffectRestoration'){
+    if(exporting)throw Error('저장이 끝난 뒤 표시 방식을 바꾸세요.');
+    const sounds=await rpc({type:'soundEffectRestoration',enabled:m.enabled});
+    setDisplayModes(displayMode,outsideTextMode,false,lightweightDisplay,forceTooltipRestoration,sounds);
+   }
    if(m.action==='forceTooltipRestoration'){
     if(exporting)throw Error('저장이 끝난 뒤 표시 방식을 바꾸세요.');
     const force=await rpc({type:'forceTooltipRestoration',enabled:m.enabled});setDisplayModes(displayMode,outsideTextMode,false,lightweightDisplay,force);queueDisplay();
@@ -817,7 +822,7 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
     finally{
      exportPosition=null;exporting=false;
      if(pendingFontPreferences){const pending=pendingFontPreferences;pendingFontPreferences=undefined;if(applyFontPreferences(pending))setDisplayMode(displayMode,true);}
-     if(pendingDisplayMode!==undefined){const pending=pendingDisplayMode;pendingDisplayMode=undefined;setDisplayModes(pending.mode,pending.outside,false,pending.light,pending.force);}
+     if(pendingDisplayMode!==undefined){const pending=pendingDisplayMode;pendingDisplayMode=undefined;setDisplayModes(pending.mode,pending.outside,false,pending.light,pending.force,pending.sounds);}
      queueDisplay();
     }
     return snapshot();
@@ -847,15 +852,37 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
  if(m.type==='getEditState'){
   const e=entries.find(e=>e.key===m.key&&e.job===m.id);
   if(!e?.result||e.applyingEdit||pageIdentity()!==scannedURL){reply({error:'원본 페이지 연결이 변경되었거나 편집을 적용 중입니다.'});return;}
-  reply({coverMode,pageURL:location.href,result:presentation(e),baseResult:e.result,geometry:e.bubbles,restoration:e.restoration,displayMode:lightweightDisplay?'auto':displayMode,outsideTextMode:lightweightDisplay?'tooltip':outsideTextMode,forceTooltipRestoration,lightweightDisplay});return;
+  reply({coverMode,pageURL:location.href,result:presentation(e),baseResult:e.result,geometry:e.bubbles,restoration:e.restoration,displayMode:lightweightDisplay?'auto':displayMode,outsideTextMode:lightweightDisplay?'tooltip':outsideTextMode,forceTooltipRestoration,lightweightDisplay,soundEffectRestoration});return;
  }
  if(m.type==='applyEdited'){
   const e=entries.find(e=>e.key===m.key);
   if(!e){reply({error:'페이지를 다시 열어 원본 이미지 연결이 끊어졌습니다.'});return;}
   if(e.applyingEdit||pageIdentity()!==scannedURL){reply({error:'다른 편집을 적용 중이거나 원본 페이지가 바뀌었습니다. 잠시 후 다시 시도하세요.'});return;}
   if(m.id&&e.job!==m.id){reply({error:'편집을 연 뒤 페이지가 재번역되었습니다. 새 결과에서 편집을 다시 여세요.'});return;}
-  const before=e.result,beforeState=e.state;e.applyingEdit=true;e.result=m.result;if(e.result.manualDraft){e.state=draftState(e.result);e.error=null;}
-  (async()=>{try{await overlay(e);await remember(e,true);reply({result:presentation(e),baseResult:e.result,geometry:e.bubbles,restoration:e.restoration,displayMode:lightweightDisplay?'auto':displayMode,outsideTextMode:lightweightDisplay?'tooltip':outsideTextMode,forceTooltipRestoration,lightweightDisplay});}catch(error){e.result=before;e.state=beforeState;overlay(e).catch(()=>{});reply({error:error.message});}finally{e.applyingEdit=false;queueDisplay();}})();return true;
+  const before={result:e.result,state:e.state,restoration:e.restoration,restored:e.restored,savedSoundPreview:e.savedSoundPreview};
+  const job=e.job;
+  e.applyingEdit=true;e.result=m.result;
+  if(e.result.manualDraft){e.state=draftState(e.result);e.error=null;}
+  (async()=>{
+   try{
+    const soundEdits=e.result.regions.filter(row=>hasSavedSharedRestoration(row)&&row.restorationMask?.scope==='sound-effect');
+    if(soundEdits.some(row=>!e.restored||!matchesSavedMask(e.restoration,row))){
+     const current=()=>entries.includes(e)&&e.job===job&&e.result===m.result&&pageIdentity()===scannedURL;
+     const background=await loadSavedBackground(job,e.result,current);
+     if(!current()||!background||soundEdits.some(row=>!matchesSavedMask(background.mask,row)))throw Error('저장된 효과음 복원 이미지를 불러오지 못했습니다.');
+     e.restoration=background.mask;e.restored=background.restored;e.savedSoundPreview=background.soundPreview;
+    }
+    await overlay(e);
+    await remember(e,true);
+    const view={result:presentation(e),baseResult:e.result,geometry:e.bubbles,restoration:e.restoration,
+     displayMode:lightweightDisplay?'auto':displayMode,outsideTextMode:lightweightDisplay?'tooltip':outsideTextMode,
+     forceTooltipRestoration,lightweightDisplay,soundEffectRestoration};
+    reply(view);
+   }catch(error){
+    if(e.job===job&&e.result===m.result){Object.assign(e,before);overlay(e).catch(()=>{});}
+    reply({error:error.message});
+   }finally{e.applyingEdit=false;queueDisplay();}
+  })();return true;
  }
  if(m.type==='libraryNamesApplied'){
   const e=entries.find(entry=>entry.job===m.id);

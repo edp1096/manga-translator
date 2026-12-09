@@ -20,11 +20,14 @@ const extension=process.env.MANGA_TEST_EXTENSION||path.resolve(__dirname,'../ext
    const original=document.createElement('canvas');original.width=width;original.height=height;
    const ctx=original.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,width,height);
    const drawn=window.drawn=[];
+   const strokes=window.strokes=[];
+   const stroke=CanvasRenderingContext2D.prototype.strokeText;
+   CanvasRenderingContext2D.prototype.strokeText=function(line,...args){if(this.canvas.width===width)strokes.push(this.lineWidth);return stroke.call(this,line,...args);};
    const fill=CanvasRenderingContext2D.prototype.fillText;
-   CanvasRenderingContext2D.prototype.fillText=function(line,...args){if(this.canvas.width===width&&line==='와장창')drawn.push(this.font);return fill.call(this,line,...args);};
+   CanvasRenderingContext2D.prototype.fillText=function(line,...args){if(this.canvas.width===width)drawn.push(this.font);return fill.call(this,line,...args);};
    function snapshot(){
     const projected={...row,translation:mask.translation,restorationScope:'sound-effect',restorationMask:mask};
-    row.sourceTypography={version:1,key:MangaFonts.sourceKey(projected),inside:false,choice:'clova-patriot'};
+    row.sourceTypography={version:1,key:MangaFonts.sourceKey(projected),inside:false,choice:'clova-patriot',outlineRatio:.04,sourceFill:'#e0dd6a',sourceStroke:'#0f0e08'};
     const base=JSON.parse(localStorage.getItem('saved'))||{width,height,target:'Korean',regions:[row]};
     return {baseResult:base,result:MangaRender.presentation(base,'auto',geometry,'restore',restoration),restoration,geometry,outsideTextMode:'restore',displayMode:'auto'};
    }
@@ -43,9 +46,9 @@ const extension=process.env.MANGA_TEST_EXTENSION||path.resolve(__dirname,'../ext
   });
   await page.goto('https://editor.test/editor.html?job=11111111-1111-4111-8111-111111111111');
   const ready=()=>page.waitForFunction(()=>document.querySelector('#status').textContent==='1개 영역');
-  const info=()=>page.evaluate(()=>{const r=result.regions[0];return {font:r._fontId,pick:document.querySelector('#font-family').value,scope:r.restorationScope,text:r.translation,box:r.box,mask:r.restorationMask?.sourceBox,drawn:window.drawn.at(-1)};});
-  async function check(font,pick){
-   const r=await info();assert.equal(r.font,font);assert.equal(r.scope,'sound-effect');assert.equal(r.text,'와장창');assert.equal(r.pick,pick);
+  const info=()=>page.evaluate(()=>{const r=result.regions[0];return {font:r._fontId,pick:document.querySelector('#font-family').value,scope:r.restorationScope,text:r.translation,box:r.box,mode:r.mode,source:r.text,mask:r.restorationMask?.sourceBox,drawn:window.drawn.at(-1),stroke:window.strokes.at(-1),width:Number(document.querySelector('#stroke-width').value)};});
+  async function check(font,pick,translation='와장창'){
+   const r=await info();assert.equal(r.font,font);assert.equal(r.scope,'sound-effect');assert.equal(r.text,translation);assert.equal(r.pick,pick);assert.equal(r.mode,'restore');
    assert(r.drawn?.includes('MangaSchool_'+font),String(r.drawn));assert.deepEqual(r.mask,[100,100,340,175]);return r.box;
   }
   async function drag(selector,dx,dy){
@@ -55,12 +58,50 @@ const extension=process.env.MANGA_TEST_EXTENSION||path.resolve(__dirname,'../ext
   }
   async function apply(){await page.click('#apply');await page.waitForFunction(()=>document.querySelector('#status').textContent==='원본 페이지에 적용했습니다.');}
   await ready();const initial=await check('clova-patriot','auto');
+  const automatic=await info();
+  assert(automatic.width>0&&automatic.width<3);
+  assert(Math.abs(automatic.width-automatic.stroke/2)<.051);
   await drag('.box',28,14);const moved=await check('clova-patriot','auto');assert(moved[0]>initial[0]&&moved[1]>initial[1]);
   await drag('.box [data-handle=e]',24,0);const resized=await check('clova-patriot','auto');assert(resized[2]>moved[2]);assert.equal(resized[0],moved[0]);
   await apply();await page.reload();await ready();assert.deepEqual(await check('clova-patriot','auto'),resized);
   await page.locator('#font-details > summary').click();await page.selectOption('#font-family','shower');await page.evaluate(()=>draw());
   await drag('.box',-16,8);await drag('.box [data-handle=s]',0,12);const manual=await check('shower','shower');
   await apply();await page.reload();await ready();assert.deepEqual(await check('shower','shower'),manual);
-  console.log('PASS actual editor drag, resize, apply and reopen preserve automatic and manual sound faces, corrected caption and original mask');
+  await page.locator('#color-details > summary').click();
+  await page.selectOption('#paint-preset','yellow-black');
+  await page.evaluate(()=>draw());
+  const outlined=await info();
+  assert.equal(outlined.width,3);
+  assert.equal(outlined.stroke,6);
+
+  // Use the pre-restoration translation as an explicit choice, then move and resize it.
+  await page.locator('#translation').fill('쨍그랑');
+  await page.evaluate(()=>draw());
+  assert.deepEqual(await check('shower','shower','쨍그랑'),manual);
+  await page.locator('#source').fill('ガシャーン！');
+  await page.evaluate(()=>draw());
+  assert.equal((await info()).source,'ガシャーン！');
+  const beforeMove=await check('shower','shower','쨍그랑');
+  await drag('.box',20,6);
+  await drag('.box [data-handle=e]',20,0);
+  const finalBox=await check('shower','shower','쨍그랑');
+  assert(finalBox[0]>beforeMove[0]&&finalBox[2]-finalBox[0]>beforeMove[2]-beforeMove[0]);
+  await apply();await page.reload();await ready();
+  assert.deepEqual(await check('shower','shower','쨍그랑'),finalBox);
+  assert.equal((await info()).stroke,6);
+
+  // Editing the untouched automatic result also pins its original restoration.
+  await page.evaluate(()=>localStorage.removeItem('saved'));await page.reload();await ready();
+  await page.locator('#translation').fill('쾅쾅!');
+  await page.evaluate(()=>draw());
+  const changed=await info();
+  assert.equal(changed.mode,'restore');
+  assert.deepEqual(changed.box,initial);
+  assert.equal(changed.text,'쾅쾅!');
+  assert.deepEqual(changed.mask,[100,100,340,175]);
+  await apply();await page.reload();await ready();
+  assert.equal((await info()).mode,'restore');
+  assert.equal((await info()).text,'쾅쾅!');
+  console.log('PASS automatic stroke measurement, 3px outer stroke, edited sound text and geometry, original mask, apply and reopen');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

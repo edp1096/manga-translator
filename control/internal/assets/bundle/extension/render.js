@@ -165,7 +165,7 @@ function outlineWidth(region,size){
  const p=region._paintStyle||(region.restorationScope==='sound-effect'?resolvePaint(region,null,region._fontLight):paintOverride(region));
  if(p?.widthRatio)return Math.max(2,size*p.widthRatio);
  if(p&&!p.stroke)return 0;
- if(p&&p.width!==null)return p.width;
+ if(p&&p.width!==null)return p.width*2;
  const original=region.restorationMask?.sourceEffectPaint,source=region.sourceTypography;
  if(region.restorationScope==='sound-effect'&&original&&region.outlineChoice!=='none'&&original.stroke&&
     source?.sourceFill===original.fill&&source.sourceStroke===original.stroke&&Number.isFinite(source.outlineRatio)&&source.outlineRatio>=.012&&source.outlineRatio<=.18){
@@ -674,7 +674,7 @@ function editedSound(row){
  const mask=row.restorationMask;
  if(row.type!=='effect'||row.mode!=='restore'||row.manualRestoration||!(row.layoutOverride||row.displayOverride)||
     mask?.scope!=='sound-effect'||mask.proof!=='instance-and-glyphs-v1'||mask.id!==row.id||
-    mask.sourceText!==row.text||JSON.stringify(mask.sourceBox)!==JSON.stringify(row.bbox))return row;
+    (mask.sourceText!==row.text&&!row.textEdited)||JSON.stringify(mask.sourceBox)!==JSON.stringify(row.bbox))return row;
  const translation=!row.textEdited&&row.translation===mask.sourceTranslation?mask.translation:row.translation;
  return row.restorationScope==='sound-effect'&&row.translation===translation?row:{...row,restorationScope:'sound-effect',translation};
 }
@@ -1485,13 +1485,13 @@ function resolvedDialogueDuplicates(result){
  }
  return drop.size?{...result,regions:rows.filter(r=>!drop.has(r.id)).map(r=>unions.has(r.id)?{...r,sourceInkBounds:unions.get(r.id)}:r)}:result;
 }
-function presentation(result,mode,geometry,outsideMode='tooltip',restoration,lightweight=result._fontLight===true,force=false){
+function presentation(result,mode,geometry,outsideMode='tooltip',restoration,lightweight=result._fontLight===true,force=false,sounds=true){
  result=prepare(resolvedDialogueDuplicates(result));
  if(globalThis.MangaFonts)result=MangaFonts.decorate(result,lightweight);
  const previousMeasures=presentationMeasures,previousWraps=presentationWraps,previousSegments=presentationSegments;presentationMeasures=new Map();presentationWraps=new Map();presentationSegments=new Map();
  try{
  const shown=bubblePresentation(result,mode,geometry);
- let displayed=outsideMode==='restore'?restorationPresentation(shown,geometry,restoration,!lightweight):outsideMode==='white'?outsidePresentation(shown,geometry):shown;
+ let displayed=outsideMode==='restore'?restorationPresentation(shown,geometry,restoration,sounds&&!lightweight):outsideMode==='white'?outsidePresentation(shown,geometry):shown;
  if(!lightweight&&outsideMode!=='restore'&&shown.regions.some(r=>bubbleRestorationCandidate(r,shown,geometry))){
   const restored=restorationPresentation(shown,geometry,restoration);
   displayed={...displayed,regions:displayed.regions.map((r,i)=>r.mode==='tooltip'&&bubbleRestorationCandidate(shown.regions[i],shown,geometry)&&restored.regions[i].mode==='restore'?restored.regions[i]:r)};
@@ -1538,7 +1538,7 @@ function editedBase(result,base){
   const prior=base?.regions.find(candidate=>candidate.id===region.id);
   if(region.automaticForced&&prior){for(const k of ["mode","manualRestoration","whiteBackground","whiteScope","layoutOverride","displayOverride","box","rotation"])if(Object.hasOwn(prior,k))restored[k]=prior[k];else delete restored[k];delete restored.automaticForced;}
   if(!prior)return restored;
-  if(region.restorationScope==='sound-effect'&&region.translation===region.restorationMask?.translation)restored.translation=prior.translation;
+  if(!region.textEdited&&region.restorationScope==='sound-effect'&&region.translation===region.restorationMask?.translation)restored.translation=prior.translation;
   if(region.text!==prior.text||restored.translation!==prior.translation)restored.textEdited=true;
   const keys=region.displayOverride?[]:['mode','whiteScope','whiteBackground','displayOverride','restorationMask'];
   if(!region.layoutOverride)keys.push('box','fontSize','color');
@@ -1574,7 +1574,7 @@ function paintWhite(context,result,region){
   if(right>left&&bottom>top)context.fillRect(left,top,right-left,bottom-top);
  }
 }
-function drawRegion(ctx,r){
+function drawRegion(ctx,r,paintedStyles){
  if(!direct(r)||!r.translation)return;
  const [x1,y1,x2,y2]=r.box, w=x2-x1,h=y2-y1;
  const layout=textLayout(r);if(!layout)return;
@@ -1583,9 +1583,18 @@ function drawRegion(ctx,r){
  const rotation=globalThis.MangaRotation?.angle(r)||0;if(rotation){const cx=(x1+x2)/2,cy=(y1+y2)/2;ctx.translate(cx,cy);ctx.rotate(rotation*Math.PI/180);ctx.translate(-cx,-cy);}
  ctx.beginPath();ctx.rect(x1,y1,w,h);ctx.clip();
 
- const paint=r._paintStyle||resolvePaint(r,null,r._fontLight);ctx.fillStyle=paint.fill;ctx.textAlign='left';ctx.textBaseline='alphabetic';
+ const paint=r._paintStyle||resolvePaint(r,null,r._fontLight);
+ const lineWidth=paint.stroke?outlineWidth(r,size):0;
+ ctx.fillStyle=paint.fill;ctx.textAlign='left';ctx.textBaseline='alphabetic';
+ if(lineWidth){ctx.strokeStyle=paint.stroke;ctx.lineWidth=lineWidth;ctx.lineJoin='round';}
  let top=y1+(h-layout.height)/2;
- lines.forEach((line,index)=>{const metric=layout.metrics[index],x=(x1+x2+metric.left-metric.right)/2,y=top+(metric.height-metric.ascent-metric.descent)/2+metric.ascent;if(paint.stroke&&outlineWidth(r,size)){ctx.strokeStyle=paint.stroke;ctx.lineWidth=outlineWidth(r,size);ctx.lineJoin='round';ctx.strokeText(line,x,y);}ctx.fillText(line,x,y);top+=metric.height;});ctx.restore();
+ lines.forEach((line,index)=>{
+  const metric=layout.metrics[index],x=(x1+x2+metric.left-metric.right)/2,y=top+(metric.height-metric.ascent-metric.descent)/2+metric.ascent;
+  if(lineWidth)ctx.strokeText(line,x,y);
+  ctx.fillText(line,x,y);top+=metric.height;
+ });
+ ctx.restore();
+ if(paintedStyles)paintedStyles.set(r.id,{fill:paint.fill,stroke:lineWidth?paint.stroke:null,width:lineWidth/2});
 }
 function explicitTextEdit(r){
  return r.manual||r.manualRecognition||r.textEdited||(!r.automaticForced&&(r.displayOverride||r.layoutOverride));
@@ -1701,7 +1710,7 @@ function paintExposure(ctx,result,mode){
   ctx.restore();
  }
 }
-async function render(canvas,result,original,cleaned,restored,coverMode='off',unavailable){
+async function render(canvas,result,original,cleaned,restored,coverMode='off',unavailable,paintedStyles){
  result=prepare(result);
  if(globalThis.MangaFonts){await MangaFonts.ensure(result);result=MangaFonts.decorate(result);}
  if(globalThis.MangaRotation&&!result._rotationPrepared)result=MangaRotation.apply(result,textLayout,result._fontLight===true);
@@ -1786,7 +1795,10 @@ async function render(canvas,result,original,cleaned,restored,coverMode='off',un
  });
  protect(false);
  paintExposure(ctx,result,coverMode);
- for(const r of painted){protect(!explicitTextEdit(r));drawRegion(ctx,r);}
+ for(const r of painted){
+  protect(!explicitTextEdit(r));
+  drawRegion(ctx,r,paintedStyles);
+ }
  protect(false);
  sample.width=sample.height=0;
  return canvas;
