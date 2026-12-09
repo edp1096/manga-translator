@@ -182,7 +182,7 @@
    </nav>
    <div class="sidebar-bottom">
     <button class="button secondary interrupt app-exit" onclick={quit} disabled={quitting}><Icon name="power" size={16}/>API를 중지하고 앱 종료</button>
-    <span class="version">v{state?.version||'…'}</span>
+    <a class="version" href="https://github.com/edp1096/manga-translator" target="_blank" rel="noopener noreferrer" title="GitHub 저장소 열기 (새 탭)">v{state?.version||'…'}</a>
    </div>
   </div>
  </aside>
@@ -194,7 +194,6 @@
    {#if error||state?.error}<div class="banner danger" role="alert"><Icon name="warning"/><span>{error||state.error}</span><button aria-label="메시지 닫기" onclick={()=>{error='';if(state)state={...state,error:''};}}>×</button></div>{/if}
    {#if notice}<div class="banner success" role="status"><Icon name="check"/>{notice}<button aria-label="알림 닫기" onclick={()=>notice=''}>×</button></div>{/if}
    {#if state&&!state.supported}<div class="banner danger"><Icon name="warning"/>현재 배포판은 Windows x64, Linux ARM64와 x64를 지원합니다.</div>{/if}
-   {#if view!=='overview'&&view!=='setup'}{@render appUpdatePanel()}{/if}
    {#if view==='overview'}
     <div class="page-heading overview-heading">
      <h1>번역 준비 현황</h1>

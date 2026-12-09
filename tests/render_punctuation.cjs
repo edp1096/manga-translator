@@ -21,6 +21,8 @@ const {chromium}=require(process.env.MANGA_PLAYWRIGHT||'playwright');
      }
     }
    }
+   for(const text of ['♡','♥','♪','♫♬','♡♪','♪！'])check(MangaRender.originalPunctuation({...row,text}),'Decorative symbol was translated: '+text);
+   for(const text of ['ビクッ♡','ピロン♪','하아♥'])check(!MangaRender.originalPunctuation({...row,text}),'Lost decorated text '+text);
    for(const text of ['',' ','어?!','3!','あ…','ー','A?'])check(!MangaRender.originalPunctuation({...row,text}),'Lost text '+text);
    for(const flag of ['manual','textEdited','layoutOverride','displayOverride','manualRecognition'])
     check(!MangaRender.originalPunctuation({...row,[flag]:true}),'Lost explicit edit '+flag);

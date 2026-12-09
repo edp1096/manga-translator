@@ -144,7 +144,87 @@ inline bool duplicate_colored_line(const ProbabilityMap& fine,const PageImage& i
  }
  return common>=32&&apart<=std::max(2.,common*.015)&&sharedInk>=24&&separateInk<=std::max(3.,sharedInk*.06);
 }
-inline RestorationMask glyph_mask(const ProbabilityMap& fine,const PageImage& image,const Region& instance,const std::vector<Region>& detected,const json& row,const json& rows,json* covered=nullptr,json* paint=nullptr){
+// Corroborate ownership of already accepted fine-map components. A peer
+// contributes only pixels inside its own detector box and cannot add seeds.
+inline const Region* repeated_kana_fragment(const PageImage& image,const Region& owner,
+                                          const std::vector<Region>& detected,const json& rows,
+                                          const std::string& text,const Box& crop,
+                                          const std::vector<int>& labels,const std::vector<size_t>& sizes,
+                                          size_t allInk,size_t& ownedInk){
+ const auto reading=kana_reading(text);
+ if(reading.size()<3||reading.size()>5||reading.size()!=codepoints(text).size()||reading.front()==0x30fc||
+    !std::all_of(reading.begin(),reading.end(),[&](uint32_t cp){return cp==reading.front();})||
+    sizes.size()<reading.size()||sizes.size()>reading.size()*2)return nullptr;
+ const int width=image.width,height=image.height,side=owner.mask_side;
+ const int bw=owner.box[2]-owner.box[0],bh=owner.box[3]-owner.box[1];
+ if(side<=0||owner.mask.size()!=size_t(side)*side||std::max(bw,bh)>2*std::min(bw,bh)||
+    double(bw)*side>8.*width||double(bh)*side>8.*height)return nullptr;
+ const int w=crop[2]-crop[0];
+ // Crossbars and other detached strokes can give one glyph multiple
+ // components. Group aligned components before checking the OCR count.
+ std::vector<Box> bounds(sizes.size(),Box{crop[2],crop[3],crop[0],crop[1]});
+ for(size_t i=0;i<labels.size();++i)if(labels[i]>=0){
+  auto& box=bounds[labels[i]];const int x=crop[0]+int(i%w),y=crop[1]+int(i/w);
+  box={std::min(box[0],x),std::min(box[1],y),std::max(box[2],x+1),std::max(box[3],y+1)};
+ }
+ std::vector<size_t> groups;
+ for(int axis=0;axis<2;++axis){
+  groups.resize(sizes.size());std::iota(groups.begin(),groups.end(),0);
+  for(size_t a=0;a<bounds.size();++a)for(size_t b=a+1;b<bounds.size();++b){
+   const auto& first=bounds[a];const auto& second=bounds[b];const int cross=1-axis;
+   const int common=std::min(first[axis+2],second[axis+2])-std::max(first[axis],second[axis]);
+   const int narrow=std::min(first[axis+2]-first[axis],second[axis+2]-second[axis]);
+   const int gap=std::max(first[cross],second[cross])-std::min(first[cross+2],second[cross+2]);
+   if(common*2<narrow||gap>std::max(first[cross+2]-first[cross],second[cross+2]-second[cross])/4)continue;
+   const auto from=groups[b],to=groups[a];
+   for(auto& group:groups)if(group==from)group=to;
+  }
+  if(std::set<size_t>(groups.begin(),groups.end()).size()==reading.size())break;
+  groups.clear();
+ }
+ if(groups.empty())return nullptr;
+ std::vector<size_t> groupSizes(sizes.size());
+ for(size_t i=0;i<sizes.size();++i)groupSizes[groups[i]]+=sizes[i];
+ const Region* fragment=nullptr;
+ size_t supplemental=0;
+ for(const auto& peer:detected){
+  const auto peerArea=area(peer.box);
+  if(peer.cls!=1||peer.score<.35f||peer.score+.15f<owner.score||
+     peer.mask_side!=side||peer.mask.size()!=owner.mask.size()||!restoration_box(peer.box,image)||
+     peerArea>area(owner.box)*.70||overlap(peer.box,owner.box)<peerArea*.95||
+     std::any_of(rows.begin(),rows.end(),[&](const json& r){return r.at("bbox").get<Box>()==peer.box;}))continue;
+  int parentCells=0,peerCells=0,sharedCells=0;
+  for(int y=0;y<side;++y)for(int x=0;x<side;++x){
+   const int px=int((x+.5)*width/side),py=int((y+.5)*height/side),i=y*side+x;
+   const bool parent=owner.mask[i]&&px>=owner.box[0]&&px<owner.box[2]&&py>=owner.box[1]&&py<owner.box[3];
+   const bool part=peer.mask[i]&&px>=peer.box[0]&&px<peer.box[2]&&py>=peer.box[1]&&py<peer.box[3];
+   parentCells+=parent;peerCells+=part;sharedCells+=parent&&part;
+  }
+  if(peerCells<6||sharedCells<peerCells*.80||sharedCells<parentCells*.60)continue;
+  std::vector<size_t> hits(sizes.size());
+  size_t extra=0,sharedInk=0;
+  for(int y=std::max(peer.box[1],crop[1]);y<std::min(peer.box[3],crop[3]);++y)
+   for(int x=std::max(peer.box[0],crop[0]);x<std::min(peer.box[2],crop[2]);++x){
+    const int label=labels[(y-crop[1])*w+x-crop[0]];
+    if(label<0||!region_pixel(peer,x,y,width,height))continue;
+    ++hits[groups[label]];
+    if(region_pixel(owner,x,y,width,height))++sharedInk;
+    else ++extra;
+   }
+  bool substantial=false,untouched=false;
+  for(size_t i=0;i<hits.size();++i)if(groupSizes[i]){
+   substantial|=hits[i]>=std::max<size_t>(3,groupSizes[i]/5);
+   untouched|=hits[i]==0;
+  }
+  if(!substantial||!untouched||sharedInk<extra)continue;
+  if(fragment)return nullptr;
+  fragment=&peer;supplemental=extra;
+ }
+ if(!fragment||ownedInk+supplemental<allInk*.70)return nullptr;
+ ownedInk+=supplemental;
+ return fragment;
+}
+inline RestorationMask glyph_mask(const ProbabilityMap& fine,const PageImage& image,const Region& instance,const std::vector<Region>& detected,const json& row,const json& rows,json* covered=nullptr,json* paint=nullptr,bool retryOwnership=false){
  RestorationMask mask;
  auto reject=[&](const char* reason){mask.reason=reason;return std::move(mask);};
  const auto box=instance.box;const int width=image.width,height=image.height;
@@ -246,6 +326,12 @@ inline RestorationMask glyph_mask(const ProbabilityMap& fine,const PageImage& im
   }
   sizes.push_back(added);colored.push_back(false);allInk+=added;
  }
+ const Region* ownershipFragment=nullptr;
+ if(retryOwnership&&allInk>=24&&
+    overlap(ink,box)>=area(box)*.72&&area(fine.window)>0&&overlap(fine.window,crop)==area(crop)&&
+    recoveredPaint.is_null()&&fine.accentCenters.empty()){
+  ownershipFragment=repeated_kana_fragment(image,instance,detected,rows,reading,crop,labels,sizes,allInk,ownedInk);
+ }
  // Lower-scoring instances need corroboration from the independent fine mask.
  if(instance.score<.48f&&(allInk<24||ownedInk<allInk*.70||overlap(ink,box)<area(box)*.72))
   return reject("unconfirmed-effect-instance");
@@ -280,18 +366,30 @@ inline RestorationMask glyph_mask(const ProbabilityMap& fine,const PageImage& im
   repeats.push_back(&*it);
  }
  for(const auto& peer:detected){
-  if(&peer==&instance||peer.cls>2||peer.score<.35f||!overlap(peer.box,crop))continue;
+  if(&peer==&instance||&peer==ownershipFragment||peer.cls>2||peer.score<.35f||!overlap(peer.box,crop))continue;
   // Separate queries often describe individual kana within the accepted
   // multi-kana OCR row. Suppressed fragments have no independent text owner.
   const bool hasRow=std::any_of(rows.begin(),rows.end(),[&](const json& r){return r.at("bbox").get<Box>()==peer.box;});
+  bool alignedFragment=false;
   if(!hasRow&&peer.cls==1&&peer.mask_side==instance.mask_side&&peer.mask.size()==instance.mask.size()&&
-     area(peer.box)<area(box)*.70&&overlap(peer.box,box)>=area(peer.box)*.92&&codepoints(row.at("text")).size()>=2){
-   int shared=0,occupied=0;
+     area(peer.box)<area(box)*.70&&codepoints(row.at("text")).size()>=2){
+   const int axis=horizontal?0:1,cross=1-axis;
+   const int cell=std::ceil(double(horizontal?height:width)/peer.mask_side);
+   const bool contained=overlap(peer.box,box)>=area(peer.box)*.92;
+   const bool spill=peer.box[axis]>=box[axis]&&peer.box[axis+2]<=box[axis+2]&&
+    peer.box[cross]>=box[cross]-cell&&peer.box[cross+2]<=box[cross+2]+cell;
+   int shared=0,clippedShared=0,occupied=0;
    for(int y=0;y<peer.mask_side;++y)for(int x=0;x<peer.mask_side;++x){
     const int px=int((x+.5)*width/peer.mask_side),py=int((y+.5)*height/peer.mask_side),i=y*peer.mask_side+x;
-    if(px>=peer.box[0]&&px<peer.box[2]&&py>=peer.box[1]&&py<peer.box[3]&&peer.mask[i]){++occupied;shared+=bool(instance.mask[i]);}
+    if(px>=peer.box[0]&&px<peer.box[2]&&py>=peer.box[1]&&py<peer.box[3]&&peer.mask[i]){
+     ++occupied;shared+=bool(instance.mask[i]);
+     clippedShared+=instance.mask[i]&&px>=box[0]&&px<box[2]&&py>=box[1]&&py<box[3];
+    }
    }
-   if(occupied>=4&&shared>=occupied*.88)continue;
+   if(contained&&occupied>=4&&shared>=occupied*.88)continue;
+   // Allow a quantized fragment box to cross the owner by one cell across
+   // the writing axis. Only accept seeds supported by both detector masks.
+   alignedFragment=spill&&occupied>=4&&clippedShared>=occupied*.88;
   }
   if(std::find(repeats.begin(),repeats.end(),&peer)!=repeats.end())continue;
   const auto fragment=std::find_if(rows.begin(),rows.end(),[&](const json& r){return contained_repeat(instance,peer,row,r,width,height);});
@@ -316,12 +414,16 @@ inline RestorationMask glyph_mask(const ProbabilityMap& fine,const PageImage& im
 
    continue;
   }
-  std::map<int,size_t> sharedSeeds,corroborated;
+  std::map<int,size_t> sharedSeeds,corroborated,alignedSeeds;
   for(int y=std::max(peer.box[1],crop[1]);y<std::min(peer.box[3],crop[3]);y++)for(int x=std::max(peer.box[0],crop[0]);x<std::min(peer.box[2],crop[2]);x++)
    if(region_pixel(peer,x,y,width,height)){
     const auto pos=(y-crop[1])*w+x-crop[0];
     if(seeds[pos]){
-     const int label=labels[pos];++sharedSeeds[label];
+     const int label=labels[pos];
+     if(alignedFragment&&x>=box[0]&&x<box[2]&&y>=box[1]&&y<box[3]&&region_pixel(instance,x,y,width,height)){
+      ++alignedSeeds[label];continue;
+     }
+     ++sharedSeeds[label];
      if(!hasRow&&peer.cls==1&&area(peer.box)<area(box)*.35&&overlap(peer.box,box)>=area(peer.box)*.90&&
         std::any_of(repeats.begin(),repeats.end(),[&](const Region* r){return x>=r->box[0]&&x<r->box[2]&&y>=r->box[1]&&y<r->box[3]&&region_pixel(*r,x,y,width,height);}))++corroborated[label];
     }
@@ -330,7 +432,9 @@ inline RestorationMask glyph_mask(const ProbabilityMap& fine,const PageImage& im
   for(const auto& [label,count]:sharedSeeds){
    // Testing at the detector grid resolution can assign fringe pixels of an
    // otherwise disjoint connected glyph to a neighboring text box.
-   if((colored[label]&&adjacent.count(&peer))||(count>=8&&corroborated[label]>=count*.92))continue;
+   const size_t common=alignedSeeds[label];
+   if((colored[label]&&adjacent.count(&peer))||(count>=8&&corroborated[label]>=count*.92)||
+      (common>=8&&common>=.88*(common+count)))continue;
    if(peer.cls==2||count>sizes[label]*.045||count>allInk*.012||!hasRow)return reject("shared-effect-ink");
   }
  }

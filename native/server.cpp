@@ -107,7 +107,7 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
  };
  server.set_pre_routing_handler([&](const httplib::Request&req,httplib::Response&res){auto origin=req.get_header_value("Origin");if(origin.rfind("chrome-extension://",0)==0){res.set_header("Access-Control-Allow-Origin",origin);res.set_header("Access-Control-Allow-Methods","GET,POST,OPTIONS");res.set_header("Access-Control-Allow-Headers","Authorization,Content-Type");res.set_header("Access-Control-Allow-Private-Network","true");res.set_header("Vary","Origin");}if(req.method=="OPTIONS"){res.status=204;return httplib::Server::HandlerResponse::Handled;}if(req.path.rfind("/api/",0)==0&&!token_equal(req.get_header_value("Authorization"),token)&&!device_authorized(req.get_header_value("Authorization"))){reply(res,{{"error","Invalid access token"}},401);return httplib::Server::HandlerResponse::Handled;}return httplib::Server::HandlerResponse::Unhandled;});
  server.set_exception_handler([&](const httplib::Request&,httplib::Response&res,std::exception_ptr ep){try{std::rethrow_exception(ep);}catch(const std::exception&e){reply(res,{{"error",std::string(e.what()).substr(0,1000)}},500);}catch(...){reply(res,{{"error","Internal error"}},500);}});
- server.Get("/health",[&](const httplib::Request&,httplib::Response&res){std::lock_guard<std::mutex> lock(mutex);reply(res,{{"ok",true},{"version","0.7.8-native"},{"native",true},{"pageOcrEngine",config.value("page_ocr_engine",std::string("default"))},{"jobLocksVersion",1},{"jobStore",jobs.u8string()},{"restorationBackend",config.value("inpaint_backend",std::string("onnx"))},{"restorationReady",bool(pipeline.resident_restorer)},{"active",active.size()+manual_active.load()},{"maxRssMiB",peak_rss_mib()},{"models",{{"layout",config.at("layout_model")},{"ocr",config.at("ocr_dir")},{"ocrBackend",config.value("ocr_backend",std::string("litert"))},{"translation",config.at("llm_model")}}}});});
+ server.Get("/health",[&](const httplib::Request&,httplib::Response&res){std::lock_guard<std::mutex> lock(mutex);reply(res,{{"ok",true},{"version","0.7.9-native"},{"native",true},{"pageOcrEngine",config.value("page_ocr_engine",std::string("default"))},{"jobLocksVersion",1},{"jobStore",jobs.u8string()},{"restorationBackend",config.value("inpaint_backend",std::string("onnx"))},{"restorationReady",bool(pipeline.resident_restorer)},{"active",active.size()+manual_active.load()},{"maxRssMiB",peak_rss_mib()},{"models",{{"layout",config.at("layout_model")},{"ocr",config.at("ocr_dir")},{"ocrBackend",config.value("ocr_backend",std::string("litert"))},{"translation",config.at("llm_model")}}}});});
  server.Post("/api/jobs",[&](const httplib::Request&req,httplib::Response&res){
   if(stopping){reply(res,{{"error","Server stopping"}},503);return;}
   if(!req.has_file("image")){reply(res,{{"error","Missing image"}},400);return;}
@@ -172,7 +172,12 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
   if(!valid_id(id)||!fs::is_regular_file(folder/"original.png")){reply(res,{{"error","Not found"}},404);return;}
   JobLease lease(jobs,id);if(!lease){reply(res,{{"error","Job is being deleted"}},409);return;}
   const auto cached=folder/"exposure-v1.json";
-  if(fs::is_regular_file(cached)){reply(res,read_json(cached));return;}
+  if(fs::is_regular_file(cached)){
+   const auto saved=read_json(cached);
+   if(saved.is_object()&&saved.value("detectorRevision",0)>=manga_cover::detector_revision){
+    reply(res,saved);return;
+   }
+  }
   const auto models=root/"models/exposure";
   if(!fs::is_regular_file(models/"tagger.onnx")||!fs::is_regular_file(models/"dino.onnx")){reply(res,{{"error","관리 페이지의 모델 설정에서 노출 가림 모델을 다운로드하세요."}},422);return;}
   std::unique_lock<std::mutex> lock(inference_mutex,std::try_to_lock);
@@ -283,7 +288,7 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
    outcome["result"]=view.at("result");reply(res,outcome);
   }catch(const std::exception& error){reply(res,{{"error",error.what()}},400);}
  });
- server.Get("/api/ping",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true},{"version","0.7.8-native"},{"manualDraftVersion",1},{"dialectMapping",!pipeline.uses_plamo()},{"automaticDialect",!pipeline.uses_plamo()},{"contextReview",!pipeline.uses_plamo()}});});
+ server.Get("/api/ping",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true},{"version","0.7.9-native"},{"manualDraftVersion",1},{"dialectMapping",!pipeline.uses_plamo()},{"automaticDialect",!pipeline.uses_plamo()},{"contextReview",!pipeline.uses_plamo()}});});
  server.Post("/api/shutdown",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true}});stop_requested=1;});
  std::signal(SIGINT,request_stop);std::signal(SIGTERM,request_stop);
 #ifdef _WIN32

@@ -6,7 +6,7 @@
  async function route(id,sender){
   if(!valid(id))throw Error('잘못된 작업 ID입니다.');
   try{const url=new URL(sender.url||''),editor=new URL(chrome.runtime.getURL('editor.html')),tab=url.searchParams.get('tab'),key=url.searchParams.get('key');
-   if(url.protocol===editor.protocol&&url.host===editor.host&&url.pathname===editor.pathname&&url.searchParams.get('job')===id&&tab!==null&&Number.isInteger(Number(tab))&&Number(tab)>=0&&key&&key.length<=256)return {tabId:Number(tab),key,...preferences({coverMode:url.searchParams.get('cover'),displayMode:url.searchParams.get('mode'),outsideTextMode:url.searchParams.get('outside'),lightweightDisplay:url.searchParams.get('light')==='1',forceTooltipRestoration:url.searchParams.get('force')==='1',soundEffectRestoration:url.searchParams.get('sounds')!=='0'})};
+   if(url.protocol===editor.protocol&&url.host===editor.host&&url.pathname===editor.pathname&&url.searchParams.get('job')===id&&tab!==null&&Number.isInteger(Number(tab))&&Number(tab)>=0&&key&&key.length<=256)return {tabId:Number(tab),key,coverIdentity:url.searchParams.get('coverChapter')||undefined,...preferences({coverMode:url.searchParams.get('cover'),displayMode:url.searchParams.get('mode'),outsideTextMode:url.searchParams.get('outside'),lightweightDisplay:url.searchParams.get('light')==='1',forceTooltipRestoration:url.searchParams.get('force')==='1',soundEffectRestoration:url.searchParams.get('sounds')!=='0'})};
   }catch{}
   const saved=(await chrome.storage.local.get('edit:'+id))['edit:'+id];
   if(saved)return saved;
@@ -16,6 +16,7 @@
   if(!valid(msg.id)||!Number.isInteger(sender.tab?.id)||typeof msg.key!=='string'||!msg.key||msg.key.length>256)throw Error('페이지의 편집 버튼으로 열어주세요.');
   const url=new URL(chrome.runtime.getURL('editor.html')),prefs=preferences(msg);
   for(const [key,value]of Object.entries({job:msg.id,tab:sender.tab.id,key:msg.key,cover:prefs.coverMode,mode:prefs.displayMode,outside:prefs.outsideTextMode,light:prefs.lightweightDisplay?'1':'0',force:prefs.forceTooltipRestoration?'1':'0',sounds:prefs.soundEffectRestoration?'1':'0'}))url.searchParams.set(key,String(value));
+  if(typeof msg.coverIdentity==='string'&&msg.coverIdentity)url.searchParams.set('coverChapter',msg.coverIdentity);
   await chrome.tabs.create({windowId:sender.tab.windowId,url:url.href});return true;
  }
  async function load(id,sender){
@@ -38,7 +39,7 @@
     return live;
    }
   }catch{}
-  try{const data=await(await MangaLibrary.request('/editor/'+encodeURIComponent(id))).json();if(!data.result||!Array.isArray(data.result.regions))throw Error('Invalid editor data');return {...data,tabId:saved.tabId,key:saved.key,...preferences(saved)};}catch(error){
+  try{const data=await(await MangaLibrary.request('/editor/'+encodeURIComponent(id))).json();if(!data.result||!Array.isArray(data.result.regions))throw Error('Invalid editor data');return {...data,tabId:saved.tabId,key:saved.key,coverIdentity:saved.coverIdentity,...preferences(saved)};}catch(error){
    // Pre-change snapshots remain readable; never delete them as a quota fix.
    if(saved.result)return saved;
    throw Error('편집 결과를 불러오지 못했습니다. 원본 만화 탭에서 편집을 다시 열거나 관리 앱 연결을 확인하세요.');

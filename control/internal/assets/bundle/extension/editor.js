@@ -5,6 +5,23 @@ MangaRender.setAssetLoader((id,name)=>rpc({type:'asset',id,name}));
 globalThis.MangaFonts?.setLoader((id,weight)=>rpc({type:'font',id,weight}));
 let result,baseResult,original,cleaned,restored,restoration,selected=0,showOriginal=false,drawSeq=0;
 let lightweightDisplay=false,coverMode='off',soundEffectRestoration=true;
+const {coverAppearanceKey,coverImageKey}=MangaRender;
+let coverChapterKey,coverAppearance=MangaRender.coverAppearance(),coverImageData;
+const currentCoverImage=()=>coverAppearance.style==='custom'?MangaRender.loadCoverImage(coverImageData):undefined;
+async function loadCoverAppearance(saved){
+ const identity=saved.coverIdentity;
+ coverChapterKey=identity?coverAppearanceKey(identity):undefined;
+ const values=await chrome.storage?.local?.get?.(coverChapterKey?[coverChapterKey,coverImageKey]:[coverImageKey])||{};
+ coverAppearance=MangaRender.coverAppearance(values[coverChapterKey]);coverImageData=values[coverImageKey];
+}
+chrome.storage?.onChanged?.addListener((changes,area)=>{
+ if(area!=='local')return;
+ const appearance=changes[coverChapterKey],image=changes[coverImageKey];
+ if(image)coverImageData=image.newValue;
+ if(appearance)coverAppearance=MangaRender.coverAppearance(appearance.newValue);
+ if(!appearance&&!(image&&coverAppearance.style==='custom'))return;
+ if(original&&cleaned!==undefined)draw().catch(error=>tell(error.message));
+});
 const selectedIds=new Set();let selectionAnchor=null;
 let recognitionPending=null;
 let busy=false,bubbleGeometry,displayGeometry,displayMode,outsideTextMode;
@@ -17,8 +34,8 @@ const fontPreview=MangaFontPreview.attach($('font-family'),()=>({region:MangaFon
 async function draw(){
  const seq=++drawSeq;await globalThis.MangaFonts?.analyze(result,original,displayGeometry,lightweightDisplay,soundEffectRestoration?restoration:undefined);await globalThis.MangaFonts?.ensure(result,lightweightDisplay);if(seq!==drawSeq)return;
  const shown=MangaRender.presentation(MangaRender.editedBase(result,baseResult),displayMode,displayGeometry,outsideTextMode,restoration,lightweightDisplay,forceTooltipRestoration,soundEffectRestoration);
- const canvas=document.createElement('canvas'),styles=new Map();
- if(showOriginal){canvas.width=shown.width;canvas.height=shown.height;const ctx=canvas.getContext('2d');ctx.drawImage(await MangaRender.image(original),0,0);MangaRender.paintExposure(ctx,shown,coverMode);}else await MangaRender.render(canvas,shown,original,cleaned,restored,coverMode,undefined,styles);
+ const canvas=document.createElement('canvas'),styles=new Map(),appearance=coverAppearance,coverImage=await currentCoverImage();
+ if(showOriginal){canvas.width=shown.width;canvas.height=shown.height;const ctx=canvas.getContext('2d');ctx.drawImage(await MangaRender.image(original),0,0);MangaRender.paintExposure(ctx,shown,coverMode,appearance,coverImage);}else await MangaRender.render(canvas,shown,original,cleaned,restored,coverMode,undefined,styles,appearance,coverImage);
  if(seq!==drawSeq)return;result=shown;if(!showOriginal){paintedStyles=styles;syncPaint(result.regions[selected]);}fontPreview.update();syncEditMode(result.regions[selected]);$('canvas').width=canvas.width;$('canvas').height=canvas.height;$('canvas').getContext('2d',{willReadFrequently:true}).drawImage(canvas,0,0);if(document.activeElement!==$('rotation'))$('rotation').value=result.regions[selected]?MangaRotation.angle(result.regions[selected]):0;handles();
 }
 function refreshRegions(){
@@ -149,7 +166,7 @@ $('reset').onclick=()=>{if(result.regions[selected]){delete result.regions[selec
 $('toggle').onclick=()=>{showOriginal=!showOriginal;$('toggle').textContent=showOriginal?'번역 보기':'원본 보기';draw();};
 $('apply').onclick=async()=>{if(busy)return;busy=true;select(selected);tell('페이지에 적용하는 중…');try{const applied=await rpc({type:'apply',id:job,result:MangaRender.editedBase(result,baseResult)});if(applied?.result){soundEffectRestoration=applied.soundEffectRestoration!==false;forceTooltipRestoration=applied.forceTooltipRestoration===true;lightweightDisplay=applied.lightweightDisplay===true;result=MangaRender.prepare(applied.result);baseResult=applied.baseResult;displayGeometry=applied.geometry;displayMode=applied.displayMode;outsideTextMode=applied.outsideTextMode;const priorAsset=restoration?.asset;restoration=applied.restoration;if(restoration?.version===1&&(!restored||priorAsset!==restoration.asset))restored=await rpc({type:'asset',id:job,name:restoration.asset||'restored-v1.png'});refreshRegions();await draw();}tell('원본 페이지에 적용했습니다.');}catch(e){tell(e.message);}finally{busy=false;select(selected);}};
 function download(url,name){const a=document.createElement('a');a.href=url;a.download=name;a.click();}
-$('png').onclick=async()=>{try{const c=document.createElement('canvas');await MangaRender.render(c,result,original,cleaned,restored,coverMode);download(c.toDataURL('image/png'),`translated-${job}.png`);}catch(e){tell(e.message);}};
+$('png').onclick=async()=>{try{const c=document.createElement('canvas');await MangaRender.render(c,result,original,cleaned,restored,coverMode,undefined,undefined,coverAppearance,await currentCoverImage());download(c.toDataURL('image/png'),`translated-${job}.png`);}catch(e){tell(e.message);}};
 $('project').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(result,null,2)],{type:'application/json'}));download(url,`translation-${job}.json`);setTimeout(()=>URL.revokeObjectURL(url),10000);};
 let fontScope;
 async function updateEditorFonts(){
@@ -169,7 +186,7 @@ chrome.storage?.onChanged?.addListener((changes,area)=>{
  }
  if(area==='local'&&result&&(changes.fontPolicy||changes.workFontPolicies))updateEditorFonts().then(changed=>{if(changed)draw();}).catch(()=>{});
 });
-(async()=>{try{let saved;try{saved=await rpc({type:'loadEdit',id:job});}catch(error){saved=(await chrome.storage.local.get('edit:'+job))['edit:'+job];if(!saved)throw error;}if(!saved)throw Error('페이지의 편집 버튼으로 열어주세요.');fontScope={pageURL:saved.pageURL,tabId:saved.tabId};await updateEditorFonts().catch(()=>{});coverMode=saved.coverMode||'off';soundEffectRestoration=saved.soundEffectRestoration!==false;forceTooltipRestoration=saved.forceTooltipRestoration===true;lightweightDisplay=saved.lightweightDisplay===true;result=MangaRender.prepare(saved.result);baseResult=saved.baseResult;displayGeometry=saved.geometry;displayMode=saved.displayMode;outsideTextMode=saved.outsideTextMode;restoration=saved.restoration;[original,cleaned]=await Promise.all(['original.png','cleaned.png'].map(name=>rpc({type:'asset',id:job,name})));if(restoration?.version===1)restored=await rpc({type:'asset',id:job,name:restoration.asset||'restored-v1.png'});refreshRegions();await draw();tell(`${result.regions.length}개 영역`);}catch(e){tell(e.message);}})();
+(async()=>{try{let saved;try{saved=await rpc({type:'loadEdit',id:job});}catch(error){saved=(await chrome.storage.local.get('edit:'+job))['edit:'+job];if(!saved)throw error;}if(!saved)throw Error('페이지의 편집 버튼으로 열어주세요.');fontScope={pageURL:saved.pageURL,tabId:saved.tabId};await updateEditorFonts().catch(()=>{});coverMode=saved.coverMode||'off';await loadCoverAppearance(saved);soundEffectRestoration=saved.soundEffectRestoration!==false;forceTooltipRestoration=saved.forceTooltipRestoration===true;lightweightDisplay=saved.lightweightDisplay===true;result=MangaRender.prepare(saved.result);baseResult=saved.baseResult;displayGeometry=saved.geometry;displayMode=saved.displayMode;outsideTextMode=saved.outsideTextMode;restoration=saved.restoration;[original,cleaned]=await Promise.all(['original.png','cleaned.png'].map(name=>rpc({type:'asset',id:job,name})));if(restoration?.version===1)restored=await rpc({type:'asset',id:job,name:restoration.asset||'restored-v1.png'});refreshRegions();await draw();tell(`${result.regions.length}개 영역`);}catch(e){tell(e.message);}})();
 
 setupCoverEditor();
 setupManualMask();

@@ -1,7 +1,11 @@
 (() => {
 if(globalThis.MangaRender)return;
 const image=src=>new Promise((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=()=>reject(Error('이미지 로드 실패'));i.src=src;});
-const direct=region=>['replace','white','restore'].includes(region.mode)&&!!region.translation?.trim()&&!!textLayout(region);
+function direct(region){
+ if(!['replace','white','restore'].includes(region.mode)||!region.translation?.trim())return false;
+ const layout=textLayout(region);
+ return !!layout&&(region.whiteBackground?.kind!=='tiny-balloon-ink'||tinyBalloonProofFits(region,layout,region.whiteBackground));
+}
 let manualAssetLoader;
 const manualImages=new WeakMap();
 function setAssetLoader(loader){manualAssetLoader=loader;}
@@ -135,6 +139,7 @@ function luminance(rgb){
 }
 function resolvePaint(r,samples,light=false,planOutline=false){
  const manual=paintOverride(r);if(manual)return manual;
+ if(r.whiteBackground?.kind==='tiny-balloon-ink')return {fill:'#111111',stroke:null,width:0};
  const original=r.restorationScope==='sound-effect'&&r.restorationMask?.sourceEffectPaint;
  if(!light&&original&&paintColor(original.fill)&&(original.stroke===null||paintColor(original.stroke))){
   if(!r.manual&&!r.manualRestoration&&(!r.outlineChoice||r.outlineChoice==='auto')&&
@@ -175,7 +180,7 @@ function outlineWidth(region,size){
  if(region.outlineChoice==='none')return 0;
  return region.outlineChoice==='white'||region.mode==='restore'?Math.max(2,size*.15):0;
 }
-function textLayout(region,box=region.box,maximum=region.fontSize||24,minimum=8){
+function textLayout(region,box=region.box,maximum=region.fontSize||24,minimum=region.whiteBackground?.kind==='tiny-balloon-ink'?maximum:8){
  if(!Array.isArray(box)||box.length!==4||!box.every(Number.isFinite)||typeof region.translation!=='string')return null;
  const requestedMaximum=Number.isFinite(region.automaticFontMaximum)?Math.max(maximum,region.automaticFontMaximum):maximum;
  const key=[...box,maximum,minimum,requestedMaximum,font(24,region),region.outlineChoice,JSON.stringify(region.textPaint),JSON.stringify(region._paintStyle),!!region._fontLight,region.mode,region.translation,!!region.manual,!!region.layoutOverride,!!region.displayOverride].join('\u0000'),cached=layouts.get(region);
@@ -728,16 +733,18 @@ function letteringBounds(region){
  const points=MangaRotation.corners(region.box,angle),xs=points.map(p=>p[0]),ys=points.map(p=>p[1]);
  return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
 }
+function restorationPixelLayer(mask,result){
+ return {bounds:mask.bounds,read(x,y){
+  restorationMaskCanvas(mask,result);
+  const {bits,width}=restorationMasks.get(mask);
+  return {data:bits,start:(y-mask.bounds[1])*width+x-mask.bounds[0],stride:width,step:1};
+ }};
+}
 function soundFootprint(region,result){
- const mask=region.restorationMask;
  const styled={...region,_paintStyle:resolvePaint(region,null,result._fontLight,true)};
  if(!paintOverride(region)&&direct(region)&&!direct(styled))styled._paintStyle={...styled._paintStyle,stroke:null,widthRatio:undefined};
  return {
-  mask:{bounds:mask.bounds,read(x,y){
-   restorationMaskCanvas(mask,result);
-   const {bits,width}=restorationMasks.get(mask);
-   return {data:bits,start:(y-mask.bounds[1])*width+x-mask.bounds[0],stride:width,step:1};
-  }},
+  mask:restorationPixelLayer(region.restorationMask,result),
   ink:{bounds:letteringBounds(region),read(x,y,w,h){
    const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
    const ctx=canvas.getContext('2d',{willReadFrequently:true});
@@ -1472,6 +1479,371 @@ function sourceWhitePresentation(result){return {...result,regions:result.region
  const bg=result.sourceWhites?.[r.id];if(!forceCandidate(r)||bg?.key!==forceKey(r,result)||!validBox(bg.box,result)||!textLayout({...r,box:bg.box}))return r;
  return {...r,mode:'white',box:bg.box,whiteBackground:bg,whiteScope:'bubble',layoutOverride:true,displayOverride:true,automaticForced:true,rotation:0};
 })};}
+const tinyBalloonDirections=Array.from({length:48},(_,i)=>[Math.cos(i*Math.PI/24),Math.sin(i*Math.PI/24)]);
+const tinyBalloonBounds=([x,y,a,b])=>[x-a,y-b,x+a,y+b];
+function tinyBalloonCandidate(r,result,closed=false){
+ if(result.target!=='Korean'||r.type!=='effect'||r.mode!=='tooltip'||!confirmedPanel(r)||
+    r.manual||r.manualRestoration||r.manualRecognition||r.layoutOverride||r.displayOverride||r.textEdited||
+    r.ocrTruncated||r.ocrUnreliable||r.truncated||r.translationVerificationFailed||r.automaticPunctuation||r.textPaint||
+    (r.outlineChoice&&r.outlineChoice!=='auto')||Number.isFinite(r.rotation)||
+    !r.text?.trim()||!/[가-힣]/u.test(r.translation||'')||!validBox(r.bbox,result)||!validBox(r.box,result))return false;
+ const [l,t,R,B]=r.bbox;
+ if(closed){
+  const limit=Math.min(220,Math.min(result.width,result.height)*.20);
+  return R-l>=12&&B-t>=12&&(R-l>36||B-t>40)&&R-l<=limit&&B-t<=limit&&
+   [...r.text.replace(/\s/gu,'')].length<=32&&[...r.translation.replace(/\s/gu,'')].length<=32;
+ }
+ return R-l>=12&&B-t>=12&&R-l<=36&&B-t<=40&&r.box.every((edge,i)=>edge===r.bbox[i]);
+}
+const tinyBalloonKey=(r,result)=>JSON.stringify([1,result.width,result.height,result.target,r.id,r.text,r.translation,r.bbox,r.box]);
+const hasTinyBalloonGeometry=(r,result,geometry)=>geometry?.width===result.width&&geometry.height===result.height&&
+ geometry.bubbles?.some(b=>b.confidence>=.65&&validBox(b.bbox,result)&&intersection(b.bbox,r.bbox)===boxArea(r.bbox)&&coverage(b,result,r.bbox)>=.98);
+function tinyBalloonOccupied(region,result,bounds,interior){
+ return [...result.regions,...(result.preservedRegions||[])].some(peer=>{
+  if(peer===region||!(peer.text?.trim()||peer.translation?.trim()))return false;
+  const otherInterior=peer.whiteBackground?.kind==='tiny-balloon-ink'&&peer.whiteBackground.interior;
+  if(interior&&otherInterior)return pixelLayersOverlap(restorationPixelLayer(interior,result),restorationPixelLayer(otherInterior,result));
+  const boxes=[peer.bbox];
+  if(peer.restorationScope==='sound-effect'&&!peer.layoutOverride&&!peer.displayOverride){
+   const mask=peer.restorationMask;
+   if(restorationMaskOverlaps(mask,result,bounds))return true;
+   const box=letteringBounds(peer);
+   if(intersection(box,bounds)){
+    const x=Math.floor(Math.max(box[0],bounds[0])),y=Math.floor(Math.max(box[1],bounds[1]));
+    const w=Math.ceil(Math.min(box[2],bounds[2]))-x,h=Math.ceil(Math.min(box[3],bounds[3]))-y;
+    const {data}=soundFootprint(peer,result).ink.read(x,y,w,h);
+    for(let i=3;i<data.length;i+=4)if(data[i])return true;
+   }
+  }else{
+   if(validBox(peer.box,result))boxes.push(letteringBounds(peer));
+   if(peer.mode==='restore')boxes.push(peer.manualRestoration?.mask?.bounds||peer.restorationMask?.bounds);
+  }
+  if(peer.mode==='replace'&&!peer.manual&&validBox(peer.bbox,result)){
+   const [l,t,r,b]=peer.bbox;boxes.push([l-3,t-3,r+3,b+3]);
+  }
+  if(peer.mode==='white'){
+   const bg=peer.whiteBackground;
+   if(bg?.kind==='tiny-balloon-ink')boxes.push(bg.interior?.bounds||tinyBalloonBounds(bg.ellipse));
+   else if(bg?.kind==='source-ink')boxes.push(bg.mask?.bounds);
+   else if(bg?.kind==='bubble')boxes.push(bg.bbox);
+   else for(const box of [peer.box,peer.bbox].filter(b=>validBox(b,result)))boxes.push(letteringBounds({...peer,box:[box[0]-4,box[1]-4,box[2]+4,box[3]+4]}));
+  }
+  return boxes.some(box=>Array.isArray(box)&&box.length===4&&box.every(Number.isFinite)&&
+   (interior?restorationMaskOverlaps(interior,result,box):intersection(box,bounds)>0));
+ });
+}
+function tinyBalloonRidge(tone,x,y,a,b,step){
+ const quadrants=[0,0,0,0];let hits=0,firstGap=0,gap=0,longestGap=0,strength=0;
+ for(let i=0;i<48;i+=step){
+  const [u,v]=tinyBalloonDirections[i],nx=u/a,ny=v/b,scale=2.65/Math.hypot(nx,ny);
+  const px=x+a*u,py=y+b*v,dx=nx*scale,dy=ny*scale;
+  const dip=Math.min(tone(px-dx,py-dy),tone(px+dx,py+dy))-tone(px,py);
+  if(dip>=18){hits++;quadrants[Math.floor(i/12)]++;strength+=Math.min(70,dip);gap=0;}
+  else{gap++;longestGap=Math.max(longestGap,gap);if(!hits)firstGap++;}
+ }
+ return {hits,quadrants,gap:Math.max(longestGap,firstGap+gap),score:hits+strength/1500};
+}
+function fitTinyBalloon(tone,box){
+ const [l,t,r,b]=box,w=(r-l)/2,h=(b-t)/2,cx=(l+r)/2,cy=(t+b)/2;
+ function rank(list,ellipse,ridge,limit){
+  if(list.length===limit&&ridge.score<=list.at(-1).score)return;
+  list.push({ellipse,...ridge});list.sort((a,b)=>b.score-a.score);
+  if(list.length>limit)list.pop();
+ }
+ const seeds=[];
+ for(let dx=-6;dx<=6;dx+=2)for(let dy=-6;dy<=6;dy+=2)
+ for(let da=-2;da<=4;da+=2)for(let db=-2;db<=4;db+=2){
+  const ellipse=[cx+dx,cy+dy,w+da,h+db];
+  rank(seeds,ellipse,tinyBalloonRidge(tone,...ellipse,2),12);
+ }
+ if(seeds[0].score<12)return null;
+ const seen=new Set(),refined=[];let best=null;
+ for(const step of [1,.5]){
+  for(const {ellipse:[x,y,a,b]} of step===1?seeds:refined){
+   for(const dx of [-step,0,step])for(const dy of [-step,0,step])
+   for(const da of [-step,0,step])for(const db of [-step,0,step]){
+    const ellipse=[x+dx,y+dy,a+da,b+db],key=ellipse.join(',');
+    if(ellipse[2]>w+5||ellipse[3]>h+5||seen.has(key))continue;seen.add(key);
+    const ridge=tinyBalloonRidge(tone,...ellipse,1);
+    if(step===1)rank(refined,ellipse,ridge,8);
+    if(ridge.hits>=36&&ridge.quadrants.every(n=>n>=6)&&ridge.gap<=8&&(!best||ridge.score>best.score))best={ellipse,...ridge};
+   }
+  }
+ }
+ return best;
+}
+// The sampled chords form an inscribed polygon. Keeping the entire pixel
+// square (or glyph bounds) three pixels inside each chord preserves the rim.
+const tinyBalloonEdges=new WeakMap();
+function tinyBalloonContains(ellipse,left,top,right,bottom){
+ let edges=tinyBalloonEdges.get(ellipse);
+ if(!edges){
+  const [x,y,a,b]=ellipse;
+  edges=tinyBalloonDirections.map(([u,v],i)=>{
+   const [U,V]=tinyBalloonDirections[(i+1)%48],dx=a*(U-u),dy=b*(V-v),length=Math.hypot(dx,dy);
+   const nx=dy/length,ny=-dx/length;
+   return [nx,ny,(x+a*u)*nx+(y+b*v)*ny-3];
+  });
+  tinyBalloonEdges.set(ellipse,edges);
+ }
+ return edges.every(([nx,ny,limit])=>nx*(nx>0?right:left)+ny*(ny>0?bottom:top)<=limit);
+}
+function tinyBalloonInk(result,r,ellipse,pixel){
+ const [l,t,R,B]=r.bbox,bounds=[Math.ceil(l),Math.ceil(t),Math.floor(R),Math.floor(B)];
+ const [left,top,right,bottom]=bounds,w=right-left,h=bottom-top;
+ const tones=new Uint8Array(w*h),inside=new Uint8Array(w*h),paper=[];
+ const [x0,y0,x1,y1]=tinyBalloonBounds(ellipse);
+ let area=0,outside=0,outsideBright=0;
+ for(let y=Math.floor(y0);y<y1;y++)for(let x=Math.floor(x0);x<x1;x++){
+  if(!tinyBalloonContains(ellipse,x,y,x+1,y+1))continue;
+  const [tone,neutral]=pixel(x,y);
+  if(!Number.isFinite(tone))return null;
+  area++;
+  if(neutral&&tone>=235)paper.push(tone);
+  if(x<left||x>=right||y<top||y>=bottom){
+   if(tone<170)return null;
+   outside++;if(neutral&&tone>=230)outsideBright++;
+  }else{
+   const i=(y-top)*w+x-left;inside[i]=1;tones[i]=tone;
+  }
+ }
+ if(paper.length<area*.2||outsideBright<outside*.85)return null;
+ paper.sort((a,b)=>a-b);
+ const fill=paper[Math.floor(paper.length*.7)];
+ if(!(fill>=240)||fill-paper[Math.floor(paper.length*.2)]>16)return null;
+ const bits=new Uint8Array(w*h);let cores=0;
+ for(let i=0;i<tones.length;i++){
+  if(!inside[i]||tones[i]>fill-75)continue;
+  cores++;
+  const x=i%w,y=Math.floor(i/w);
+  for(let yy=Math.max(0,y-1);yy<=Math.min(h-1,y+1);yy++)for(let xx=Math.max(0,x-1);xx<=Math.min(w-1,x+1);xx++){
+   const at=yy*w+xx;if(inside[at]&&tones[at]<=fill-9)bits[at]=1;
+  }
+ }
+ if(cores<8||cores>area*.55)return null;
+ const runs=[];
+ for(let i=0;i<bits.length;i++){
+  if(!bits[i])continue;
+  const start=i;while(bits[i+1])i++;
+  runs.push(start,i-start+1);
+ }
+ return {fill,mask:{width:result.width,height:result.height,bounds,runs}};
+}
+function closedBalloonInk(result,r,left,top,width,height,tones,data){
+ const count=width*height,paper=new Uint8Array(count),seen=new Uint8Array(count);
+ const neutral=i=>{
+  const k=i*4,a=data[k],b=data[k+1],c=data[k+2];
+  return data[k+3]===255&&Math.max(a,b,c)-Math.min(a,b,c)<=12;
+ };
+ for(let i=0;i<count;i++)paper[i]=tones[i]>=210&&neutral(i);
+ const edge=i=>i<width||i>=count-width||i%width===0||i%width===width-1;
+ const neighbors=(i,visit)=>{
+  if(i%width)visit(i-1);
+  if(i%width<width-1)visit(i+1);
+  if(i>=width)visit(i-width);
+  if(i<count-width)visit(i+width);
+ };
+ const [l,t,R,B]=r.bbox.map((v,i)=>(i<2?Math.ceil(v):Math.floor(v))-(i%2?top:left));
+ let component=[],bestOverlap=0;
+ for(let y=t;y<B;y++)for(let x=l;x<R;x++){
+  const seed=y*width+x;
+  if(seen[seed]||!paper[seed])continue;
+  const queue=[seed];seen[seed]=1;
+  let open=false,overlap=0;
+  for(let j=0;j<queue.length;j++){
+   const i=queue[j],px=i%width,py=Math.floor(i/width);
+   open||=edge(i);
+   if(px>=l&&px<R&&py>=t&&py<B)overlap++;
+   neighbors(i,k=>{if(paper[k]&&!seen[k]){seen[k]=1;queue.push(k);}});
+  }
+  if(!open&&overlap>bestOverlap){component=queue;bestOverlap=overlap;}
+ }
+ if(bestOverlap<(R-l)*(B-t)*.27)return null;
+
+ // Flood the complement from the crop edge. Holes in the paper component
+ // can contain glyphs, but any ink attached to the exterior stays protected.
+ const exterior=new Uint8Array(count),queue=[];
+ for(const i of component)exterior[i]=255;
+ for(let i=0;i<count;i++)if(edge(i)){exterior[i]=1;queue.push(i);}
+ for(let j=0;j<queue.length;j++)neighbors(queue[j],k=>{if(!exterior[k]){exterior[k]=1;queue.push(k);}});
+
+ let x0=width,y0=height,x1=0,y1=0,rim=0,darkRim=0,area=0,pale=0,cores=0,stray=0,opaqueNeutral=0;
+ const histogram=new Uint32Array(256),safe=new Uint8Array(count),ink=new Uint8Array(count);
+ for(let i=0;i<count;i++){
+  if(exterior[i]===1)continue;
+  const x=i%width,y=Math.floor(i/width);
+  x0=Math.min(x0,x);x1=Math.max(x1,x+1);y0=Math.min(y0,y);y1=Math.max(y1,y+1);
+  area++;
+  const isNeutral=neutral(i);
+  if(isNeutral)opaqueNeutral++;
+  if(isNeutral&&tones[i]>=235){pale++;histogram[Math.round(tones[i])]++;}
+  neighbors(i,k=>{if(exterior[k]===1){rim++;if(tones[k]<195&&neutral(k))darkRim++;}});
+  if(x<3||y<3||x+3>=width||y+3>=height)continue;
+  let clear=true;
+  for(let dy=-3;dy<=3&&clear;dy++)for(let dx=-3;dx<=3;dx++){
+   if(exterior[i+dy*width+dx]===1){clear=false;break;}
+  }
+  if(clear)safe[i]=1;
+  if(tones[i]>165)continue;
+  if(x<l||x>=R||y<t||y>=B){stray++;continue;}
+  if(!clear)return null;
+  cores++;
+ }
+ if(rim<32||darkRim<rim*.75||pale<area*.64||opaqueNeutral<area*.985||
+    cores<12||cores>area*.28||stray>Math.min(12,cores*.025)||
+    x1-x0<(R-l)*.82||y1-y0<(B-t)*.82||area>(R-l)*(B-t)*3.4)return null;
+ let fill=235,accumulated=histogram[fill];
+ while(accumulated<pale*.7&&fill<255)accumulated+=histogram[++fill];
+ if(fill<240)return null;
+ for(let y=t;y<B;y++)for(let x=l;x<R;x++){
+  const i=y*width+x;
+  if(!safe[i]||tones[i]>165)continue;
+  for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){
+   const k=i+dy*width+dx;
+   if(safe[k]&&tones[k]<=fill-8&&x+dx>=l&&x+dx<R&&y+dy>=t&&y+dy<B)ink[k]=1;
+  }
+ }
+ const encode=(bits,a,b,c,d)=>{
+  const runs=[],stride=c-a;
+  for(let y=b;y<d;y++)for(let x=a;x<c;x++){
+   if(!bits[y*width+x])continue;
+   const start=x;
+   while(x+1<c&&bits[y*width+x+1])x++;
+   runs.push((y-b)*stride+start-a,x-start+1);
+  }
+  return {width:result.width,height:result.height,bounds:[a+left,b+top,c+left,d+top],runs};
+ };
+ return {fill,interior:encode(safe,x0,y0,x1,y1),mask:encode(ink,l,t,R,B)};
+}
+async function sourceTinyBalloons(result,original){
+ const candidates=result.regions.filter(r=>tinyBalloonCandidate(r,result)||tinyBalloonCandidate(r,result,true));
+ if(!candidates.length)return {};
+ const source=await image(original);
+ if(source.width!==result.width||source.height!==result.height)return {};
+ const proofs=Object.create(null),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+ try{
+  for(const r of candidates){
+   await new Promise(resolve=>setTimeout(resolve,0));
+   const [l,t,R,B]=r.bbox,closed=tinyBalloonCandidate(r,result,true);
+   const pad=closed?Math.min(52,Math.max(24,Math.ceil(Math.max(R-l,B-t)*.32))):20;
+   const left=Math.max(0,Math.floor(l)-pad),top=Math.max(0,Math.floor(t)-pad);
+   const width=Math.min(result.width,Math.ceil(R)+pad)-left,height=Math.min(result.height,Math.ceil(B)+pad)-top;
+   if(!closed&&(left!==Math.floor(l)-pad||top!==Math.floor(t)-pad||left+width!==Math.ceil(R)+pad||top+height!==Math.ceil(B)+pad))continue;
+   canvas.width=width;canvas.height=height;ctx.drawImage(source,left,top,width,height,0,0,width,height);
+   const {data}=ctx.getImageData(0,0,width,height),tones=new Float32Array(width*height);
+   for(let i=0;i<tones.length;i++)tones[i]=.299*data[i*4]+.587*data[i*4+1]+.114*data[i*4+2];
+   if(closed){
+    const ink=closedBalloonInk(result,r,left,top,width,height,tones,data);
+    if(ink&&!tinyBalloonOccupied(r,result,ink.interior.bounds,ink.interior))
+     proofs[r.id]={kind:'tiny-balloon-ink',version:1,key:tinyBalloonKey(r,result),...ink};
+    continue;
+   }
+   const tone=(px,py)=>{
+    const x=px-left-.5,y=py-top-.5,ix=Math.floor(x),iy=Math.floor(y),u=x-ix,v=y-iy,i=iy*width+ix;
+    return (tones[i]*(1-u)+tones[i+1]*u)*(1-v)+(tones[i+width]*(1-u)+tones[i+width+1]*u)*v;
+   };
+   // An unrelated high-contrast arc can pass near an OCR box. Check its
+   // enclosed paper and ownership independently before authorizing erasure.
+   const fit=fitTinyBalloon(tone,r.bbox);
+   if(!fit||tinyBalloonOccupied(r,result,tinyBalloonBounds(fit.ellipse)))continue;
+   const ink=tinyBalloonInk(result,r,fit.ellipse,(x,y)=>{
+    const i=(y-top)*width+x-left,k=i*4;
+    return [data[k+3]===255?Math.round(tones[i]):NaN,Math.max(data[k],data[k+1],data[k+2])-Math.min(data[k],data[k+1],data[k+2])<=12];
+   });
+   if(!ink)continue;
+   const {ellipse,hits,quadrants,gap}=fit;
+   proofs[r.id]={kind:'tiny-balloon-ink',version:1,key:tinyBalloonKey(r,result),ellipse,hits,quadrants,gap,...ink};
+  }
+ }finally{canvas.width=canvas.height=0;}
+ return proofs;
+}
+function tinyBalloonFits(region,layout,ellipse){
+ if(!Array.isArray(ellipse)||ellipse.length!==4||!ellipse.every(Number.isFinite)||ellipse[2]<=3||ellipse[3]<=3)return false;
+ const [l,t,r,b]=region.box,cx=(l+r)/2;
+ let y=(t+b-layout.height)/2;
+ for(const m of layout.metrics){
+  const top=y+(m.height-m.ascent-m.descent)/2;
+  const halfWidth=(m.left+m.right)/2;
+  if(!tinyBalloonContains(ellipse,cx-halfWidth-.5,top-.5,cx+halfWidth+.5,top+m.ascent+m.descent+.5))return false;
+  y+=m.height;
+ }
+ return true;
+}
+function tinyBalloonProofFits(region,layout,bg){
+ if(!bg.interior)return tinyBalloonFits(region,layout,bg.ellipse);
+ if(globalThis.MangaRotation?.angle(region))return false;
+ const decoded=restorationMasks.get(bg.interior);
+ if(!decoded)return false;
+ const [left,top,right,bottom]=bg.interior.bounds;
+ const [l,t,r,b]=region.box,cx=(l+r)/2;
+ let y=(t+b-layout.height)/2;
+ for(const m of layout.metrics){
+  const inkTop=y+(m.height-m.ascent-m.descent)/2,halfWidth=(m.left+m.right)/2;
+  const x0=Math.floor(cx-halfWidth-.5),x1=Math.ceil(cx+halfWidth+.5);
+  const y0=Math.floor(inkTop-.5),y1=Math.ceil(inkTop+m.ascent+m.descent+.5);
+  if(x0<left||x1>right||y0<top||y1>bottom)return false;
+  for(let py=y0;py<y1;py++)for(let px=x0;px<x1;px++)
+   if(!decoded.bits[(py-top)*decoded.width+px-left])return false;
+  y+=m.height;
+ }
+ return true;
+}
+function tinyBalloonPresentation(result,geometry,allowEllipse){
+ if(!result.sourceTinyBalloons)return result;
+ const regions=[...result.regions],shown={...result,regions};
+ for(let i=0;i<regions.length;i++){
+  const r=regions[i],bg=result.sourceTinyBalloons[r.id];
+  if(bg?.kind!=='tiny-balloon-ink'||bg.version!==1||!tinyBalloonCandidate(r,result,!!bg.interior)||bg.key!==tinyBalloonKey(r,result))continue;
+  const {ellipse,interior,mask}=bg;
+  if(!interior&&!allowEllipse)continue;
+  let bounds;
+  if(interior){
+   bounds=interior.bounds;
+   if(!validBox(bounds,result)||!intersection(bounds,r.bbox)||!interior.runs?.length||
+      bounds[2]-bounds[0]>Math.ceil(r.bbox[2]-r.bbox[0])+105||
+      bounds[3]-bounds[1]>Math.ceil(r.bbox[3]-r.bbox[1])+105)continue;
+  }else{
+   if(!Array.isArray(ellipse)||ellipse.length!==4||!ellipse.every(Number.isFinite)||ellipse[2]<=3||ellipse[3]<=3)continue;
+   bounds=tinyBalloonBounds(ellipse);
+   if(!validBox(bounds,result)||!Array.isArray(bg.quadrants)||bg.quadrants.length!==4||bg.quadrants.some(n=>!Number.isInteger(n)||n<6||n>12)||
+      bg.hits<36||bg.hits!==bg.quadrants.reduce((sum,n)=>sum+n,0)||!Number.isInteger(bg.gap)||bg.gap<0||bg.gap>8)continue;
+  }
+  if(!Number.isInteger(bg.fill)||bg.fill<240||bg.fill>255||
+     hasTinyBalloonGeometry(r,result,geometry)||tinyBalloonOccupied(r,shown,bounds,interior))continue;
+  if(!validBox(mask?.bounds,result)||intersection(mask.bounds,r.bbox)!==boxArea(mask.bounds)||!mask.runs?.length)continue;
+  try{
+   restorationMaskCanvas(mask,result);
+   if(interior)restorationMaskCanvas(interior,result);
+  }catch{continue;}
+  const {bits,width}=restorationMasks.get(mask),[left,top]=mask.bounds;
+  const contains=interior?(x,y)=>{
+   const [l,t,r,b]=bounds;
+   return x>=l&&x<r&&y>=t&&y<b&&restorationMasks.get(interior).bits[(y-t)*(r-l)+x-l];
+  }:(x,y)=>tinyBalloonContains(ellipse,x,y,x+1,y+1);
+  if(bits.some((on,p)=>on&&!contains(left+p%width,top+Math.floor(p/width))))continue;
+  const [l,t,R,B]=bounds,[x,y,a,b]=ellipse||[(l+R)/2,(t+B)/2,(R-l)/2,(B-t)/2];
+  const maximum=Math.max(8,Math.min(32,Math.floor(r.fontSize||24)));
+  let best;
+  // The layout box can span the ellipse, but each measured glyph line must
+  // clear the inset. Narrow boxes let short vertical captions wrap naturally.
+  const centers=interior?[[x,y],[(r.bbox[0]+r.bbox[2])/2,(r.bbox[1]+r.bbox[3])/2],[x,y-b*.25],[x,y+b*.25]]:[[x,y]];
+  layoutSearch: for(const [cx,cy] of centers)for(let halfWidth=Math.floor(a);halfWidth>=6;halfWidth-=interior?2:1){
+   const halfHeight=Math.min(cy-t,B-cy);
+   const box=[cx-halfWidth,cy-halfHeight,cx+halfWidth,cy+halfHeight];
+   const row={...r,box,mode:'white',whiteScope:'bubble',whiteBackground:bg,automaticLayout:true,automaticRestoration:true};
+   for(let size=maximum;size>=(best?.layout.fontSize||8);size--){
+    row.fontSize=size;
+    const layout=textLayout(row,box,size,size);
+    if(!layout||!tinyBalloonProofFits(row,layout,bg))continue;
+    if(!best||layout.fontSize>best.layout.fontSize||layout.breaks<best.layout.breaks)best={row:{...row},layout};
+    if(interior&&size===maximum&&!layout.breaks)break layoutSearch;
+    break;
+   }
+  }
+  if(best)regions[i]=best.row;
+ }
+ return shown;
+}
 function resolvedDialogueDuplicates(result){
  const rows=result.regions,drop=new Set(),unions=new Map(),norm=s=>typeof s==='string'?s.normalize('NFKC').replace(/\s+/gu,''):'';
  for(const e of rows){if(e.type!=='effect'||e.manual||e.displayOverride||!(e.detectorConfidence<.35))continue;
@@ -1502,7 +1874,9 @@ function presentation(result,mode,geometry,outsideMode='tooltip',restoration,lig
  const hasSounds=displayed.regions.some(r=>r.restorationScope==='sound-effect');
  if(hasSounds&&globalThis.MangaFonts)displayed=MangaFonts.decorate(displayed,lightweight);
  if(globalThis.MangaRotation)displayed=MangaRotation.apply(displayed,textLayout,lightweight);
- if(!hasSounds)return displayed;
+ const restoreSmallBalloons=!lightweight&&(outsideMode==='restore'||mode==='white');
+ const withTinyBalloons=value=>restoreSmallBalloons?tinyBalloonPresentation(value,geometry,sounds&&outsideMode==='restore'):value;
+ if(!hasSounds)return withTinyBalloons(displayed);
  const fixed=displayed.regions.filter(r=>direct(r)&&r.restorationScope!=='sound-effect').map(letteringBounds);
  const accepted=displayed.regions.filter(r=>r.restorationScope==='sound-effect'&&(r.layoutOverride||r.displayOverride)).map(r=>soundFootprint(r,displayed));
  const placed={...displayed,regions:displayed.regions.map((r,i)=>{
@@ -1528,7 +1902,7 @@ function presentation(result,mode,geometry,outsideMode='tooltip',restoration,lig
   accepted.push(footprint);
   return candidate;
  })};
- return alignSoundLettering(placed,shown);
+ return withTinyBalloons(alignSoundLettering(placed,shown));
  }finally{presentationMeasures=previousMeasures;presentationWraps=previousWraps;presentationSegments=previousSegments;}
 }
 function editedBase(result,base){
@@ -1540,7 +1914,12 @@ function editedBase(result,base){
   if(!prior)return restored;
   if(!region.textEdited&&region.restorationScope==='sound-effect'&&region.translation===region.restorationMask?.translation)restored.translation=prior.translation;
   if(region.text!==prior.text||restored.translation!==prior.translation)restored.textEdited=true;
+  const automaticBalloon=region.whiteBackground?.kind==='tiny-balloon-ink';
   const keys=region.displayOverride?[]:['mode','whiteScope','whiteBackground','displayOverride','restorationMask'];
+  if(automaticBalloon&&region.displayOverride){
+   keys.push('whiteScope','whiteBackground');
+   if(region.mode==='white')keys.push('mode');
+  }
   if(!region.layoutOverride)keys.push('box','fontSize','color');
   for(const key of keys){
    if(Object.hasOwn(prior,key))restored[key]=prior[key];else delete restored[key];
@@ -1551,8 +1930,16 @@ function editedBase(result,base){
 }
 function paintWhite(context,result,region){
  if(region.mode!=='white'||!region.translation?.trim()||!direct(region))return;
- if(region.whiteBackground?.kind==='source-ink'){
-  const bg=region.whiteBackground;if(bg.version!==1)return;const mask=restorationMaskCanvas(bg.mask,result),layer=document.createElement('canvas');layer.width=mask.width;layer.height=mask.height;const c=layer.getContext('2d');c.drawImage(mask,0,0);c.globalCompositeOperation='source-in';c.fillStyle='#fff';c.fillRect(0,0,layer.width,layer.height);context.drawImage(layer,...bg.mask.bounds.slice(0,2));layer.width=layer.height=0;return;
+ if(['source-ink','tiny-balloon-ink'].includes(region.whiteBackground?.kind)){
+  const bg=region.whiteBackground;
+  if(bg.version!==1)return;
+  const mask=restorationMaskCanvas(bg.mask,result),layer=document.createElement('canvas');
+  layer.width=mask.width;layer.height=mask.height;
+  const c=layer.getContext('2d');c.drawImage(mask,0,0);c.globalCompositeOperation='source-in';
+  c.fillStyle=bg.kind==='tiny-balloon-ink'?`rgb(${bg.fill},${bg.fill},${bg.fill})`:'#fff';
+  c.fillRect(0,0,layer.width,layer.height);
+  context.drawImage(layer,...bg.mask.bounds.slice(0,2));layer.width=layer.height=0;
+  return;
  }
  if(region.whiteBackground?.kind==='bubble'){
   const mask=paintedWhiteMask(region.whiteBackground);
@@ -1600,7 +1987,7 @@ function explicitTextEdit(r){
  return r.manual||r.manualRecognition||r.textEdited||(!r.automaticForced&&(r.displayOverride||r.layoutOverride));
 }
 function originalPunctuation(r){
- return !explicitTextEdit(r)&&typeof r.text==='string'&&r.text.trim()!==''&&/^[\p{P}\s⋯～]+$/u.test(r.text);
+ return !explicitTextEdit(r)&&typeof r.text==='string'&&r.text.trim()!==''&&/^[\p{P}\p{Variation_Selector}\s⋯～♡♥♩♪♫♬]+$/u.test(r.text);
 }
 function prepare(result){
  const edited=result.regions.map(editedSound);
@@ -1659,7 +2046,109 @@ function restorationMaskOverlaps(mask,result,box){
  for(let y=Math.max(y0,Math.floor(box[1]));y<Math.min(y1,Math.ceil(box[3]));y++)for(let x=Math.max(x0,Math.floor(box[0]));x<Math.min(x1,Math.ceil(box[2]));x++)if(bits[(y-y0)*width+x-x0])return true;
  return false;
 }
-function exposureBoxes(result,mode){
+function repairSoundPaper(ctx,result,region,original,patch){
+ const mask=region.restorationMask,paint=mask.sourceEffectPaint,fill=paintColor(paint?.fill);
+ if(region.type!=='effect'||region.restorationScope!=='sound-effect'||!region.automaticRestoration||explicitTextEdit(region)||
+    mask.scope!=='sound-effect'||mask.proof!=='instance-and-glyphs-v1'||mask.id!==region.id||mask.sourceText!==region.text||
+    !validBox(mask.sourceBox,result)||!validBox(region.bbox,result)||!mask.sourceBox.every((v,i)=>v===region.bbox[i])||
+    paint?.stroke!==null||!fill||!blackInk(fill))return;
+ const {bits,width,height}=restorationMasks.get(mask),area=bits.length;
+ if(area>Math.min(120000,result.width*result.height*.05)||!Number.isInteger(mask.maskPixels)||mask.maskPixels<24||mask.maskPixels>area*.65)return;
+ const fringe=5,ring=8,[x0,y0,x1,y1]=mask.bounds;
+ const left=x0-ring,top=y0-ring,right=x1+ring,bottom=y1+ring,w=right-left,h=bottom-top,tile=[left,top,right,bottom];
+ if(left<0||top<0||right>result.width||bottom>result.height)return;
+
+ // Measure from the authorized pixels, including corners and interior gaps.
+ const distances=new Uint8Array(w*h).fill(ring+1);
+ let count=0;
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  if(!bits[y*width+x])continue;
+  distances[(y+ring)*w+x+ring]=0;
+  count++;
+ }
+ if(count!==mask.maskPixels)return;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const p=y*w+x;
+  if(x)distances[p]=Math.min(distances[p],distances[p-1]+1);
+  if(y)distances[p]=Math.min(distances[p],distances[p-w]+1);
+ }
+ for(let y=h-1;y>=0;y--)for(let x=w-1;x>=0;x--){
+  const p=y*w+x;
+  if(x+1<w)distances[p]=Math.min(distances[p],distances[p+1]+1);
+  if(y+1<h)distances[p]=Math.min(distances[p],distances[p+w]+1);
+ }
+ for(const peer of [...result.regions,...(result.preservedRegions||[])]){
+  if(peer===region)continue;
+  const bounds=[peer.bbox,peer.box,validBox(peer.box,result)?letteringBounds(peer):null,peer.restorationMask?.bounds,
+   peer.manualRestoration?.mask?.bounds,peer.whiteBackground?.mask?.bounds,peer.whiteBackground?.box];
+  for(const box of bounds){
+   if(!Array.isArray(box)||!intersection(box,tile))continue;
+   for(let y=Math.max(top,Math.floor(box[1]));y<Math.min(bottom,Math.ceil(box[3]));y++){
+    for(let x=Math.max(left,Math.floor(box[0]));x<Math.min(right,Math.ceil(box[2]));x++){
+     const distance=distances[(y-top)*w+x-left];
+     if(distance>0&&distance<=ring)return;
+    }
+   }
+  }
+ }
+
+ const layer=document.createElement('canvas');layer.width=w;layer.height=h;
+ try{
+  const surface=layer.getContext('2d',{willReadFrequently:true});
+  surface.drawImage(original,left,top,w,h,0,0,w,h);
+  const source=surface.getImageData(0,0,w,h).data,restored=patch.getImageData(0,0,width,height).data;
+  const pale=(data,i,minimum)=>{
+   const low=Math.min(data[i],data[i+1],data[i+2]),high=Math.max(data[i],data[i+1],data[i+2]);
+   return data[i+3]===255&&low>=minimum&&high-low<=5;
+  };
+  const samples=[[],[],[]];
+  let dark=0;
+  for(let p=0;p<distances.length;p++){
+   const distance=distances[p],i=p*4;
+   if(distance>ring)continue;
+   const x=p%w,y=Math.floor(p/w);
+   if(distance===0){
+    if(!pale(restored,((y-ring)*width+x-ring)*4,240)||source[i+3]!==255)return;
+    if(Math.max(source[i],source[i+1],source[i+2])<=96)dark++;
+    continue;
+   }
+   if(x+left===0||y+top===0||x+left===result.width-1||y+top===result.height-1||
+      !pale(source,i,distance>fringe?245:230))return;
+   if(distance>fringe)for(let c=0;c<3;c++)samples[c].push(source[i+c]);
+  }
+  if(dark<count*.05||samples[0].length<32)return;
+  const paper=samples.map(values=>values.sort((a,b)=>a-b)[Math.floor(values.length/2)]);
+  const stable=samples.every((values,c)=>{
+   const level=paper[c];
+   return values[0]>=level-10&&values.at(-1)<=level+10&&values.filter(v=>Math.abs(v-level)<=4).length>=values.length*.95;
+  });
+  if(!stable)return;
+  for(let i=0;i<restored.length;i+=4){
+   if(restored[i+3]&&paper.some((value,c)=>Math.abs(restored[i+c]-value)>12))return;
+  }
+
+  // Replace only the darkened paper. Taper the correction through the outer
+  // two fringe pixels, leaving the restored patch and reference ring intact.
+  const correction=surface.createImageData(w,h),weights=[0,1,1,1,.9,.65];
+  let innerGhost=0,fringePixels=0,stableFringe=0;
+  for(let p=0;p<distances.length;p++){
+   const d=distances[p],i=p*4;
+   if(!d||d>fringe)continue;
+   fringePixels++;
+   if(paper.every((value,c)=>Math.abs(source[i+c]-value)<=5))stableFringe++;
+   if(!paper.every((value,c)=>source[i+c]<=value-4))continue;
+   for(let c=0;c<3;c++)correction.data[i+c]=source[i+c]+(paper[c]-source[i+c])*weights[d];
+   correction.data[i+3]=255;
+   if(d<=3)innerGhost++;
+  }
+  if(innerGhost<4||stableFringe<fringePixels*.75)return;
+  surface.putImageData(correction,0,0);
+  ctx.drawImage(layer,left,top);
+ }catch{
+  // A failed optional paper correction must leave the verified patch visible.
+ }finally{layer.width=layer.height=0;}
+}
+function exposureBoxes(result,mode,markAutomatic=false){
  if(!['body','chest','manual'].includes(mode))return [];
  const auto=result.exposure,edits=result.coverEdits||{},hidden=new Set(Array.isArray(edits.hidden)?edits.hidden:[]);
  const boxes=auto?.version===1&&auto.width===result.width&&auto.height===result.height&&Array.isArray(auto[mode])?auto[mode]:[];
@@ -1669,16 +2158,16 @@ function exposureBoxes(result,mode){
   return b[0]<b[2]&&b[1]<b[3]?b:null;
  }
  const rows=[];
- function append(row,box){
+ function append(row,box,automatic=false){
   const rotation=Number.isFinite(row.rotation)?row.rotation%360:0;
-  rows.push({id:row.id,box,...(row.style?{style:row.style}:{}),...(rotation?{rotation}:{})});
+  rows.push({id:row.id,box,...(markAutomatic&&automatic?{automatic:true}:{}),...(row.style?{style:row.style}:{}),...(rotation?{rotation}:{})});
  }
  boxes.forEach((source,i)=>{
   const id=mode+'-'+i,original=clipped(source);
   if(hidden.has(id)||!original)return;
   const edit=edits.adjust?.[id];
   const box=Array.isArray(edit?.sourceBox)&&edit.sourceBox.length===4&&source.every((v,k)=>v===edit.sourceBox[k])&&clipped(edit.box);
-  append(box?{id,rotation:edit.rotation}:{id},box||original);
+  append(box?{id,rotation:edit.rotation,style:edit.style}:{id},box||original,true);
  });
  for(const row of Array.isArray(edits.add)?edits.add:[]){
   const box=clipped(row?.box);
@@ -1686,15 +2175,44 @@ function exposureBoxes(result,mode){
  }
  return rows;
 }
-function paintExposure(ctx,result,mode){
- for(const {box,style,rotation=0} of exposureBoxes(result,mode)){
+function coverAppearance(value){
+ const style=['solid','custom'].includes(value?.style)?value.style:'mosaic';
+ const block=Number.isFinite(value?.block)?Math.max(5,Math.min(256,Math.round(value.block))):null;
+ return {style,block};
+}
+const coverAppearanceKey=identity=>'cover-appearance:'+identity;
+const coverImageKey='chapter-cover-image';
+let lastCoverImage,decodedCoverImage;
+async function decodeCoverImage(data){
+ try{
+  const bytes=Uint8Array.from(atob(data.slice('data:image/jpeg;base64,'.length)),byte=>byte.charCodeAt(0));
+  const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}));
+  if(bitmap.width<=384&&bitmap.height<=384)return bitmap;
+  bitmap.close();
+ }catch{}
+ return null;
+}
+function loadCoverImage(data){
+ if(data===lastCoverImage)return decodedCoverImage;
+ lastCoverImage=undefined;decodedCoverImage=undefined;
+ if(typeof data!=='string'||data.length>350000||!/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(data))return;
+ lastCoverImage=data;decodedCoverImage=decodeCoverImage(data);
+ return decodedCoverImage;
+}
+function paintExposure(ctx,result,mode,appearance,coverImage){
+ const {style:autoStyle,block:autoBlock}=coverAppearance(appearance);
+ for(const {box,style,automatic,rotation=0} of exposureBoxes(result,mode,true)){
+  const useAppearance=automatic&&!style;
   const [x,y,right,bottom]=box,w=right-x,h=bottom-y,cx=x+w/2,cy=y+h/2,angle=rotation*Math.PI/180;
   ctx.save();
   ctx.translate(cx,cy);ctx.rotate(angle);
-  if(style==='solid'){
-   ctx.fillStyle='#252525';ctx.fillRect(-w/2,-h/2,w,h);
+  if(style==='solid'||useAppearance&&autoStyle!=='mosaic'){
+   ctx.fillStyle=style==='solid'?'#252525':'#000';ctx.fillRect(-w/2,-h/2,w,h);
+   if(useAppearance&&autoStyle==='custom'&&coverImage){
+    ctx.imageSmoothingEnabled=true;ctx.drawImage(coverImage,-w/2,-h/2,w,h);
+   }
   }else{
-   const tile=document.createElement('canvas'),block=Math.max(9,Math.ceil(Math.min(w,h)/5));
+   const tile=document.createElement('canvas'),block=autoBlock||Math.max(9,Math.ceil(Math.min(w,h)/5));
    tile.width=Math.max(1,Math.ceil(w/block));tile.height=Math.max(1,Math.ceil(h/block));
    const sample=tile.getContext('2d');
    if(rotation){
@@ -1704,20 +2222,23 @@ function paintExposure(ctx,result,mode){
     sample.scale(tile.width/w,tile.height/h);sample.translate(w/2,h/2);
     sample.rotate(-angle);sample.translate(-cx,-cy);sample.drawImage(ctx.canvas,0,0);
    }else sample.drawImage(ctx.canvas,x,y,w,h,0,0,tile.width,tile.height);
+   if(useAppearance){
+    ctx.fillStyle='#000';ctx.fillRect(-w/2,-h/2,w,h);
+   }
    ctx.imageSmoothingEnabled=false;ctx.drawImage(tile,-w/2,-h/2,w,h);
    tile.width=tile.height=0;
   }
   ctx.restore();
  }
 }
-async function render(canvas,result,original,cleaned,restored,coverMode='off',unavailable,paintedStyles){
+async function render(canvas,result,original,cleaned,restored,coverMode='off',unavailable,paintedStyles,appearance,coverImage){
  result=prepare(result);
  if(globalThis.MangaFonts){await MangaFonts.ensure(result);result=MangaFonts.decorate(result);}
  if(globalThis.MangaRotation&&!result._rotationPrepared)result=MangaRotation.apply(result,textLayout,result._fontLight===true);
  canvas.width=result.width;canvas.height=result.height;
  // These full-page buffers are copied/exported, not animated. Keep their
  // backing stores off the inference GPU and avoid delayed texture reclamation.
- const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.drawImage(await image(original),0,0);
+ const ctx=canvas.getContext('2d',{willReadFrequently:true}),originalImage=await image(original);ctx.drawImage(originalImage,0,0);
  const protect=punctuationProtection(ctx,result);
  const locallyUnavailable=(region,error)=>{
   if(!unavailable)throw error;
@@ -1743,6 +2264,7 @@ async function render(canvas,result,original,cleaned,restored,coverMode='off',un
      surface.drawImage(restoredImage,x0,y0,patch.width,patch.height,0,0,patch.width,patch.height);
      surface.globalCompositeOperation='destination-in';surface.drawImage(alpha,0,0);
      protect(!explicitTextEdit(region));ctx.drawImage(patch,x0,y0);
+     repairSoundPaper(ctx,result,region,originalImage,surface);
     }finally{patch.width=0;patch.height=0;}
    }catch(error){locallyUnavailable(region,error);}
   }
@@ -1767,6 +2289,7 @@ async function render(canvas,result,original,cleaned,restored,coverMode='off',un
   }
  }
  for(const region of result.regions)if(region.mode==='white'){
+  if(region.whiteBackground?.kind==='tiny-balloon-ink'&&!direct(region)){unavailable?.add(region.id);continue;}
   try{protect(!explicitTextEdit(region));paintWhite(ctx,result,region);}
   catch(error){locallyUnavailable(region,error);}
  }
@@ -1794,7 +2317,7 @@ async function render(canvas,result,original,cleaned,restored,coverMode='off',un
   return styled;
  });
  protect(false);
- paintExposure(ctx,result,coverMode);
+ paintExposure(ctx,result,coverMode,appearance,coverImage);
  for(const r of painted){
   protect(!explicitTextEdit(r));
   drawRegion(ctx,r,paintedStyles);
@@ -1803,5 +2326,5 @@ async function render(canvas,result,original,cleaned,restored,coverMode='off',un
  sample.width=sample.height=0;
  return canvas;
 }
-globalThis.MangaRender={editedSound,originalPunctuation,exposureBoxes,paintExposure,sourceWhiteBackground,resolvedDialogueDuplicates,forceInkMask,forceCandidate,soundCandidate,forcePlan,forceRestore,forcePresentation,setAssetLoader,image,render,prepare,direct,tooltipRegions,tooltipClip,tooltipContours,whiteBackground,coverage,whiteCandidate,outsideCandidate,bubbleRestorationCandidate,resolvePaint,paintOverride,presentation,editedBase,textLayout};
+globalThis.MangaRender={editedSound,originalPunctuation,exposureBoxes,paintExposure,coverAppearance,coverAppearanceKey,coverImageKey,loadCoverImage,sourceWhiteBackground,sourceTinyBalloons,resolvedDialogueDuplicates,forceInkMask,forceCandidate,soundCandidate,forcePlan,forceRestore,forcePresentation,setAssetLoader,image,render,prepare,direct,tooltipRegions,tooltipClip,tooltipContours,whiteBackground,coverage,whiteCandidate,outsideCandidate,bubbleRestorationCandidate,resolvePaint,paintOverride,presentation,editedBase,textLayout};
 })();

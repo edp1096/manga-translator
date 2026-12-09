@@ -27,3 +27,40 @@ adjusted.exposure.chest[0]=[15,20,30,40];
 adjusted.coverEdits.adjust['chest-0'].box=[1,2,50,60];
 assert.deepEqual(boxes(adjusted,'chest')[0],{id:'chest-0',box:[15,20,30,40]});
 console.log('PASS cover geometry, legacy boxes, per-mode adjustments and stale detection fallback');
+const {coverAppearance,paintExposure}=scope.MangaRender;
+assert.equal(coverAppearance({style:'invalid',block:1}).style,'mosaic');
+assert.equal(coverAppearance({block:1}).block,5);
+assert.equal(coverAppearance({block:999}).block,256);
+assert.equal(coverAppearance().block,null);
+
+const paintOps=[];
+const tiles=[];
+scope.document.createElement=()=>{
+ const tile={getContext:()=>({drawImage(...args){tiles.push(args.slice(-2));}})};
+ return tile;
+};
+const ctx={
+ canvas:{},save(){},restore(){},translate(){},rotate(){},
+ fillRect(){paintOps.push(['color',this.fillStyle]);},
+ drawImage(source){paintOps.push(['image',source]);}
+};
+const sample={...result,coverEdits:{add:[{id:'manual-mosaic',box:[0,0,70,190],style:'mosaic'},...result.coverEdits.add]}};
+paintExposure(ctx,sample,'body',{style:'solid'});
+assert.deepEqual(paintOps.map(([op,value])=>op==='color'?value:op),['#000','image','#252525']);
+
+paintOps.length=0;
+const custom={};
+paintExposure(ctx,sample,'body',{style:'custom'},custom);
+assert.deepEqual(paintOps.slice(0,2),[['color','#000'],['image',custom]]);
+paintOps.length=0;
+paintExposure(ctx,sample,'body',{style:'custom'});
+assert.deepEqual(paintOps[0],['color','#000']);
+assert.equal(paintOps.filter(([op])=>op==='image').length,1);
+
+tiles.length=0;
+paintExposure(ctx,sample,'body',{style:'mosaic',block:64});
+assert.deepEqual(tiles,[[2,3],[2,3]],'configured block size applies to automatic and manual mosaics');
+tiles.length=0;
+paintExposure(ctx,sample,'body');
+assert.deepEqual(tiles,[[5,14],[5,14]],'legacy defaults retain adaptive mosaic sizing');
+console.log('PASS chapter appearance, custom fallback and underlay, block bounds and legacy manual rendering');

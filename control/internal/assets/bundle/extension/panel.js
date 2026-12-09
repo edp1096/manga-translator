@@ -159,12 +159,86 @@ function togglePair(key){
  const left=MangaZip.identity(a),right=MangaZip.identity(b),remove=saveOptions.pairs.some(p=>p[0]===left&&p[1]===right);
  saveOptions.pairs=saveOptions.pairs.filter(p=>!p.includes(left)&&!p.includes(right));if(!remove)saveOptions.pairs.push([left,right]);rememberSaveOptions();selectionState();
 }
+let coverPage,coverPointer,coverVersion=0,hasCoverImage=false,changingCoverImage=false;
+const coverBlock=$('cover-block'),coverBlockPreview=$('cover-block-preview');
+const coverBlockSample=document.createElement('canvas'),coverBlockTiles=document.createElement('canvas');
+{
+ const {width,height}=coverBlockPreview;
+ coverBlockSample.width=width;
+ coverBlockSample.height=height;
+ const sample=coverBlockSample.getContext('2d');
+ const background=sample.createLinearGradient(0,0,width,height);
+ background.addColorStop(0,'#185fbe');
+ background.addColorStop(1,'#a22fa0');
+ sample.fillStyle=background;
+ sample.fillRect(0,0,width,height);
+ sample.fillStyle='#ffcb58';
+ sample.beginPath();
+ sample.arc(68,48,34,0,2*Math.PI);
+ sample.fill();
+ sample.fillStyle='#2bd4ad';
+ sample.beginPath();
+ sample.moveTo(44,height);
+ sample.lineTo(150,34);
+ sample.lineTo(222,height);
+ sample.fill();
+ sample.fillStyle='#ff7182';
+ sample.fillRect(198,22,36,46);
+}
+
+let previewedCoverBlock;
+const readCoverBlock=()=>coverBlock.value===coverBlock.min?null:coverBlock.valueAsNumber;
+function redrawCoverBlockPreview(){
+ const size=readCoverBlock(),text=size===null?'자동':size+' px';
+ $('cover-block-value').textContent=text;
+ coverBlock.setAttribute('aria-valuetext',text);
+ const {width,height}=coverBlockSample;
+ const block=size??Math.max(9,Math.ceil(Math.min(width,height)/5));
+ if(block===previewedCoverBlock)return;
+ coverBlockTiles.width=Math.ceil(width/block);
+ coverBlockTiles.height=Math.ceil(height/block);
+ const tiles=coverBlockTiles.getContext('2d');
+ tiles.drawImage(coverBlockSample,0,0,coverBlockTiles.width,coverBlockTiles.height);
+ const preview=coverBlockPreview.getContext('2d');
+ preview.imageSmoothingEnabled=false;
+ preview.drawImage(coverBlockTiles,0,0,width,height);
+ previewedCoverBlock=block;
+}
+const embeddedURL=()=>embeddedPanel?location.href:undefined;
+const isCurrentCoverPage=page=>page?.identity&&page===coverPage&&page.tabId===tabId&&page.location===embeddedURL();
+const sameCoverPage=(page,state)=>page.identity===state.pageIdentity&&page.url===state.pageURL;
+const savedCoverAppearance=state=>({style:state.coverAppearance?.style||'mosaic',block:state.coverAppearance?.block??null});
+function showCoverAppearance(page){
+ const {style,block}=page.requested||page.appearance;
+ $('cover-style').value=style;
+ if(!page.draft){
+  coverBlock.value=block??coverBlock.min;
+  redrawCoverBlockPreview();
+ }
+}
+function syncCoverAppearance(state,version){
+ if(version!==coverVersion)return;
+ if(!coverPage||coverPage.tabId!==tabId||coverPage.location!==embeddedURL()||!sameCoverPage(coverPage,state)){
+  coverPage={tabId,identity:state.pageIdentity,url:state.pageURL,location:embeddedURL()};
+  coverVersion++;
+ }else if(changingDisplay||coverPage.requested)return;
+ coverPage.appearance=savedCoverAppearance(state);
+ showCoverAppearance(coverPage);
+}
+const coverImageKey='chapter-cover-image';
 function selectionState(){
  $('run').disabled=running||saving||displayBusy;$('preload').disabled=running||saving||displayBusy;
  $('import-cover-pages').disabled=running||saving||displayBusy||!saveReady||!hasCoverSelection();
  $('cover-selection-note').hidden=hasCoverSelection();
  const groups=syncSaveOptions();$('zip').disabled=running||saving||displayBusy||!selected.size||!saveReady;$('save-options-toggle').disabled=saving;$('zip').textContent=`선택 저장 (${groups.length<selected.size?selected.size+'→'+groups.length:selected.size})`;
  $('cover-mode').disabled=saving||changingDisplay||running;
+ const coverStyle=$('cover-style').value,coverDisabled=saving||changingDisplay||running||!isCurrentCoverPage(coverPage);
+ $('cover-style').disabled=coverBlock.disabled=coverDisabled;
+ $('cover-mosaic-options').hidden=coverStyle!=='mosaic';
+ $('cover-image-options').hidden=coverStyle!=='custom';
+ $('cover-image').disabled=coverDisabled||changingCoverImage;
+ $('cover-image-remove').disabled=$('cover-image').disabled||!hasCoverImage;
+ $('cover-image-status').textContent=hasCoverImage?'이미지 저장됨 · 다른 회차에서도 사용':'저장된 이미지가 없어 검은색으로 가립니다.';
  $('cover-scan').disabled=saving||changingDisplay||running||displayBusy||!['chest','body'].includes($('cover-mode').value);
  $('force-tooltip-restoration').disabled=saving||changingDisplay||$('lightweight-display').checked;
  $('sound-effect-restoration').disabled=saving||changingDisplay||$('lightweight-display').checked;
@@ -175,13 +249,15 @@ function selectionState(){
  if($('names-undo'))$('names-undo').disabled=running||saving||displayBusy||!nameScopeReady||changingNameScope;
  const all=$('all').querySelector('input');all.checked=known.size>0&&selected.size===known.size;all.indeterminate=selected.size>0&&selected.size<known.size;
 }
-function display(s){
+function display(s,coverVersionAtRequest){
  const displaySummary=$('display-tools').querySelector('summary'),namesSummary=$('name-tools').querySelector('summary');
  displaySummary.textContent='표시 옵션 · '+(s.lightweightDisplay?'경량':(s.displayMode==='white'?'흰 배경':'기본')+' / '+({tooltip:'툴팁',white:'흰 배경',restore:'복원'}[s.outsideTextMode]||'툴팁'));
  if($('context-check')){$('context-check').hidden=!s.contextCount;$('context-check').textContent='교정 검토 ('+(s.contextCount||0)+')';}
  namesSummary.textContent='명칭 도구'+(s.nameBusy?' · 적용 중':'');namesSummary.title=s.nameMessage||'';
  running=!!s.running||!!s.editing;
  displayBusy=!!s.displayBusy;
+ hasCoverImage=!!s.hasCoverImage;
+ syncCoverAppearance(s,coverVersionAtRequest);
  if(!changingDisplay){$('cover-mode').value=s.coverMode||'off';$('force-tooltip-restoration').checked=!!s.forceTooltipRestoration;$('sound-effect-restoration').checked=s.soundEffectRestoration!==false;$('lightweight-display').checked=!!s.lightweightDisplay;$('display-mode').value=s.displayMode||'auto';$('outside-text-mode').value=s.outsideTextMode||'tooltip';}
  $('display-status').textContent=s.displayMessage||'';$('display-status').hidden=!s.displayMessage||!s.displayBusy&&!s.displayPaused&&!s.forceFailures;$('display-retry').hidden=!s.displayPaused&&!s.forceFailures;
  if(s.pageURL){loadSaveOptions(s.pageIdentity||s.pageURL);pageURL=s.pageURL;$('page').textContent=new URL(pageURL).hostname;}
@@ -238,22 +314,116 @@ async function connect(){
   if(!Number.isInteger(tab?.id)||tab.id<0||!/^https?:/.test(tab.url||'')){
    tabId=undefined;throw Error('만화 페이지를 선택한 뒤 새로고침을 눌러주세요.');
   }
-  if(tabId!==tab.id){known.clear();selected.clear();pageURL='';}
+  if(tabId!==tab.id){known.clear();selected.clear();pageURL='';coverVersion++;}
   tabId=tab.id;pageURL=tab.url;$('page').textContent=new URL(tab.url).hostname;
-  display(await rpc({type:'connect',tabId}));
+  const version=coverVersion;
+  display(await rpc({type:'connect',tabId}),version);
  })();
  try{await connection;}finally{connection=null;}
 }
 async function control(action,extra={}){
  try{
   if(!Number.isInteger(tabId)||action==='preload')await connect();
-  const target=tabId;
+  const target=tabId,version=coverVersion;
   const state=await rpc({type:'control',tabId:target,action,followPage:action==='status'&&follow.checked,...extra});
-  if(tabId===target)display(state);
+  if(tabId===target){display(state,version);return state;}
  }catch(e){noticeUntil=Date.now()+6000;$('status').textContent=e.message;}
 }
 $('preload').onclick=()=>control('preload');
 $('cover-mode').onchange=async()=>{changingDisplay=true;try{await control('coverMode',{mode:$('cover-mode').value});}finally{changingDisplay=false;await control('status');}};
+async function changeCoverAppearance(page,appearance){
+ // Keep only the latest committed choice while a save is in flight.
+ const savingAppearance=!!page.requested;
+ page.requested=appearance;
+ if(savingAppearance)return;
+ let refresh=false;
+ try{
+  while(isCurrentCoverPage(page)){
+   const requested=page.requested;
+   if(requested.style===page.appearance.style&&requested.block===page.appearance.block)break;
+   const state=await rpc({type:'control',tabId:page.tabId,action:'coverAppearance',pageIdentity:page.identity,appearance:requested});
+   if(!isCurrentCoverPage(page)){refresh=coverPage===page;break;}
+   if(!sameCoverPage(page,state)){refresh=true;break;}
+   // A status request already in progress may still carry the previous value.
+   coverVersion++;
+   page.appearance=savedCoverAppearance(state);
+   if(page.requested===requested)break;
+  }
+ }catch(error){
+  if(isCurrentCoverPage(page)){noticeUntil=Date.now()+6000;$('status').textContent=error.message;}
+  refresh=true;
+ }finally{
+  page.requested=null;
+  if(isCurrentCoverPage(page)){
+   const style=$('cover-style').value;
+   showCoverAppearance(page);
+   if(style!==$('cover-style').value)selectionState();
+  }
+  if(refresh&&tabId===page.tabId)void control('status');
+ }
+}
+$('cover-style').onchange=()=>{
+ const page=coverPage,style=$('cover-style').value;
+ if(!isCurrentCoverPage(page))return;
+ selectionState();
+ changeCoverAppearance(page,{style,block:(page.requested||page.appearance).block});
+};
+coverBlock.onpointerdown=event=>{
+ if(event.isPrimary&&event.button===0)coverPointer={id:event.pointerId,page:coverPage};
+};
+function finishCoverPointer(event){
+ const pointer=coverPointer;
+ if(pointer?.id!==event.pointerId)return;
+ // The native change for a drag can follow pointerup.
+ setTimeout(()=>{
+  if(coverPointer!==pointer)return;
+  coverPointer=null;
+  const page=pointer.page;
+  if(page===coverPage&&page?.draft){page.draft=false;showCoverAppearance(page);}
+ },0);
+}
+addEventListener('pointerup',finishCoverPointer,true);
+addEventListener('pointercancel',finishCoverPointer,true);
+function sliderCoverPage(){
+ const page=coverPage;
+ if(isCurrentCoverPage(page)&&(!coverPointer||coverPointer.page===page))return page;
+ if(page)showCoverAppearance(page);
+}
+coverBlock.oninput=()=>{
+ const page=sliderCoverPage();
+ if(page){page.draft=true;redrawCoverBlockPreview();}
+};
+coverBlock.onchange=()=>{
+ const page=sliderCoverPage();
+ if(!page)return;
+ page.draft=false;redrawCoverBlockPreview();
+ changeCoverAppearance(page,{style:$('cover-style').value,block:readCoverBlock()});
+};
+redrawCoverBlockPreview();
+async function storeCoverImage(file){
+ changingCoverImage=true;selectionState();
+ try{
+  if(!file){await chrome.storage.local.remove(coverImageKey);return;}
+  if(!['image/png','image/jpeg','image/webp','image/gif','image/avif'].includes(file.type)||file.size>8*1024*1024)throw Error('8 MiB 이하의 PNG, JPEG, WebP, GIF 또는 AVIF 이미지를 선택하세요.');
+  const bitmap=await createImageBitmap(file);
+  try{
+   if(bitmap.width>8192||bitmap.height>8192||bitmap.width*bitmap.height>16000000)throw Error('이미지는 한 변 8192 px, 전체 1600만 픽셀 이하여야 합니다.');
+   const scale=Math.min(1,384/Math.max(bitmap.width,bitmap.height)),canvas=document.createElement('canvas');
+   canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+   const ctx=canvas.getContext('2d',{alpha:false});
+   ctx.fillStyle='#000';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+   const data=canvas.toDataURL('image/jpeg',0.85);
+   if(!data.startsWith('data:image/jpeg;base64,')||data.length>350000)throw Error('가림 이미지의 저장 크기를 초과했습니다.');
+   await chrome.storage.local.set({[coverImageKey]:data});
+  }finally{bitmap.close();}
+ }catch(error){noticeUntil=Date.now()+6000;$('status').textContent=error.message;}
+ finally{changingCoverImage=false;selectionState();await control('status');}
+}
+$('cover-image').onchange=event=>{
+ const file=event.target.files[0];event.target.value='';
+ if(file)storeCoverImage(file);
+};
+$('cover-image-remove').onclick=()=>storeCoverImage();
 $('cover-scan').onclick=()=>control('coverScan');
 $('display-mode').onchange=async()=>{const mode=$('display-mode').value;changingDisplay=true;selectionState();try{await control('displayMode',{mode});}finally{changingDisplay=false;await control('status');}};
 $('outside-text-mode').onchange=async()=>{const mode=$('outside-text-mode').value;changingDisplay=true;selectionState();try{await control('outsideTextMode',{mode});}finally{changingDisplay=false;await control('status');}};

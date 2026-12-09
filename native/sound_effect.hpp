@@ -37,6 +37,26 @@ inline bool latin_word(const std::string& text){
   (cp>=0xff21&&cp<=0xff3a)||(cp>=0xff41&&cp<=0xff5a);if(previous&&latin)return true;previous=latin;}
  return false;
 }
+inline size_t decoration_suffix_start(const std::vector<uint32_t>& chars){
+ size_t end=chars.size();
+ while(end){
+  size_t start=end-1;
+  const auto cp=chars[start];
+  const bool selector=(cp>=0xfe00&&cp<=0xfe0f)||(cp>=0xe0100&&cp<=0xe01ef)||
+   (cp>=0x180b&&cp<=0x180d)||cp==0x180f;
+  if(selector&&start>0)--start;
+  const auto decoration=chars[start];
+  if(decoration!=0x2661&&decoration!=0x2665&&(decoration<0x2669||decoration>0x266c))break;
+  end=start;
+ }
+ return end;
+}
+inline size_t decoration_suffix_offset(const std::string& text,const std::vector<uint32_t>& chars){
+ size_t offset=text.size();
+ // Decorations and BMP selectors use three UTF-8 bytes. Supplementary selectors use four.
+ for(size_t i=decoration_suffix_start(chars);i<chars.size();++i)offset-=chars[i]<0x10000?3:4;
+ return offset;
+}
 // An isolated moraic ending carries no identifiable action by itself.
 inline bool only_sound_ending(const std::string& text){
  bool ending=false;
@@ -46,7 +66,7 @@ inline bool only_sound_ending(const std::string& text){
  }
  return ending;
 }
-inline bool reviewable(const std::string& source){
+inline bool reviewable_core(const std::string& source){
  if(only_sound_ending(source))return false;
  const auto chars=codepoints(source);if(chars.size()<2||chars.size()>24)return false;
  size_t kana=0,body=0;
@@ -59,16 +79,30 @@ inline bool reviewable(const std::string& source){
  const bool extended=source.find("ー")!=std::string::npos||source.find("〜")!=std::string::npos||source.find("～")!=std::string::npos;
  return (kana>=2&&body>0)||(extended&&kana>=1);
 }
+inline bool reviewable(const std::string& source){
+ const auto chars=codepoints(source);if(chars.size()>24)return false;
+ return reviewable_core(source.substr(0,decoration_suffix_offset(source,chars)));
+}
 inline bool korean_caption(const std::string& value){
  const auto chars=codepoints(value);if(chars.empty()||chars.size()>16)return false;
- size_t syllables=0;for(const auto c:chars){
+ const auto end=decoration_suffix_start(chars);
+ size_t syllables=0;for(size_t i=0;i<end;++i){const auto c=chars[i];
   if(c>=0xac00&&c<=0xd7a3){++syllables;continue;}
   if(c!=' '&&c!='!'&&c!='.'&&c!='~'&&c!='-'&&c!=0x2026)return false;
  }
  return syllables>0;
 }
+inline std::string caption_with_source_decorations(const std::string& value,const std::string& source){
+ if(!korean_caption(value))return {};
+ const auto sourceEnd=decoration_suffix_offset(source,codepoints(source));
+ const auto valueEnd=decoration_suffix_offset(value,codepoints(value));
+ if(sourceEnd==source.size()&&valueEnd!=value.size())return {};
+ const auto caption=value.substr(0,valueEnd)+source.substr(sourceEnd);
+ return korean_caption(caption)?caption:std::string{};
+}
 // Compare an entire sound reading. Small kana, voicing, extenders and repetitions
 // are significant. OCR can insert ellipses between syllables or append emphasis.
+// Scene lookup passes the core explicitly. Glyph ownership uses the full reading.
 inline std::vector<uint32_t> kana_reading(const std::string& text){
  std::vector<uint32_t> out;
  for(auto cp:codepoints(text)){
@@ -135,7 +169,14 @@ inline std::string gloss(const json& rules,const std::string& text,const json& c
 // A weak reading of an elongated sound can be resolved by a nearby, independently
 // read member of its sound family. Keep ordinary words and isolated OCR untouched.
 inline std::string scene_gloss(const json& rules,const json& row,const json& rows,const json& nearby){
- const auto text=row.at("text").get<std::string>();json peers=json::array();
+ const auto& source=row.at("text").get_ref<const std::string&>();
+ const auto chars=codepoints(source);
+ const auto end=decoration_suffix_offset(source,chars);
+ const bool decorated=end!=source.size();
+ const auto text=source.substr(0,end);
+ if(decorated&&(!translation_output::effect(row)||chars.size()>24||!has_kana(text)||only_sound_ending(text)))return {};
+ const auto caption=[&](const std::string& word){return decorated?caption_with_source_decorations(word,source):word;};
+ json peers=json::array();
  if(row.contains("bbox")){
   const auto box=row.at("bbox").get<Box>();const int reach=std::max(box[2]-box[0],box[3]-box[1]);
   for(const auto& other:rows){
@@ -144,9 +185,9 @@ inline std::string scene_gloss(const json& rules,const json& row,const json& row
    if(!overlap(box,b)&&std::max({b[0]-box[2],box[0]-b[2],b[1]-box[3],box[1]-b[3]})<=reach)peers.push_back(other.at("text"));
   }
  }
- const auto standalone=standalone_gloss(rules,text,nearby);if(!standalone.empty())return standalone;
+ const auto standalone=standalone_gloss(rules,text,nearby);if(!standalone.empty())return caption(standalone);
  const auto exact=gloss(rules,text,nearby,peers);
- if(!exact.empty()||!row.contains("bbox"))return exact;
+ if(!exact.empty()||!row.contains("bbox"))return caption(exact);
  const auto word=codepoints(text);if(word.size()<5||word.size()>16)return {};
  const auto box=row.at("bbox").get<Box>();
  for(const auto& rule:rules){
@@ -167,7 +208,7 @@ inline std::string scene_gloss(const json& rules,const json& row,const json& row
       std::find(family.begin(),family.end(),peer.value("text",std::string{}))==family.end())continue;
    const auto b=peer.at("bbox").get<Box>();if(overlap(b,box))continue;
    const int dx=std::max({0,b[0]-box[2],box[0]-b[2]}),dy=std::max({0,b[1]-box[3],box[1]-b[3]});
-   if(dx<=std::max(b[2]-b[0],box[2]-box[0])&&dy<=std::min(b[3]-b[1],box[3]-box[1])*.5)return rule.at("ko").get<std::string>();
+   if(dx<=std::max(b[2]-b[0],box[2]-box[0])&&dy<=std::min(b[3]-b[1],box[3]-box[1])*.5)return caption(rule.at("ko"));
   }
  }
  return {};

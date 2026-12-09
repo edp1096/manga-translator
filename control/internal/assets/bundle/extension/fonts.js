@@ -75,11 +75,12 @@ function registerAdded(list){
  }
  revision++;return true;
 }
-function populate(select){
+function populate(select,include){
  globalThis.MangaFontPreview?.bindPicker(select);
  const selected=select.value;
  for(const option of [...select.options])if(Object.hasOwn(catalog,option.value)||isAdded(option.value))option.remove();
  for(const group of groups)for(const id of group.ids){
+  if(include&&!include(id))continue;
   const option=new Option(label(id),id);
   option.style.fontFamily=globalThis.MangaFontPreview?.family(id)||'';
   select.append(option);
@@ -106,6 +107,7 @@ function normalizePolicy(input){return Object.fromEntries(Object.keys(roles).map
 // These optional faces come from the user's local font imports.
 const winterOne='added-c93f4154b9c711e17cf07c14174ea9e86ece652e44a7476ddd223a68aa08ed8c';
 const winterTwo='added-651ebc33f48ecada9ed458c708d3dc1e0ede06e1166b51007254d05d29c35859';
+const isWorkFont=id=>id!==winterTwo&&(Object.hasOwn(catalog,id)||isAdded(id));
 const handwritingOptions={
  general:{impact:['nanum-brush','clova-tip',winterTwo],narration:['nanum-pen']},
  drama:{impact:['clova-somi',winterTwo],shout:['nanum-brush']},
@@ -152,6 +154,7 @@ const dialoguePalettes={
  sketch:{dialogue:['clova-dajin','clova-joy'],narration:['clova-hyeok','clova-anssang']}
 };
 // Optional choices stay in the saved profile; only installed faces are used.
+// Preserve the version 13–16 lists for identifying saved defaults.
 const optionalImpactPalettes={
  general:[winterOne,hoguk,hogukBold],
  drama:[hoguk,hogukBold,winterTwo],
@@ -171,7 +174,7 @@ const reviewedImpactCandidates={
  rounded:'clova-minkyeong',
  sketch:'clova-wild'
 };
-const workPolicyVersion=16;
+const workPolicyVersion=17;
 const cleanBrushNewCandidates={shout:['clova-somi','hallasan'],impact:['clova-galmaet']};
 const earlierCleanBrushRoles={
  dialogue:{fallback:'myeongwon',bold:false,candidates:['chosun','yisunshin']},
@@ -229,7 +232,10 @@ function presetPolicy(preset,version=workPolicyVersion,available=id=>Object.hasO
  if(preset==='cleanPen'&&version>=12){
   for(const [role,id] of Object.entries(cleanPenAdditions))profile.roles[role].candidates.push(id);
  }
- if(version>=13)profile.roles.impact.candidates.push(...optionalImpactPalettes[preset]);
+ if(version>=13){
+  const optional=optionalImpactPalettes[preset];
+  profile.roles.impact.candidates.push(...(version>=17?optional.map(id=>id===winterTwo?winterOne:id):optional));
+ }
  if(version>=14&&reviewedImpactCandidates[preset])profile.roles.impact.candidates.push(reviewedImpactCandidates[preset]);
  if(preset==='cleanBrush'){
   if(version<15){
@@ -253,6 +259,10 @@ function usesPreviousRoleDefault(input,role,rule,current){
  if(addsCleanPenCandidate||addsImpactCandidate||updatesCleanBrush){
   const old=presetPolicy(preset,version).roles[role];
   return old.fallback===fallback&&old.candidates.length===candidates.length&&old.candidates.every(id=>candidates.includes(id));
+ }
+ if(role==='impact'&&version>=13&&version<17&&optionalImpactPalettes[preset].includes(winterTwo)){
+  const old=presetPolicy(preset,version).roles.impact;
+  return old.fallback===fallback&&old.candidates.length===candidates.length&&old.candidates.every((id,index)=>id===candidates[index]);
  }
  if((version??0)>=11)return false;
  // The settings form used to save checkboxes in display order. Recognize both
@@ -311,17 +321,20 @@ function normalizeWorkPolicy(input){
  if(input?.preset==='clean2'||input?.preset==='clean3')return presetPolicy('clean');
  const defaults=presetPolicy(input?.preset);
  if(!defaults)return null;
- const valid=id=>Object.hasOwn(catalog,id)||isAdded(id);
  for(const role of Object.keys(roles)){
   const r=input.roles?.[role],d=defaults.roles[role];
   if(!r)continue;
   // Migrate old preset defaults while retaining custom weights and font selections.
   const previousDefault=usesPreviousRoleDefault(input,role,r,d);
-  const fallback=!previousDefault&&(r.fallback==='default'||valid(r.fallback))?r.fallback:d.fallback;
+  let fallback=d.fallback;
+  if(!previousDefault){
+   if(r.fallback===winterTwo&&addedFonts.has(winterOne))fallback=winterOne;
+   else if(r.fallback==='default'||isWorkFont(r.fallback))fallback=r.fallback;
+  }
   defaults.roles[role]={
    fallback,
    bold:typeof r.bold==='boolean'?r.bold:d.bold,
-   candidates:!previousDefault&&Array.isArray(r.candidates)?[...new Set(r.candidates.filter(id=>valid(id)&&id!==fallback))]:d.candidates
+   candidates:!previousDefault&&Array.isArray(r.candidates)?[...new Set(r.candidates.filter(id=>isWorkFont(id)&&id!==fallback))]:d.candidates
   };
  }
  return defaults;
@@ -362,7 +375,7 @@ function choice(region,target,light=false){
  const rule=workPolicy?.[role];
  if(!rule&&policy[role].font!=='auto')return policy[role].font;
  const source=region.sourceTypography;
- if(source?.version===1&&source.key===sourceKey(region)&&Object.hasOwn(catalog,source.choice)&&(!rule||rule.candidates.includes(source.choice)))return source.choice;
+ if(source?.version===1&&source.choice!==winterTwo&&source.key===sourceKey(region)&&Object.hasOwn(catalog,source.choice)&&(!rule||rule.candidates.includes(source.choice)))return source.choice;
  return rule?.fallback||defaultChoice(role);
 }
 const soundBackups=['kimdaegeon','shower'];
@@ -475,6 +488,7 @@ function soundGlyphs(r){
  if(r.restorationScope!=='sound-effect'||typeof r.translation!=='string')return '';
  return [...new Set(r.translation.normalize('NFC').match(/[가-힣]/gu))].slice(0,4).join('');
 }
+const optionalAutomaticImpact=[winterOne,hoguk,hogukBold];
 function sourceKey(r){
  const role=category(r),key=[role==='impact'?10:role==='narration'?7:6,r.text,r.bbox,role,r.type];
  if(r.restorationScope==='sound-effect'){
@@ -482,15 +496,15 @@ function sourceKey(r){
   if(glyph)key.push('target-ink-v2',glyph,weight(r));
   key.push('owned-ink-v1',mask?.maskPixels,mask?.characterSize,mask?.sourceEffectPaint?.fill,mask?.sourceEffectPaint?.stroke);
  }
- const rule=workPolicy?.[category(r)];
+ const rule=workPolicy?.[role];
  if(rule)key.push(rule.fallback,rule.candidates);
- else if(category(r)==='impact')key.push([winterOne,winterTwo,hoguk,hogukBold].filter(id=>addedFonts.has(id)));
+ else if(role==='impact')key.push(optionalAutomaticImpact.filter(id=>addedFonts.has(id)));
  return JSON.stringify(key);
 }
 function candidatesFor(r){
  const rule=workPolicy?.[category(r)];
  if(rule)return [rule.fallback==='default'?'dialogue':rule.fallback,...rule.candidates];
- if(r.type==='effect')return [defaultImpact,...originalWorkImpactCandidates,'clova-galmaet','clova-patriot','clova-tip','clova-somi','clova-wild','hallasan','yisunshin','pluspen','umbrella','myeongwon','tteoksang',...[winterOne,winterTwo,hoguk,hogukBold].filter(id=>addedFonts.has(id)),'impact'];
+ if(r.type==='effect')return [defaultImpact,...originalWorkImpactCandidates,'clova-galmaet','clova-patriot','clova-tip','clova-somi','clova-wild','hallasan','yisunshin','pluspen','umbrella','myeongwon','tteoksang',...optionalAutomaticImpact.filter(id=>addedFonts.has(id)),'impact'];
  return [...narrationCandidates,'nanum-pen','clova-willow','clova-letter'];
 }
 function sourceEligible(r){
@@ -559,7 +573,7 @@ function matchSoundGlyphs(data,w,h,glyphs,fonts,r,rule,whole){
  // The original comparison remains useful for faces with a very close match.
  if(whole?.distance<.09)return whole;
  const samples=soundGlyphFeatures(data,w,h);
- const preferred=[winterOne,'kimdaegeon',winterTwo,'clova-somi','clova-tip','anjunggeun','clova-wild',defaultImpact];
+ const preferred=[winterOne,'kimdaegeon','clova-somi','clova-tip','anjunggeun','clova-wild',defaultImpact];
  const ids=rule?fonts:[...new Set([...preferred.filter(id=>fonts.includes(id)),...fonts])];
  const scores=ids.map(id=>({choice:id,distance:0}));
  if(samples.length&&scores.length){
@@ -747,5 +761,5 @@ async function analyze(result,original,geometry,light=false,restoration){
  })();analysisTasks.set(result,task);try{return await task;}finally{analysisTasks.delete(result);}
 }
 
-globalThis.MangaFonts={isLoaded:id=>loaded.has(id),declarePickerFace,fileName,label,registerAdded,isAdded,populate,workPresets,presetPolicy,normalizeWorkPolicy,defaultChoice,pageDefaults,withPage,configure,normalizePolicy,defaultPolicy,roles,category,analyze,shapeDescriptor,shapeDistance,sourceKey,catalog,groups,choice,weight,ensure,decorate,css,get revision(){return revision;},setLoader(value){loader=value;}};
+globalThis.MangaFonts={isLoaded:id=>loaded.has(id),declarePickerFace,fileName,label,registerAdded,isAdded,isWorkFont,populate,workPresets,presetPolicy,normalizeWorkPolicy,defaultChoice,pageDefaults,withPage,configure,normalizePolicy,defaultPolicy,roles,category,analyze,shapeDescriptor,shapeDistance,sourceKey,catalog,groups,choice,weight,ensure,decorate,css,get revision(){return revision;},setLoader(value){loader=value;}};
 })();

@@ -73,7 +73,7 @@ const dramaUpdated=f.normalizeWorkPolicy(oldPreset('drama'));
 assert.equal(dramaUpdated.roles.shout.fallback,'narration');
 assert.equal(dramaUpdated.roles.shout.bold,false);
 assert.equal(dramaUpdated.roles.impact.fallback,'yisunshin');
-assert.deepEqual(Array.from(dramaUpdated.roles.impact.candidates),['myeongwon','kimdaegeon','hallasan','clova-patriot','anjunggeun',hoguk,hogukBold,winterTwo,'dimibang']);
+assert.deepEqual(Array.from(dramaUpdated.roles.impact.candidates),['myeongwon','kimdaegeon','hallasan','clova-patriot','anjunggeun',hoguk,hogukBold,winterOne,'dimibang']);
 const sliceUpdated=f.normalizeWorkPolicy(oldPreset('slice'));
 assert.equal(sliceUpdated.roles.shout.fallback,'reflective');
 assert.deepEqual(Array.from(sliceUpdated.roles.shout.candidates),['yeonsung','clova-eagle']);
@@ -181,7 +181,7 @@ for(const [role,fallback,bold,candidates] of [
  ['dialogue','dictation',false,['chosun','clova-steel','narration']],
  ['narration','dimibang',false,['clova-yedang','clova-garden','certificate','clova-manager']],
  ['shout','yisunshin',true,['chosun','clova-grandpa','myeongwon','clova-somi','hallasan']],
- ['impact','kimdaegeon',true,['imkwontaek','clova-patriot',winterTwo,'clova-galmaet']]
+ ['impact','kimdaegeon',true,['imkwontaek','clova-patriot',winterOne,'clova-galmaet']]
 ]){
  const rule=brush.roles[role];
  assert.equal(rule.fallback,fallback);
@@ -216,7 +216,7 @@ for(const [preset,id] of Object.entries({drama:'dimibang',slice:'euljiro',cleanP
 }
 oldDrama.roles.impact.candidates.splice(0);
 assert.deepEqual(f.normalizeWorkPolicy(oldDrama).roles.impact,oldDrama.roles.impact);
-for(const [id,preset,expected] of [[winterOne,'slice','clova-galmaet'],[winterTwo,'drama','yisunshin'],[hoguk,'clean','shower'],[hogukBold,'clean','shower']]){
+for(const [id,preset,expected] of [[winterOne,'slice','clova-galmaet'],[hoguk,'clean','shower'],[hogukBold,'clean','shower']]){
  const profile=f.presetPolicy(preset);
  const effect={...row('impact'),type:'effect'};
  f.registerAdded([]);
@@ -295,3 +295,103 @@ for(const [preset,[fallback,...candidates]] of Object.entries(oldEffects)){
  assert.equal(custom.fallback,fallback);assert.equal(custom.candidates.length,0);
  assert.notEqual(defaults.fallback,'euljiro');
 }
+
+const winterFaces=[
+ {id:winterOne,name:'HS겨울눈꽃체 1.0',format:'ttf',weight:400},
+ {id:winterTwo,name:'HS겨울눈꽃체 2.0',format:'ttf',weight:400}
+];
+f.registerAdded(winterFaces);
+for(const preset of Object.keys(f.workPresets)){
+ const historical=f.presetPolicy(preset,16),current=f.presetPolicy(preset);
+ assert.equal(current.version,17);
+ assert.deepEqual(Array.from(current.roles.impact.candidates),
+  Array.from(historical.roles.impact.candidates,id=>id===winterTwo?winterOne:id),preset);
+ assert(current.roles.impact.candidates.filter(id=>id===winterOne).length<=1,preset);
+ assert.deepEqual(f.normalizeWorkPolicy(historical),current,preset);
+}
+for(const version of [10,13,14,15,16]){
+ const historical=f.presetPolicy('drama',version);
+ assert(historical.roles.impact.candidates.includes(winterTwo),`drama v${version}`);
+ historical.roles.impact.bold=false;
+ const current=f.presetPolicy('drama');
+ current.roles.impact.bold=false;
+ assert.deepEqual(f.normalizeWorkPolicy(historical),current,`drama v${version}`);
+}
+const versionSeven={
+ preset:'general',version:7,roles:{impact:{...originalImpact,candidates:[...originalImpact.candidates,'nanum-brush','clova-tip',winterTwo]}}
+};
+assert.deepEqual(f.normalizeWorkPolicy(versionSeven),f.presetPolicy('general'));
+
+const reordered=f.presetPolicy('drama',16);
+reordered.roles.impact.candidates.reverse();
+assert.deepEqual(Array.from(f.normalizeWorkPolicy(reordered).roles.impact.candidates),
+ Array.from(reordered.roles.impact.candidates).filter(id=>id!==winterTwo));
+const winterEffect={...row('impact','쾅!'),type:'effect',restorationScope:'sound-effect',text:'ドン',bbox:[0,0,80,60]};
+for(const version of [16,17]){
+ const profile={preset:'drama',version,roles:{
+  impact:{fallback:'hallasan',bold:false,candidates:['stone',winterTwo,'clova-somi',winterOne]},
+  narration:{fallback:winterTwo,bold:true,candidates:['stone',winterTwo,'clova-father']}
+ }};
+ const saved=JSON.stringify(profile);
+ const normalized=f.normalizeWorkPolicy(profile);
+ assert.deepEqual(JSON.parse(JSON.stringify(normalized.roles.impact)),
+  {fallback:'hallasan',bold:false,candidates:['stone','clova-somi',winterOne]});
+ assert.deepEqual(JSON.parse(JSON.stringify(normalized.roles.narration)),
+  {fallback:winterOne,bold:true,candidates:['stone','clova-father']});
+ assert.equal(JSON.stringify(profile),saved);
+ f.configure({},profile);
+ assert.equal(f.choice(row('narration'),'Korean'),winterOne);
+ assert.equal(f.weight(row('narration')),700);
+ const sourceTypography={version:1,key:f.sourceKey(winterEffect),choice:winterTwo};
+ assert.equal(f.choice({...winterEffect,sourceTypography},'Korean'),'hallasan');
+ assert.equal(f.choice({...winterEffect,sourceTypography:{...sourceTypography,choice:winterOne}},'Korean'),winterOne);
+ assert.equal(f.choice({...winterEffect,fontChoice:winterTwo},'Korean'),winterTwo);
+
+ f.registerAdded([winterFaces[1]]);
+ const missing=f.normalizeWorkPolicy(profile);
+ assert.deepEqual(JSON.parse(JSON.stringify(missing.roles.narration)),
+  {fallback:'serif',bold:true,candidates:['stone','clova-father']});
+ f.configure({},profile);
+ assert.equal(f.choice(row('narration'),'Korean'),'serif');
+ f.registerAdded(winterFaces);
+}
+
+f.configure({},null);
+const inheritedKey=f.sourceKey(winterEffect);
+const legacyKey=JSON.parse(inheritedKey);
+assert.deepEqual(legacyKey.at(-1),[winterOne]);
+legacyKey.at(-1).push(winterTwo);
+for(const key of [JSON.stringify(legacyKey),inheritedKey]){
+ assert.equal(f.choice({...winterEffect,sourceTypography:{version:1,key,choice:winterTwo}},'Korean'),'nanum-brush');
+}
+assert.equal(f.choice({...winterEffect,sourceTypography:{version:1,key:inheritedKey,choice:winterOne}},'Korean'),winterOne);
+assert.equal(f.choice({...winterEffect,fontChoice:winterTwo},'Korean'),winterTwo);
+f.registerAdded([winterFaces[0]]);
+assert.equal(f.sourceKey(winterEffect),inheritedKey);
+f.registerAdded(winterFaces);
+
+c.Option=class {
+ constructor(text,value){this.text=text;this.value=value;this.style={};}
+};
+const picker=()=>({value:'auto',options:[],append(option){this.options.push(option);}});
+const workPicker=picker(),manualPicker=picker();
+f.populate(workPicker,f.isWorkFont);
+f.populate(manualPicker);
+assert(workPicker.options.some(option=>option.value===winterOne));
+assert(!workPicker.options.some(option=>option.value===winterTwo));
+assert(manualPicker.options.some(option=>option.value===winterTwo));
+
+const requestedFonts=new Set();
+c.FontFace=class {async load(){return this;}};
+c.document={fonts:new Set()};
+// Stop after candidate loading without needing an image or canvas.
+c.Image=class {async decode(){}};
+f.setLoader(async id=>{requestedFonts.add(id);return new Uint8Array();});
+f.analyze({target:'Korean',width:80,height:60,regions:[winterEffect]},'source').then(()=>{
+ assert(requestedFonts.has(winterOne));
+ assert(!requestedFonts.has(winterTwo));
+ console.log('PASS winter font preset migration, custom choices, inherited candidates and cache, and manual selection');
+}).catch(error=>{
+ console.error(error);
+ process.exitCode=1;
+});

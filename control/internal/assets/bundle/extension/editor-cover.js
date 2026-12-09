@@ -56,7 +56,7 @@ function setupCoverEditor(){
   }else{
    const sourceBox=result.exposure?.[coverMode]?.[Number(row.id.slice(coverMode.length+1))];
    if(!sourceBox)return;
-   result.coverEdits={...edits,adjust:{...edits.adjust,[row.id]:{...geometry,sourceBox:[...sourceBox]}}};
+   result.coverEdits={...edits,adjust:{...edits.adjust,[row.id]:{...edits.adjust?.[row.id],...geometry,sourceBox:[...sourceBox]}}};
   }
  }
  function remove(row){

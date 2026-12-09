@@ -2,6 +2,8 @@
 #include "outside_text.hpp"
 
 namespace manga_cover {
+inline constexpr int detector_revision=2;
+
 struct Tags {
  float breasts,nipples,nude,topless,female,fullyNude,maleFocus;
  bool possible()const{return breasts>.16f && std::max({nipples,nude,topless})>.16f;}
@@ -53,7 +55,7 @@ inline std::vector<Box> locate(Ort::Session& session,std::vector<float>& pixels,
 inline json detect(const fs::path& models,const PageImage& im,int threads){
  auto env=private_ort_env("exposure");auto options=layout_options(threads);
  Ort::Session tagger(env,(models/"tagger.onnx").c_str(),options);
- json result={{"version",1},{"width",im.width},{"height",im.height},{"body",json::array()},{"chest",json::array()}};
+ json result={{"version",1},{"detectorRevision",detector_revision},{"width",im.width},{"height",im.height},{"body",json::array()},{"chest",json::array()}};
  bool possible=classify(tagger,im).possible();
  // Two overlapping strips preserve smaller panels on portrait and landscape pages.
  for(int half=0;!possible&&half<2;++half){
@@ -74,16 +76,37 @@ inline json detect(const fs::path& models,const PageImage& im,int threads){
   exposed.push_back(person);result["body"].push_back(person);
  }
  std::vector<Box> accepted;
- for(const Box chest:chests){
-  if(std::any_of(accepted.begin(),accepted.end(),[&](Box b){return overlap(b,chest)>.72*std::min(area(b),area(chest));}))continue;
-  const bool matched=std::any_of(exposed.begin(),exposed.end(),[&](Box body){return overlap(chest,body)>.75*area(chest)&&area(chest)<.42*area(body);});
-  if(!matched && !exposed.empty())continue;
+ const auto matches_person=[](Box chest,Box body){
+  return overlap(chest,body)>.75*area(chest)&&area(chest)<.42*area(body);
+ };
+ const auto accept_chest=[&](Box chest,bool matched){
+  if(std::any_of(accepted.begin(),accepted.end(),[&](Box b){return overlap(b,chest)>.72*std::min(area(b),area(chest));}))return;
   const auto local=classify(tagger,contrast_crop(im,chest,-1));
-  if(local.breasts<.38f||local.maleFocus>.55f||(local.nipples<.20f&&local.topless<.48f))continue;
+  if(local.breasts<.38f||local.maleFocus>.55f||(local.nipples<.20f&&local.topless<.48f))return;
   accepted.push_back(chest);
   const int margin=std::max(2,std::min(chest[2]-chest[0],chest[3]-chest[1])/9);
   auto covered=expand_box(chest,margin,im.width,im.height);result["chest"].push_back(covered);
   if(!matched)result["body"].push_back(covered);
+ };
+ for(const Box chest:chests){
+  const bool matched=std::any_of(exposed.begin(),exposed.end(),[&](Box body){return matches_person(chest,body);});
+  if(matched||exposed.empty())accept_chest(chest,matched);
+ }
+ for(const Box person:exposed){
+  if(std::any_of(accepted.begin(),accepted.end(),[&](Box chest){return matches_person(chest,person);}))continue;
+  const int margin=std::max(2,std::min(person[2]-person[0],person[3]-person[1])/25);
+  const Box bounds=expand_box(person,margin,im.width,im.height);
+  const auto crop=contrast_crop(im,bounds,-1);
+  auto crop_pixels=layout_input(crop,false,false,800);
+  auto candidates=locate(detector,crop_pixels,crop,12682,.16f);
+  // A cropped proposal can contain a better-scoring fragment of the same
+  // chest. Give the complete proposal the first chance to pass verification.
+  std::stable_sort(candidates.begin(),candidates.end(),[](Box a,Box b){return area(a)>area(b);});
+  for(Box chest:candidates){
+   chest[0]+=bounds[0];chest[2]+=bounds[0];
+   chest[1]+=bounds[1];chest[3]+=bounds[1];
+   if(matches_person(chest,person))accept_chest(chest,true);
+  }
  }
  return result;
 }

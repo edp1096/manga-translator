@@ -7,6 +7,7 @@
  const system = $derived(state?.system);
  const memory = value => value == null ? '확인 불가' : bytes(value);
  const cpuCount = value => value > 0 ? value + '개' : '확인 불가';
+ const memoryStatusText = {ample:'여유 있음', near:'포화 임박', critical:'여유 부족', full:'사용 가능 용량 없음'};
  function usedFromAvailable(total, available) {
   if (total > 0 && available != null && available >= 0 && available <= total) return total - available;
   return null;
@@ -18,6 +19,12 @@
   const [amount, unit] = usedText.split(' ');
   const usedLabel = used === 0 || totalText.endsWith(' ' + unit) ? amount : usedText;
   return usedLabel + ' / ' + totalText;
+ }
+ function memoryStatus(used, total, available) {
+  const remaining = available != null && available >= 0 && available <= total ? available : total - used;
+  if (remaining === 0) return 'full';
+  if (remaining <= total / 10) return 'critical';
+  return remaining <= total / 5 ? 'near' : 'ample';
  }
 </script>
 
@@ -36,7 +43,9 @@
   <p>메모리 용량 확인 불가</p>
  {/if}
  {#if total > 0 && used != null && used >= 0 && used <= total}
-  <meter aria-label={label + ' 사용량'} min="0" max={total} value={used}></meter>
+  {@const status=memoryStatus(used, total, available)}
+  {@const valueText=usageRatio(used, total) + ' 사용 · ' + memoryStatusText[status]}
+  <meter data-status={status} aria-label={label + ' 사용량'} aria-valuetext={valueText} title={valueText} min="0" max={total} value={used}></meter>
  {/if}
 {/snippet}
 
@@ -100,9 +109,12 @@
  .resource-reading strong{font-size:15px;color:var(--ink)}
  .memory-reading{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
  .memory-reading>span{white-space:nowrap}
- meter{display:block;width:100%;height:8px;margin-top:6px;appearance:none;background:none}
+ meter{--meter-fill:var(--teal-ink);display:block;width:100%;height:8px;margin-top:6px;appearance:none;background:none}
+ meter[data-status="near"]{--meter-fill:var(--amber-ink)}
+ meter[data-status="critical"],meter[data-status="full"]{--meter-fill:var(--danger-ink)}
  meter::-webkit-meter-bar{border:0;background:var(--border);border-radius:8px}
- meter::-webkit-meter-optimum-value{background:var(--accent-ink);border-radius:8px}
+ meter::-webkit-meter-optimum-value{background:var(--meter-fill);border-radius:8px}
+ meter::-moz-meter-bar{background:var(--meter-fill);border-radius:8px}
  .gpu+.gpu{border-top:1px solid var(--border);margin-top:8px;padding-top:8px}
  .storage-path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .device button{margin-top:6px}

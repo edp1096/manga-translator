@@ -32,8 +32,8 @@ function bindPicker(select){
  select.addEventListener('keydown',event=>{if(['ArrowDown','ArrowUp','Enter',' '].includes(event.key))warmPicker();});
  select.addEventListener('change',()=>{select.style.fontFamily=family(select.value);});
 }
-function attach(select,read){
- MangaFonts.populate(select);
+function attach(select,read,include){
+ MangaFonts.populate(select,include);
 
  const root=document.createElement('div');root.className='font-preview';
  const caption=document.createElement('small'),text=document.createElement('div');text.className='font-preview-sample';
@@ -77,7 +77,7 @@ function attach(select,read){
   observer.disconnect();queue.clear();observing=false;
  }
  function compare(region,fontDefaults){
-  const ids=MangaFonts.groups.flatMap(group=>group.ids),key=JSON.stringify(ids);
+  const ids=Array.from(select.options,option=>option.value).filter(id=>Object.hasOwn(MangaFonts.catalog,id)),key=JSON.stringify(ids);
   if(key!==signature){
    pause();signature=key;
    const rows=ids.map(id=>{

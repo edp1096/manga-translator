@@ -30,6 +30,7 @@ function buildRole(id,title,rule){
  const summary=document.createElement('summary'),list=document.createElement('div');list.className='candidate-list';
  const choices=new Map();
  for(const group of MangaFonts.groups)for(const font of group.ids){
+  if(!MangaFonts.isWorkFont(font))continue;
   const option=document.createElement('label'),input=document.createElement('input');
   input.type='checkbox';input.checked=rule.candidates.includes(font);
   option.style.fontFamily=MangaFontPreview.family(font);
@@ -45,7 +46,7 @@ function buildRole(id,title,rule){
  }
  details.addEventListener('toggle',()=>{if(details.open)MangaFontPreview.warmPicker();});
  details.append(summary,list);fieldset.append(legend,row,details);roles.append(fieldset);
- const preview=MangaFontPreview.attach(select,()=>({region:{type:id==='impact'?'effect':'text',fontStyle:{role:id},translation:id==='impact'?MangaFontPreview.effectSample:'',fontChoice:select.value,fontWeight:bold.checked?700:400}}));
+ const preview=MangaFontPreview.attach(select,()=>({region:{type:id==='impact'?'effect':'text',fontStyle:{role:id},translation:id==='impact'?MangaFontPreview.effectSample:'',fontChoice:select.value,fontWeight:bold.checked?700:400}}),MangaFonts.isWorkFont);
  select.value=[...select.options].some(option=>option.value===rule.fallback)?rule.fallback:MangaFonts.presetPolicy(preset.value).roles[id].fallback;
  syncFallback();
  select.addEventListener('change',syncFallback);
@@ -98,7 +99,7 @@ form.addEventListener('submit',async event=>{
   const title=query.get('title');
   if(title){$('work-title').textContent=title;$('work-title').hidden=false;}
   $('work-scope').textContent=workKey;
-  display(preferences.workFontPolicy);
+  display(MangaFonts.normalizeWorkPolicy(preferences.workFontPolicy));
   preset.disabled=save.disabled=false;
  }catch(error){status.textContent=error.message;}
 })();

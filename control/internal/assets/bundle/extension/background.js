@@ -471,6 +471,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       case 'control':{
         if(!Number.isInteger(msg.tabId)||msg.tabId<0)throw Error('만화 페이지를 선택한 뒤 새로고침을 눌러주세요.');
         const command={type:'control',action:msg.action,followPage:msg.followPage===true,keys:msg.keys,key:msg.key,sourceURL:msg.sourceURL,mode:msg.mode,enabled:msg.enabled,scope:msg.scope};
+        if(msg.action==='coverAppearance'){command.appearance=msg.appearance;command.pageIdentity=msg.pageIdentity;}
         if(msg.action==='locate')await chrome.tabs.update(msg.tabId,{active:true});
         try{return await chrome.tabs.sendMessage(msg.tabId,command);}
         catch(error){
