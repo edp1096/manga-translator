@@ -90,7 +90,7 @@
  <label>말투 지침 <textarea bind:value={note} rows="3" maxlength="120" required placeholder="예: 선생님에게는 평소 존댓말을 쓰되, 혼잣말은 반말로 옮긴다."></textarea></label>
  {/if}
  {#if error}<p role="alert">{error}</p>{/if}
- <div class="actions"><button type="button" class="button secondary" disabled={busy} onclick={()=>{dialog='';error=''}}>취소</button><button class="button primary" disabled={busy}>{dialog==='delete'?'삭제 확인':'저장'}</button></div>
+ <div class:actions={dialog!=='delete'} class:dialog-actions={dialog==='delete'}><button type="button" class="button secondary" disabled={busy} data-initial-focus={dialog==='delete'?true:undefined} onclick={()=>{dialog='';error=''}}>취소</button><button class="button" class:primary={dialog!=='delete'} class:destructive={dialog==='delete'} disabled={busy}>{dialog==='delete'?'삭제 확인':'저장'}</button></div>
  </form></ActionDialog>
 {/if}
 

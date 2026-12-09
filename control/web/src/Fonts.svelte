@@ -64,9 +64,9 @@
      <button class="button secondary" aria-label={font.name + ' 삭제'} disabled={busy || locked()} onclick={() => pendingDelete = font.id}>삭제</button>
     {#if pendingDelete === font.id}
      <ActionDialog title={font.name+' 삭제'} oncancel={()=>pendingDelete=''}>
-      <div class="font-actions">
-      <button class="button secondary" disabled={busy || locked()} onclick={() => deleteFont(font.id)}>삭제 확인</button>
+      <div class="dialog-actions">
       <button class="button secondary" data-initial-focus onclick={() => pendingDelete = ''}>취소</button>
+ <button class="button destructive" disabled={busy || locked()} onclick={() => deleteFont(font.id)}>삭제 확인</button>
      </div>
      </ActionDialog>
     {/if}

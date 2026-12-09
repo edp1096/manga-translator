@@ -88,9 +88,9 @@
     <label>뜻풀이<textarea rows="4" bind:value={note} required></textarea></label>
    {/if}
    {#if error}<p role="alert">{error}</p>{/if}
-   <div class="actions">
+   <div class:actions={dialog!=='delete'} class:dialog-actions={dialog==='delete'}>
     <button type="button" class="button secondary" disabled={busy} data-initial-focus={dialog==='delete'?true:undefined} onclick={close}>취소</button>
-    <button class="button primary" disabled={busy}>{dialog==='delete'?'삭제 확인':'저장'}</button>
+    <button class="button" class:primary={dialog!=='delete'} class:destructive={dialog==='delete'} disabled={busy}>{dialog==='delete'?'삭제 확인':'저장'}</button>
    </div>
   </form>
  </ActionDialog>

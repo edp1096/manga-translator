@@ -401,7 +401,7 @@
  <section class="card cover-card" aria-label="선택한 표지 작업">
   <div class="row heading"><div><h2 bind:this={detailHeading} tabindex="-1">{nameOf(detail)}</h2><p class="hint">{scopes[detail.scope]} · {statuses[detail.status] || detail.status}{detail.width?' · '+detail.width+' × '+detail.height+' px':''}</p></div>
    <div class="row"><button class="button secondary" onclick={keep} disabled={busy}>{detail.kept?'보관 해제':'작업 보관'}</button>
-    {#if activeJob(detail)}<button class="button secondary" onclick={cancel} disabled={busy}>작업 취소</button>{/if}
+    {#if activeJob(detail)}<button class="button secondary interrupt" onclick={cancel} disabled={busy}>작업 취소</button>{/if}
    </div>
   </div>
   {#if detail.progress?.length}
@@ -519,8 +519,8 @@
  <ActionDialog title="표지 작업 삭제" {busy} oncancel={()=>deleteIds=[]}>
   <p>선택한 작업 {deleteIds.length}개와 해당 이미지 파일을 삭제할까요?</p>
   {#if error}<p role="alert">{error}</p>{/if}
-  <div class="row"><button class="button secondary" disabled={busy} onclick={removeJobs}>삭제 확인</button>
-   <button class="text-button" data-initial-focus disabled={busy} onclick={()=>deleteIds=[]}>취소</button></div>
+  <div class="dialog-actions"><button class="button secondary" data-initial-focus disabled={busy} onclick={()=>deleteIds=[]}>취소</button>
+ <button class="button destructive" disabled={busy} onclick={removeJobs}>삭제 확인</button></div>
  </ActionDialog>
 {/if}
 
