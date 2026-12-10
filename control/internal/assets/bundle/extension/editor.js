@@ -5,9 +5,9 @@ MangaRender.setAssetLoader((id,name)=>rpc({type:'asset',id,name}));
 globalThis.MangaFonts?.setLoader((id,weight)=>rpc({type:'font',id,weight}));
 let result,baseResult,original,cleaned,restored,restoration,selected=0,showOriginal=false,drawSeq=0;
 let lightweightDisplay=false,coverMode='off',soundEffectRestoration=true;
-const {coverAppearanceKey,coverImageKey}=MangaRender;
+const {coverAppearanceKey,coverImageKey,coverUsesImage}=MangaRender;
 let coverChapterKey,coverAppearance=MangaRender.coverAppearance(),coverImageData;
-const currentCoverImage=()=>coverAppearance.style==='custom'?MangaRender.loadCoverImage(coverImageData):undefined;
+const currentCoverImage=()=>coverUsesImage(coverAppearance)?MangaRender.loadCoverImage(coverImageData):undefined;
 async function loadCoverAppearance(saved){
  const identity=saved.coverIdentity;
  coverChapterKey=identity?coverAppearanceKey(identity):undefined;
@@ -19,7 +19,7 @@ chrome.storage?.onChanged?.addListener((changes,area)=>{
  const appearance=changes[coverChapterKey],image=changes[coverImageKey];
  if(image)coverImageData=image.newValue;
  if(appearance)coverAppearance=MangaRender.coverAppearance(appearance.newValue);
- if(!appearance&&!(image&&coverAppearance.style==='custom'))return;
+ if(!appearance&&!(image&&coverUsesImage(coverAppearance)))return;
  if(original&&cleaned!==undefined)draw().catch(error=>tell(error.message));
 });
 const selectedIds=new Set();let selectionAnchor=null;

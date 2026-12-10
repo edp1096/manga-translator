@@ -2149,37 +2149,49 @@ function repairSoundPaper(ctx,result,region,original,patch){
  }finally{layer.width=layer.height=0;}
 }
 function exposureBoxes(result,mode,markAutomatic=false){
- if(!['body','chest','manual'].includes(mode))return [];
+ if(!['body','chest','groin','intimate','manual'].includes(mode))return [];
  const auto=result.exposure,edits=result.coverEdits||{},hidden=new Set(Array.isArray(edits.hidden)?edits.hidden:[]);
- const boxes=auto?.version===1&&auto.width===result.width&&auto.height===result.height&&Array.isArray(auto[mode])?auto[mode]:[];
+ const valid=auto?.version===1&&auto.width===result.width&&auto.height===result.height;
+ const parts=mode==='intimate'?['chest','groin']:[mode];
  function clipped(box){
   if(!Array.isArray(box)||box.length!==4||!box.every(Number.isFinite))return null;
   const b=box.map((v,i)=>Math.min(i%2?result.height:result.width,Math.max(0,Math.round(v))));
   return b[0]<b[2]&&b[1]<b[3]?b:null;
  }
  const rows=[];
- function append(row,box,automatic=false){
+ function append(row,box,part,edited=false){
   const rotation=Number.isFinite(row.rotation)?row.rotation%360:0;
-  rows.push({id:row.id,box,...(markAutomatic&&automatic?{automatic:true}:{}),...(row.style?{style:row.style}:{}),...(rotation?{rotation}:{})});
+  const guards=markAutomatic&&part==='chest'&&!edited&&Array.isArray(auto.faceGuards)
+   ?auto.faceGuards.map(clipped).filter(face=>face&&Math.min(face[2],box[2])>Math.max(face[0],box[0])&&Math.min(face[3],box[3])>Math.max(face[1],box[1]))
+   :[];
+  rows.push({id:row.id,box,...(guards.length?{guards}:{}),...(markAutomatic&&part?{automatic:true,part}:{}),...(row.style?{style:row.style==='solid'?'solid':'mosaic'}:{}),...(rotation?{rotation}:{})});
  }
- boxes.forEach((source,i)=>{
-  const id=mode+'-'+i,original=clipped(source);
-  if(hidden.has(id)||!original)return;
-  const edit=edits.adjust?.[id];
-  const box=Array.isArray(edit?.sourceBox)&&edit.sourceBox.length===4&&source.every((v,k)=>v===edit.sourceBox[k])&&clipped(edit.box);
-  append(box?{id,rotation:edit.rotation,style:edit.style}:{id},box||original,true);
- });
+ if(valid&&mode!=='manual')for(const part of parts){
+  const boxes=Array.isArray(auto[part])?auto[part]:[];
+  boxes.forEach((source,i)=>{
+   const id=part+'-'+i,original=clipped(source);
+   if(hidden.has(id)||!original)return;
+   const edit=edits.adjust?.[id];
+   const box=Array.isArray(edit?.sourceBox)&&edit.sourceBox.length===4&&source.every((v,k)=>v===edit.sourceBox[k])&&clipped(edit.box);
+   append(box?{id,rotation:edit.rotation,style:edit.style}:{id},box||original,part,!!box);
+  });
+ }
  for(const row of Array.isArray(edits.add)?edits.add:[]){
   const box=clipped(row?.box);
   if(box)append(row,box);
  }
  return rows;
 }
+const coverParts=['chest','groin','body'];
+const normalizeCoverStyle=style=>style==='solid'||style==='custom'?style:'mosaic';
 function coverAppearance(value){
- const style=['solid','custom'].includes(value?.style)?value.style:'mosaic';
+ const style=normalizeCoverStyle(value?.style);
  const block=Number.isFinite(value?.block)?Math.max(5,Math.min(256,Math.round(value.block))):null;
- return {style,block};
+ const styles=Object.fromEntries(coverParts.map(part=>[part,normalizeCoverStyle(value?.styles?.[part]??style)]));
+ return {style,block,styles};
 }
+const sameCoverAppearance=(a,b)=>a.block===b.block&&coverParts.every(part=>a.styles[part]===b.styles[part]);
+const coverUsesImage=appearance=>Object.values(appearance.styles).includes('custom');
 const coverAppearanceKey=identity=>'cover-appearance:'+identity;
 const coverImageKey='chapter-cover-image';
 let lastCoverImage,decodedCoverImage;
@@ -2200,13 +2212,19 @@ function loadCoverImage(data){
  return decodedCoverImage;
 }
 function paintExposure(ctx,result,mode,appearance,coverImage){
- const {style:autoStyle,block:autoBlock}=coverAppearance(appearance);
- for(const {box,style,automatic,rotation=0} of exposureBoxes(result,mode,true)){
-  const useAppearance=automatic&&!style;
+ const {styles,block:autoBlock}=coverAppearance(appearance);
+ for(const {box,style,automatic,part,guards,rotation=0} of exposureBoxes(result,mode,true)){
+  const useAppearance=automatic&&!style,autoStyle=styles[part]||'mosaic';
   const [x,y,right,bottom]=box,w=right-x,h=bottom-y,cx=x+w/2,cy=y+h/2,angle=rotation*Math.PI/180;
   ctx.save();
+  for(const [left,top,right,bottom] of guards||[]){
+   const clip=new Path2D();
+   clip.rect(0,0,ctx.canvas.width,ctx.canvas.height);
+   clip.rect(left,top,right-left,bottom-top);
+   ctx.clip(clip,'evenodd');
+  }
   ctx.translate(cx,cy);ctx.rotate(angle);
-  if(style==='solid'||useAppearance&&autoStyle!=='mosaic'){
+  if(style==='solid'||useAppearance&&['solid','custom'].includes(autoStyle)){
    ctx.fillStyle=style==='solid'?'#252525':'#000';ctx.fillRect(-w/2,-h/2,w,h);
    if(useAppearance&&autoStyle==='custom'&&coverImage){
     ctx.imageSmoothingEnabled=true;ctx.drawImage(coverImage,-w/2,-h/2,w,h);
@@ -2326,5 +2344,5 @@ async function render(canvas,result,original,cleaned,restored,coverMode='off',un
  sample.width=sample.height=0;
  return canvas;
 }
-globalThis.MangaRender={editedSound,originalPunctuation,exposureBoxes,paintExposure,coverAppearance,coverAppearanceKey,coverImageKey,loadCoverImage,sourceWhiteBackground,sourceTinyBalloons,resolvedDialogueDuplicates,forceInkMask,forceCandidate,soundCandidate,forcePlan,forceRestore,forcePresentation,setAssetLoader,image,render,prepare,direct,tooltipRegions,tooltipClip,tooltipContours,whiteBackground,coverage,whiteCandidate,outsideCandidate,bubbleRestorationCandidate,resolvePaint,paintOverride,presentation,editedBase,textLayout};
+globalThis.MangaRender={editedSound,originalPunctuation,exposureBoxes,paintExposure,coverAppearance,sameCoverAppearance,coverUsesImage,coverAppearanceKey,coverImageKey,loadCoverImage,sourceWhiteBackground,sourceTinyBalloons,resolvedDialogueDuplicates,forceInkMask,forceCandidate,soundCandidate,forcePlan,forceRestore,forcePresentation,setAssetLoader,image,render,prepare,direct,tooltipRegions,tooltipClip,tooltipContours,whiteBackground,coverage,whiteCandidate,outsideCandidate,bubbleRestorationCandidate,resolvePaint,paintOverride,presentation,editedBase,textLayout};
 })();

@@ -2,7 +2,7 @@
 // Never retain a full per-job editing snapshot in extension storage.
 (()=>{
  const valid=id=>typeof id==='string'&&/^[0-9a-f-]{36}$/.test(id);
- function preferences(value){return {coverMode:['chest','body','manual'].includes(value.coverMode)?value.coverMode:'off',displayMode:value.displayMode==='white'?'white':'auto',outsideTextMode:['white','restore'].includes(value.outsideTextMode)?value.outsideTextMode:'tooltip',lightweightDisplay:value.lightweightDisplay===true,forceTooltipRestoration:value.forceTooltipRestoration===true,soundEffectRestoration:value.soundEffectRestoration!==false};}
+ function preferences(value){return {coverMode:['chest','groin','intimate','body','manual'].includes(value.coverMode)?value.coverMode:'off',displayMode:value.displayMode==='white'?'white':'auto',outsideTextMode:['white','restore'].includes(value.outsideTextMode)?value.outsideTextMode:'tooltip',lightweightDisplay:value.lightweightDisplay===true,forceTooltipRestoration:value.forceTooltipRestoration===true,soundEffectRestoration:value.soundEffectRestoration!==false};}
  async function route(id,sender){
   if(!valid(id))throw Error('잘못된 작업 ID입니다.');
   try{const url=new URL(sender.url||''),editor=new URL(chrome.runtime.getURL('editor.html')),tab=url.searchParams.get('tab'),key=url.searchParams.get('key');

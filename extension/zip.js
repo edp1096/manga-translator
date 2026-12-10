@@ -17,6 +17,12 @@
   const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,files.length,true);v.setUint16(10,files.length,true);v.setUint32(12,centralSize,true);v.setUint32(16,offset,true);
   return new Blob([...parts,...central,end],{type:'application/zip'});
  }
+ async function imageFile(name,source){
+  if(typeof source!=='string'||!source.startsWith('data:image/'))throw Error('이미지 데이터를 받지 못했습니다.');
+  const response=await fetch(source),blob=await response.blob();
+  const ext=({'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif','image/avif':'avif','image/bmp':'bmp','image/jxl':'jxl'})[blob.type]||'img';
+  return {name:name+'.'+ext,data:new Uint8Array(await blob.arrayBuffer())};
+ }
  // Build pairs before filtering the selection: skipping a page must never join
  // two unrelated pages, or shift every later spread.
  const identity=e=>e.sourceURL||'page:'+e.index;
@@ -44,5 +50,5 @@
    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));if(!blob)throw Error('합친 이미지 저장 실패');return {data:new Uint8Array(await blob.arrayBuffer()),width,height};
   }finally{for(const image of images)image.close();if(canvas){canvas.width=0;canvas.height=0;}}
  }
- globalThis.MangaZip={create,plan,merge,identity};
+ globalThis.MangaZip={create,imageFile,plan,merge,identity};
 })();

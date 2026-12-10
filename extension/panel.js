@@ -207,10 +207,13 @@ function redrawCoverBlockPreview(){
 const embeddedURL=()=>embeddedPanel?location.href:undefined;
 const isCurrentCoverPage=page=>page?.identity&&page===coverPage&&page.tabId===tabId&&page.location===embeddedURL();
 const sameCoverPage=(page,state)=>page.identity===state.pageIdentity&&page.url===state.pageURL;
-const savedCoverAppearance=state=>({style:state.coverAppearance?.style||'mosaic',block:state.coverAppearance?.block??null});
+const coverParts=['chest','groin','body'];
+const coverStyleInput=part=>$('cover-style-'+part);
+const savedCoverAppearance=state=>({style:state.coverAppearance?.style||'mosaic',block:state.coverAppearance?.block??null,styles:state.coverAppearance?.styles||{}});
+const sameCoverAppearance=(a,b)=>a.block===b.block&&coverParts.every(part=>a.styles[part]===b.styles[part]);
 function showCoverAppearance(page){
- const {style,block}=page.requested||page.appearance;
- $('cover-style').value=style;
+ const {styles,block}=page.requested||page.appearance;
+ for(const part of coverParts)coverStyleInput(part).value=styles[part]||'mosaic';
  if(!page.draft){
   coverBlock.value=block??coverBlock.min;
   redrawCoverBlockPreview();
@@ -232,14 +235,22 @@ function selectionState(){
  $('cover-selection-note').hidden=hasCoverSelection();
  const groups=syncSaveOptions();$('zip').disabled=running||saving||displayBusy||!selected.size||!saveReady;$('save-options-toggle').disabled=saving;$('zip').textContent=`선택 저장 (${groups.length<selected.size?selected.size+'→'+groups.length:selected.size})`;
  $('cover-mode').disabled=saving||changingDisplay||running;
- const coverStyle=$('cover-style').value,coverDisabled=saving||changingDisplay||running||!isCurrentCoverPage(coverPage);
- $('cover-style').disabled=coverBlock.disabled=coverDisabled;
- $('cover-mosaic-options').hidden=coverStyle!=='mosaic';
- $('cover-image-options').hidden=coverStyle!=='custom';
+ const coverMode=$('cover-mode').value,coverDisabled=saving||changingDisplay||running||!isCurrentCoverPage(coverPage);
+ const activeParts=coverMode==='intimate'?['chest','groin']:coverParts.filter(part=>part===coverMode);
+ const activeStyles=activeParts.map(part=>coverStyleInput(part).value);
+ for(const part of coverParts){
+  $('cover-choice-'+part).hidden=!activeParts.includes(part);
+  coverStyleInput(part).disabled=coverDisabled;
+ }
+ $('cover-shapes').hidden=!activeParts.length;
+ coverBlock.disabled=coverDisabled;
+ $('cover-mosaic-options').hidden=coverMode!=='manual'&&!activeStyles.includes('mosaic');
+ $('cover-image-options').hidden=!activeStyles.includes('custom');
  $('cover-image').disabled=coverDisabled||changingCoverImage;
  $('cover-image-remove').disabled=$('cover-image').disabled||!hasCoverImage;
  $('cover-image-status').textContent=hasCoverImage?'이미지 저장됨 · 다른 회차에서도 사용':'저장된 이미지가 없어 검은색으로 가립니다.';
- $('cover-scan').disabled=saving||changingDisplay||running||displayBusy||!['chest','body'].includes($('cover-mode').value);
+ $('cover-scan').hidden=!activeParts.length;
+ $('cover-scan').disabled=coverDisabled||displayBusy;
  $('force-tooltip-restoration').disabled=saving||changingDisplay||$('lightweight-display').checked;
  $('sound-effect-restoration').disabled=saving||changingDisplay||$('lightweight-display').checked;
  $('lightweight-display').disabled=saving||changingDisplay;$('display-mode').disabled=saving||changingDisplay||$('lightweight-display').checked;$('outside-text-mode').disabled=saving||changingDisplay||$('lightweight-display').checked;$('display-retry').disabled=saving||changingDisplay||running||displayBusy;
@@ -330,6 +341,7 @@ async function control(action,extra={}){
  }catch(e){noticeUntil=Date.now()+6000;$('status').textContent=e.message;}
 }
 $('preload').onclick=()=>control('preload');
+$('batch-link').onclick=()=>rpc({type:'openBatch'}).catch(error=>{noticeUntil=Date.now()+6000;$('status').textContent=error.message;});
 $('cover-mode').onchange=async()=>{changingDisplay=true;try{await control('coverMode',{mode:$('cover-mode').value});}finally{changingDisplay=false;await control('status');}};
 async function changeCoverAppearance(page,appearance){
  // Keep only the latest committed choice while a save is in flight.
@@ -340,7 +352,7 @@ async function changeCoverAppearance(page,appearance){
  try{
   while(isCurrentCoverPage(page)){
    const requested=page.requested;
-   if(requested.style===page.appearance.style&&requested.block===page.appearance.block)break;
+   if(sameCoverAppearance(requested,page.appearance))break;
    const state=await rpc({type:'control',tabId:page.tabId,action:'coverAppearance',pageIdentity:page.identity,appearance:requested});
    if(!isCurrentCoverPage(page)){refresh=coverPage===page;break;}
    if(!sameCoverPage(page,state)){refresh=true;break;}
@@ -354,19 +366,16 @@ async function changeCoverAppearance(page,appearance){
   refresh=true;
  }finally{
   page.requested=null;
-  if(isCurrentCoverPage(page)){
-   const style=$('cover-style').value;
-   showCoverAppearance(page);
-   if(style!==$('cover-style').value)selectionState();
-  }
+  if(isCurrentCoverPage(page)){showCoverAppearance(page);selectionState();}
   if(refresh&&tabId===page.tabId)void control('status');
  }
 }
-$('cover-style').onchange=()=>{
- const page=coverPage,style=$('cover-style').value;
+for(const part of coverParts)coverStyleInput(part).onchange=()=>{
+ const page=coverPage;
  if(!isCurrentCoverPage(page))return;
+ const appearance=page.requested||page.appearance;
  selectionState();
- changeCoverAppearance(page,{style,block:(page.requested||page.appearance).block});
+ changeCoverAppearance(page,{...appearance,styles:{...appearance.styles,[part]:coverStyleInput(part).value}});
 };
 coverBlock.onpointerdown=event=>{
  if(event.isPrimary&&event.button===0)coverPointer={id:event.pointerId,page:coverPage};
@@ -397,7 +406,7 @@ coverBlock.onchange=()=>{
  const page=sliderCoverPage();
  if(!page)return;
  page.draft=false;redrawCoverBlockPreview();
- changeCoverAppearance(page,{style:$('cover-style').value,block:readCoverBlock()});
+ changeCoverAppearance(page,{...(page.requested||page.appearance),block:readCoverBlock()});
 };
 redrawCoverBlockPreview();
 async function storeCoverImage(file){
@@ -501,8 +510,8 @@ $('zip').onclick=async()=>{
  async function single(e,item,warning=''){
   const name=filename(e);
   if(item.error){files.push({name:name+'-error.txt',data:new TextEncoder().encode(item.error)});manifest.push({index:e.index+1,error:item.error});return;}
-  const response=await fetch(item.data),blob=await response.blob(),ext=({'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif','image/avif':'avif'})[blob.type]||'img';
-  files.push({name:name+'.'+ext,data:new Uint8Array(await blob.arrayBuffer())});manifest.push({index:e.index+1,file:name+'.'+ext,state:item.state,kind:item.kind,warning:[item.warning,warning].filter(Boolean).join(' · ')});
+  const file=await MangaZip.imageFile(name,item.data);
+  files.push(file);manifest.push({index:e.index+1,file:file.name,state:item.state,kind:item.kind,warning:[item.warning,warning].filter(Boolean).join(' · ')});
  }
  try{
   await rpc({type:'control',tabId:target,action:'exportStart'});started=true;

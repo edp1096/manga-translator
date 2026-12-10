@@ -42,7 +42,6 @@ async function scope(value,tabId){
  return MangaNames.identity(url.href);
 }
 
-let writes=Promise.resolve();
 async function read(value,tabId){
  const key=await scope(value,tabId);
  if(!key)return {key:'',profile:null};
@@ -50,20 +49,20 @@ async function read(value,tabId){
  const item=Object.hasOwn(state,key)?state[key]:null;
  return {key,profile:MangaFonts.normalizeWorkPolicy(item)};
 }
-function save(key,input){
+function save(key,input,{keepSamePreset=false}={}){
  const url=pageAddress(key);
  if(!url||url.href!==key)throw Error('작품 주소를 다시 확인하세요.');
- const task=writes.catch(()=>{}).then(async()=>{
+ return navigator.locks.request('manga-work-font-policies',async()=>{
   const state=(await chrome.storage.local.get('workFontPolicies')).workFontPolicies||{};
   const preset=MangaFonts.presetPolicy(input?.preset);
   const profile=preset?MangaFonts.normalizeWorkPolicy({...input,version:preset.version}):null;
   if(input&&!profile)throw Error('글꼴 프리셋을 선택하세요.');
+  if(profile&&keepSamePreset&&state[key]?.preset===profile.preset)return MangaFonts.normalizeWorkPolicy(state[key]);
   if(profile)state[key]=profile;
   else delete state[key];
   await chrome.storage.local.set({workFontPolicies:state});
   return profile;
  });
- writes=task;return task;
 }
 
 globalThis.MangaWorkFonts={read,save};

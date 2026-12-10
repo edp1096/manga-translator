@@ -10,7 +10,7 @@ async function api(path, options={}) {
     const message=(await response.text()).slice(0,1000);
     if(path.includes('/restoration')&&(message.includes('Manga LaMa model is missing')||message.includes('이미지 복원 모델이 없습니다')))
       throw Error('이미지 복원 모델이 설치되지 않았습니다. 관리 앱 → 설치 관리 → 배경 이미지 복원에서 Manga LaMa를 다운로드한 뒤 다시 시도하세요.');
-    throw Error(`서버 ${response.status}: ${message.slice(0,250)}`);
+    throw Object.assign(Error(`서버 ${response.status}: ${message.slice(0,250)}`),{status:response.status,detail:message});
   }
   return response;
 }
@@ -466,6 +466,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       case 'connect':{
         if(!Number.isInteger(msg.tabId)||msg.tabId<0)throw Error('만화 페이지를 선택한 뒤 새로고침을 눌러주세요.');
         await chrome.scripting.executeScript({target:{tabId:msg.tabId},files:['polygon.js','fonts.js','rotation.js','render.js','readers.js','names.js','content.js']});
+        if(msg.injectOnly===true)return true;
         return chrome.tabs.sendMessage(msg.tabId,{type:'control',action:'scan'});
       }
       case 'control':{
@@ -487,6 +488,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       }
       case 'remember':return rememberPage(msg,sender);
       case 'restore':return sender.tab?.url?MangaLibrary.restore(sender.tab.url,sender.tab.id):[];
+      case 'openBatch':await chrome.tabs.create({url:chrome.runtime.getURL('batch.html')});return true;
       case 'openOptions':await chrome.runtime.openOptionsPage();return true;
       case 'importCoverPages':return importCoverPages(msg);
       case 'thumbnail':{
@@ -517,7 +519,16 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         return (await api('/api/jobs',{method:'POST',body:form})).json();
       }
       case 'status':return (await api(`/api/jobs/${msg.id}`)).json();
-      case 'exposure':return (await api('/api/jobs/'+encodeURIComponent(msg.id)+'/exposure',{method:'POST',timeout:180000})).json();
+      case 'exposure':{
+        try{return (await api('/api/jobs/'+encodeURIComponent(msg.id)+'/exposure',{method:'POST',timeout:180000})).json();}
+        catch(error){
+          if(msg.waitWhenBusy===true&&error.status===409){
+            const detail=await new Response(error.detail).json().catch(()=>null);
+            if(detail?.error==='다른 작업이 진행 중입니다.')return {waiting:true};
+          }
+          throw error;
+        }
+      }
       case 'bubbles':try{return await(await MangaLibrary.request('/bubbles/'+msg.id)).json();}catch{return (await api(`/api/jobs/${msg.id}/bubbles`,{method:'POST'})).json();}
       case 'recognizeRegion':{
         if(!/^[0-9a-f-]+$/.test(msg.id))throw Error('잘못된 작업 ID입니다.');
@@ -637,7 +648,10 @@ chrome.runtime.onMessageExternal.addListener((msg,sender,respond)=>{
 // Reapply stored results on completed navigation; no panel is opened automatically.
 chrome.tabs.onUpdated.addListener((tabId,change,tab)=>{
  if(change.status!=='complete'||!/^https?:/.test(tab.url||'')||/^http:\/\/(localhost|127\.0\.0\.1):8794/.test(tab.url||''))return;
- (async()=>{if(MangaServers.allowed(tab.url,await settings()))return;if(!await MangaLibrary.known(tab.url,tabId))return;const saved=await MangaLibrary.restore(tab.url,tabId);if(!saved.length)return;const current=await chrome.tabs.get(tabId);if(current.url!==tab.url)return;
+ (async()=>{
+ const worker=(await chrome.storage.session.get('mangaChapterBatchWorker')).mangaChapterBatchWorker;
+ if(worker?.tabId===tabId)return;
+ if(MangaServers.allowed(tab.url,await settings()))return;if(!await MangaLibrary.known(tab.url,tabId))return;const saved=await MangaLibrary.restore(tab.url,tabId);if(!saved.length)return;const current=await chrome.tabs.get(tabId);if(current.url!==tab.url)return;
  await chrome.scripting.executeScript({target:{tabId,frameIds:[0]},files:['polygon.js','fonts.js','rotation.js','render.js','readers.js','names.js','content.js']});
  await chrome.tabs.sendMessage(tabId,{type:'control',action:'scan'});
  })().catch(error=>console.debug('저장 번역 불러오기:',error.message));

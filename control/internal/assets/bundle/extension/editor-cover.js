@@ -1,6 +1,7 @@
 function setupCoverEditor(){
  const layer=$('cover-layer'),button=$('cover-edit'),tool=$('cover-tool'),hint=$('cover-hint');
- const fields=$('cover-geometry'),width=$('cover-width'),height=$('cover-height'),angle=$('cover-angle');
+ const fields=$('cover-geometry'),style=$('cover-shape'),reset=$('cover-reset'),width=$('cover-width'),height=$('cover-height'),angle=$('cover-angle');
+ const drawingTools=new Set(['mosaic','solid']);
  const clamp=(v,lo,hi)=>Math.max(lo,Math.min(v,hi));
  const boxes=()=>MangaRender.exposureBoxes(result,coverMode);
  let selectedId=null,drag=null;
@@ -44,17 +45,22 @@ function setupCoverEditor(){
  function sync(){
   const row=!layer.hidden&&tool.value==='adjust'&&selected();
   fields.hidden=!row;
-  if(row){width.max=result.width;height.max=result.height;width.value=row.box[2]-row.box[0];height.value=row.box[3]-row.box[1];angle.value=row.rotation||0;}
+  reset.hidden=!row||!result.coverEdits?.adjust?.[row.id];
+  if(row){width.max=result.width;height.max=result.height;width.value=row.box[2]-row.box[0];height.value=row.box[3]-row.box[1];angle.value=row.rotation||0;
+   const manual=result.coverEdits?.add?.some(r=>r.id===row.id);
+   style.options[0].disabled=manual===true;
+   style.value=row.style||(manual?'mosaic':'');}
   hint.textContent=layer.hidden?'':tool.value==='adjust'?'영역을 드래그해 이동하고, 네모 손잡이로 크기, 둥근 손잡이로 각도를 조절하세요.':tool.value==='remove'?'삭제할 가림 영역을 클릭하세요.':'가릴 범위를 드래그하세요.';
   if(!layer.hidden)outline();
  }
  function storeGeometry(row){
   const edits=result.coverEdits||{},add=edits.add||[];
-  const geometry={box:row.box,rotation:row.rotation||0};
+  const geometry={box:row.box,rotation:row.rotation||0,style:row.style||undefined};
   if(add.some(r=>r.id===row.id)){
    result.coverEdits={...edits,add:add.map(r=>r.id===row.id?{...r,...geometry}:r)};
   }else{
-   const sourceBox=result.exposure?.[coverMode]?.[Number(row.id.slice(coverMode.length+1))];
+   const [part,index]=row.id.split('-');
+   const sourceBox=result.exposure?.[part]?.[Number(index)];
    if(!sourceBox)return;
    result.coverEdits={...edits,adjust:{...edits.adjust,[row.id]:{...edits.adjust?.[row.id],...geometry,sourceBox:[...sourceBox]}}};
   }
@@ -75,6 +81,39 @@ function setupCoverEditor(){
   if(input===angle)row.rotation=clamp(Math.round(value),-180,180);
   else row.box=fitted(cx,cy,input===width?value:w,input===height?value:h);
   storeGeometry(row);sync();draw();
+ };
+ style.onchange=()=>{
+  const row=selected();
+  if(!row||busy){sync();return;}
+  storeGeometry({...row,style:style.value});sync();draw();
+ };
+ reset.onclick=async()=>{
+  const row=selected(),previous=result,edit=previous.coverEdits?.adjust?.[row?.id];
+  if(!edit||busy||reset.disabled)return;
+  reset.disabled=true;
+  try{
+   const fresh=await rpc({type:'exposure',id:job,waitWhenBusy:true});
+   if(result!==previous||selectedId!==row.id||previous.coverEdits?.adjust?.[row.id]!==edit)return;
+   if(fresh?.waiting){tell('다른 작업이 끝난 뒤 자동 영역을 다시 불러오세요.');return;}
+   const [part,number]=row.id.split('-'),index=Number(number);
+   const source=edit.sourceBox;
+   if(fresh?.width!==result.width||fresh.height!==result.height||!Array.isArray(source)||!Array.isArray(fresh[part]))throw Error('저장된 자동 가림 영역을 확인할 수 없습니다.');
+   const area=([l,t,r,b])=>Math.max(0,r-l)*Math.max(0,b-t);
+   let replacement,best=.24;
+   for(const box of fresh[part]){
+    if(!Array.isArray(box)||box.length!==4||!box.every(Number.isFinite)||!area(box))continue;
+    const shared=area([Math.max(box[0],source[0]),Math.max(box[1],source[1]),Math.min(box[2],source[2]),Math.min(box[3],source[3])]);
+    const score=shared/(area(box)+area(source)-shared);
+    if(score>best){replacement=box;best=score;}
+   }
+   if(!replacement)throw Error('이 가림에 대응하는 자동 검출 영역을 찾지 못했습니다.');
+   const boxes=[...result.exposure[part]];boxes[index]=replacement;
+   result.exposure={...result.exposure,[part]:boxes,...(part==='chest'?{faceGuards:fresh.faceGuards}:{} )};
+   const adjust={...result.coverEdits.adjust};delete adjust[row.id];
+   result.coverEdits={...result.coverEdits,adjust};
+   sync();await draw();tell('자동 검출 영역으로 되돌렸습니다. 페이지 적용을 누르면 저장됩니다.');
+  }catch(error){tell(error.message);}
+  finally{reset.disabled=false;}
  };
  function cancel(){const id=drag?.pointer;drag=null;if(id!=null&&layer.hasPointerCapture(id))layer.releasePointerCapture(id);}
  function close(){cancel();selectedId=null;layer.hidden=true;button.setAttribute('aria-pressed','false');button.textContent='이미지에서 편집';sync();}
@@ -105,7 +144,7 @@ function setupCoverEditor(){
  };
  function transform(p){
   const {start,row,action,corner}=drag,dx=p[0]-start[0],dy=p[1]-start[1];
-  if(action==='mosaic'||action==='solid'){
+  if(drawingTools.has(action)){
    const x=clamp(Math.round(start[0]),0,result.width),y=clamp(Math.round(start[1]),0,result.height);
    const r=clamp(Math.round(p[0]),0,result.width),b=clamp(Math.round(p[1]),0,result.height);
    return {style:action,box:[Math.min(x,r),Math.min(y,b),Math.max(x,r),Math.max(y,b)]};
@@ -128,7 +167,7 @@ function setupCoverEditor(){
   if(action==='remove'){cancel();if(!busy&&contains(row,p))remove(row);else sync();return;}
   const next=transform(p);cancel();
   if(busy||Math.hypot(p[0]-start[0],p[1]-start[1])<1){sync();return;}
-  if(action==='mosaic'||action==='solid'){
+  if(drawingTools.has(action)){
    if(next.box[2]-next.box[0]<3||next.box[3]-next.box[1]<3){sync();return;}
    const edits=result.coverEdits||{};selectedId=crypto.randomUUID();
    result.coverEdits={...edits,add:[...(edits.add||[]),{...next,id:selectedId}]};

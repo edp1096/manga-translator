@@ -10,19 +10,20 @@ let reader=globalThis.MangaReaders?.create({fetchImage:url=>rpc({type:'fetchImag
 let pageCache=null,exportPosition=null,pendingFontPreferences;
 const overlayInstance=crypto.randomUUID();
 let tooltipClipSequence=0;
+let chapterBatch;
 let entries=[],running=false,stopped=false,showOriginal=false,message='이미지를 탐지하세요.',scannedURL=pageIdentity();
 let editOpening=false,coverScanning=false,coverMode='off',coverIdentity;
-const {coverAppearanceKey,coverImageKey}=MangaRender;
+const {coverAppearanceKey,coverImageKey,sameCoverAppearance,coverUsesImage}=MangaRender;
 let coverAppearance=MangaRender.coverAppearance(),coverImageData;
 const coverKey=identity=>'cover-mode:'+identity;
-function normalizedCover(mode){return ['chest','body','manual'].includes(mode)?mode:'off';}
+function normalizedCover(mode){return ['chest','groin','intimate','body','manual'].includes(mode)?mode:'off';}
 function setCover(mode,appearance=coverAppearance,imageData=coverImageData){
  mode=normalizedCover(mode);appearance=MangaRender.coverAppearance(appearance);
- const appearanceChanged=appearance.style!==coverAppearance.style||appearance.block!==coverAppearance.block||
-  appearance.style==='custom'&&imageData!==coverImageData;
+ const appearanceChanged=!sameCoverAppearance(appearance,coverAppearance)||
+  coverUsesImage(appearance)&&imageData!==coverImageData;
  coverAppearance=appearance;coverImageData=imageData;
  if(coverMode===mode&&!appearanceChanged)return;
- const previous=coverMode;coverMode=mode;if(coverScanning&&!['chest','body'].includes(mode))stopped=true;
+ const previous=coverMode;coverMode=mode;if(coverScanning&&!['chest','groin','intimate','body'].includes(mode))stopped=true;
  for(const e of entries)if(hasPageImages(e)&&e.result&&(MangaRender.exposureBoxes(e.result,previous).length||MangaRender.exposureBoxes(e.result,mode).length))overlay(e).catch(error=>status(error.message));
 }
 chrome.storage?.onChanged?.addListener((changes,area)=>{
@@ -32,7 +33,7 @@ chrome.storage?.onChanged?.addListener((changes,area)=>{
   setCover(mode?mode.newValue:coverMode,appearance?(appearance.newValue??null):coverAppearance,image?(image.newValue??null):coverImageData);
  }
 });
-const currentCoverImage=()=>coverAppearance.style==='custom'?MangaRender.loadCoverImage(coverImageData):undefined;
+const currentCoverImage=()=>coverUsesImage(coverAppearance)?MangaRender.loadCoverImage(coverImageData):undefined;
 let forceTooltipRestoration=false,soundEffectRestoration=true;
 let lightweightDisplay=false,displayMode='auto',outsideTextMode='tooltip',displayRevision=0,displayBusy=false,displayMessage='',displayPaused=false,displayTask=null,displayTimer=0,exporting=false,pendingDisplayMode;
 let nameMessage='',nameBusy=false;
@@ -78,7 +79,7 @@ function setDisplayModes(mode,outside,retry=false,light=lightweightDisplay,force
  if(mode===displayMode&&outside===outsideTextMode&&light===lightweightDisplay&&force===forceTooltipRestoration&&sounds===soundEffectRestoration&&!retry)return;
  forceTooltipRestoration=force;soundEffectRestoration=sounds;displayMode=mode;outsideTextMode=outside;lightweightDisplay=light;displayRevision++;displayPaused=false;displayMessage='';clearTimeout(displayTimer);
  const paused=globalThis.__mangaPausedBatch;
- if(!running&&paused?.phase==='display'&&(retry||paused.reason==='display-error')){run(paused.keys).catch(error=>status(error.message));return;}
+ if(!chapterBatch&&!running&&paused?.phase==='display'&&(retry||paused.reason==='display-error')){run(paused.keys).catch(error=>status(error.message));return;}
  if(!running&&paused?.phase==='display')displayPaused=true;
  for(const entry of entries)if(entry.result&&hasPageImages(entry)&&!entry.restoring&&!entry.pendingJob)overlay(entry).catch(()=>{});
  queueDisplay();
@@ -140,10 +141,10 @@ function displaySummary(){
  return (displayMode==='white'?'말풍선 흰 배경':'말풍선 기본 표시')+' · '+(outsideTextMode==='white'?`바깥 글자 흰 배경 ${count}곳`:outsideTextMode==='restore'?`글자 이미지 복원 ${count}곳 · 나머지 툴팁`:'바깥 글자 툴팁')+(forceTooltipRestoration?` · 추가 복원 ${entries.reduce((n,e)=>n+(e.presentation?.regions.filter(r=>r.automaticForced).length||0),0)}곳 · 보류 ${entries.reduce((n,e)=>n+(e.forceFailed||0),0)}곳`:'')+' · 개별 편집 유지';
 }
 function queueDisplay(){
- if(displayTask||displayPaused||running||exporting||pageIdentity()!==scannedURL||!entries.some(needsDisplay))return;
+ if(chapterBatch||displayTask||displayPaused||running||coverScanning||exporting||pageIdentity()!==scannedURL||!entries.some(needsDisplay))return;
  displayTask=Promise.resolve().then(async()=>{
   for(const entry of entries){
-   if(displayPaused||running||exporting||pageIdentity()!==scannedURL)break;
+   if(displayPaused||running||coverScanning||exporting||pageIdentity()!==scannedURL)break;
    if(!needsDisplay(entry))continue;
    const revision=displayRevision,job=entry.job,result=entry.result;
    displayBusy=true;
@@ -207,7 +208,7 @@ function readerScan(options={}){
   const node=reader.element(page);if(e.img!==node&&e.resizeObserver){e.resizeObserver.disconnect();if(node)e.resizeObserver.observe(node);}e.img=node;return e;
  });
  for(const e of entries)if(!next.includes(e)){e.overlay?.remove();e.resizeObserver?.disconnect();}
- entries=next;for(const e of entries){place(e);if(e.cachedRestore&&!e.restoring&&Date.now()>=(e.restoreRetryAt||0))restoreEntry(e);}
+ entries=next;for(const e of entries){place(e);restoreVisibleEntry(e);}
  queueDisplay();if(!options.passive)status(`${reader.name} · 본문 ${entries.length}장 · 새로고침으로 페이지를 불러옵니다.`);return snapshot();
 }
 
@@ -251,7 +252,7 @@ async function scan(options={}){
  // Keep entries discovered earlier while scrolling virtualized readers.
  entries=options.append&&samePage?[...previous,...discovered.filter(e=>!previous.includes(e))]:discovered;
  if(entries.every(entry=>entry.img?.isConnected))entries.sort((first,second)=>{const position=first.img.compareDocumentPosition(second.img);return position&Node.DOCUMENT_POSITION_FOLLOWING?-1:position&Node.DOCUMENT_POSITION_PRECEDING?1:0;});
- entries.forEach((e,index)=>{e.index=index;place(e);if(e.cachedRestore&&!e.restoring&&Date.now()>=(e.restoreRetryAt||0))restoreEntry(e);});
+ entries.forEach((e,index)=>{e.index=index;place(e);restoreVisibleEntry(e);});
  queueDisplay();status(`${entries.length}장 불러옴 · 번역할 이미지를 선택하세요.`);return snapshot();
 }
 async function preload(checkEnd=false){
@@ -270,8 +271,10 @@ async function preload(checkEnd=false){
    const bottom=Math.max(document.documentElement.scrollHeight,document.body.scrollHeight)-innerHeight;
    const next=Math.min(bottom,i===0?0:scrollY+Math.max(300,innerHeight*0.85));
    scrollTo({top:next,left:startX,behavior:'instant'});await sleep(300);
+   const previousCount=entries.length;
    await scan({loading:true,append:true,settings});
    status(`이미지 불러오는 중 · ${entries.length}장`);
+   if(entries.length!==previousCount)bottomHits=0;
    const after=Math.max(document.documentElement.scrollHeight,document.body.scrollHeight)-innerHeight;
    if(scrollY>=after-5){bottomHits++;await sleep(700);if(bottomHits>=2)break;}else bottomHits=0;
   }
@@ -282,20 +285,24 @@ async function preload(checkEnd=false){
  }
 }
 async function preloadReader(){
- if(running)return;running=true;stopped=false;const active=reader,identity=pageIdentity();let loaded=0,failed=0;
+ if(running)return;running=true;stopped=false;const active=reader,identity=pageIdentity();let loaded=0,failed=0;const readFailures=[];
  try{
   active.openForPreload?.();
   await scan({loading:true});
   for(const e of entries){if(stopped||pageIdentity()!==identity)break;status(`${active.name} · ${e.index+1}/${entries.length} 불러오는 중`);
-   try{await readImage(e);loaded++;if(!e.result)e.state='대기';}catch(error){if(stopped)break;failed++;if(!e.result)e.state='읽기 실패: '+error.message;if(/활성화|activeTab|all_urls|화면 캡처 허용/.test(error.message))throw error;}
+   try{await readImage(e);loaded++;if(!e.result)e.state='대기';}catch(error){if(stopped)break;failed++;readFailures.push({page:e.index+1,error:error.message});if(!e.result)e.state='읽기 실패: '+error.message;if(/활성화|activeTab|all_urls|화면 캡처 허용/.test(error.message))throw error;}
   }
  }finally{
   try{await scan({loading:true,append:true});}finally{running=false;status(`${stopped?'불러오기 중지':'불러오기 완료'} · ${loaded}장 · 읽기 실패 ${failed}장`);}
  }
+ return readFailures;
 }
 // Cached pages used to restore simultaneously, delivering all layout/image
 // work in one burst. Serialize them and let input/paint run between pages.
 let cachedRestoreQueue=Promise.resolve();
+function restoreVisibleEntry(e){
+ if(!chapterBatch&&e.cachedRestore&&!e.restoring&&Date.now()>=(e.restoreRetryAt||0))restoreEntry(e);
+}
 function restoreEntry(e){
  if(e.restoring)return;
  const saved=e.cachedRestore;e.restoring=true;
@@ -380,12 +387,12 @@ async function repairDialogue(entry,fresh=false){
   if(cached)cached.result=response.result;
  }catch{return;} // Offline rereading and older servers still show saved pages.
 }
-async function loadSavedBackground(job,result,current){
+async function loadSavedBackground(job,result,current,withDialogue=false){
  const edited=result.regions.filter(hasSavedSharedRestoration);
  const wantsSound=!lightweightDisplay&&needsSound(result);
- if(!edited.length&&!wantsSound)return null;
+ if(!edited.length&&!wantsSound&&!withDialogue)return null;
  const editedSound=edited.some(row=>row.restorationMask?.scope==='sound-effect');
- const variants=edited.length?[editedSound||wantsSound,!(editedSound||wantsSound)]:[true];
+ const variants=edited.length||wantsSound&&withDialogue?[editedSound||wantsSound,!(editedSound||wantsSound)]:[wantsSound];
  let best=null;
  for(const sounds of variants){
   const mask=await rpc({type:'restoration',id:job,sounds,savedOnly:true}).catch(()=>null);
@@ -394,7 +401,8 @@ async function loadSavedBackground(job,result,current){
   if(mask?.version!==1||mask.width!==result.width||mask.height!==result.height||mask.asset!==asset||!Array.isArray(mask.regions))continue;
   const matched=edited.filter(row=>matchesSavedMask(mask,row)).length;
   const soundPreview=sounds&&mask.soundEffectsChecked&&mask.regions.some(row=>row.scope==='sound-effect');
-  if((!matched&&!soundPreview)||(best&&matched<=best.matched))continue;
+  const dialogue=withDialogue&&mask.regions.some(row=>row.scope!=='sound-effect');
+  if((!matched&&!soundPreview&&!dialogue)||(best&&matched<=best.matched))continue;
   const restored=await rpc({type:'asset',id:job,name:asset}).catch(()=>null);
   if(!current())return null;
   if(!restored)continue;
@@ -458,7 +466,7 @@ async function createPageDraft(e,identity){
 }
 function validExposure(exposure,result){
  return exposure?.version===1&&exposure.width===result.width&&exposure.height===result.height&&
-  ['chest','body'].every(mode=>Array.isArray(exposure[mode])&&exposure[mode].every(box=>
+  ['chest','body',...(exposure.groin===undefined?[]:['groin'])].every(mode=>Array.isArray(exposure[mode])&&exposure[mode].every(box=>
    Array.isArray(box)&&box.length===4&&box.every(Number.isFinite)&&box[0]<box[2]&&box[1]<box[3]));
 }
 function duplicateExposureBox(a,b){
@@ -469,8 +477,9 @@ function duplicateExposureBox(a,b){
 function mergeExposure(previous,fresh,edits){
  const merged={...fresh};
  const hidden=new Set(Array.isArray(edits?.hidden)?edits.hidden:[]);
- for(const mode of ['chest','body']){
+ for(const mode of ['chest','groin','body']){
   const boxes=previous[mode];
+  if(!Array.isArray(boxes)||!Array.isArray(fresh[mode]))continue;
   if(!boxes.some((_,index)=>hidden.has(mode+'-'+index)||edits?.adjust?.[mode+'-'+index]))continue;
   // Keep edited IDs and their source geometry stable, including hidden boxes.
   const retained=boxes.slice();
@@ -481,27 +490,45 @@ function mergeExposure(previous,fresh,edits){
  }
  return merged;
 }
-async function inspectChapter(){
+async function inspectChapter(batch){
  if(running||exporting||editOpening||displayBusy||entries.some(e=>e.applyingEdit))throw Error('진행 중인 작업이 끝난 뒤 검사하세요.');
- if(!['chest','body'].includes(coverMode))throw Error('이 회차의 가림 범위를 고르세요.');
+ if(!['chest','groin','intimate','body'].includes(coverMode))throw Error('이 회차의 가림 범위를 고르세요.');
  const identity=pageIdentity();if(identity!==scannedURL||!entries.length)await scan();
  if(identity!==scannedURL||identity!==pageIdentity()||!entries.length)throw Error('페이지 목록을 먼저 새로고침하세요.');
  stopped=false;const position=reader?.position(),scroll=[scrollX,scrollY];
- if(!reader){try{await preload(true);}finally{if(identity===pageIdentity())scrollTo({left:scroll[0],top:scroll[1],behavior:'instant'});}}
+ if(!reader&&!batch){try{await preload(true);}finally{if(identity===pageIdentity())scrollTo({left:scroll[0],top:scroll[1],behavior:'instant'});}}
  if(stopped||pageIdentity()!==identity)return;
  const pages=entries.slice();running=true;stopped=false;let done=0,masked=0;
  try{
   for(const e of pages){
    if(stopped||identity!==pageIdentity()||!entries.includes(e))break;
    status('노출 가림 검사 · '+(done+1)+'/'+pages.length+'장');
-   if(e.restoring)await cachedRestoreQueue;else if(e.cachedRestore)await restoreEntry(e);
+   if(!batch){if(e.restoring)await cachedRestoreQueue;else if(e.cachedRestore)await restoreEntry(e);}
+   if(stopped||identity!==pageIdentity())break;
    if(!e.result)await createPageDraft(e,identity);
+   if(stopped||identity!==pageIdentity())break;
    const job=e.job,result=e.result;
    const previous=result.exposure,compatible=validExposure(previous,result);
-   if(!compatible||!(previous.detectorRevision>=2)){
-    const data=await rpc({type:'exposure',id:job});
-    if(identity!==pageIdentity()||!entries.includes(e)||e.result!==result||e.job!==job)break;
+   const needsGroin=['groin','intimate'].includes(coverMode),needsChest=['chest','intimate'].includes(coverMode);
+   const revision=needsChest?4:needsGroin?3:2;
+   if(!compatible||!(previous.detectorRevision>=revision)||needsGroin&&!Array.isArray(previous.groin)){
+    const current=()=>!stopped&&identity===pageIdentity()&&entries.includes(e)&&e.result===result&&e.job===job;
+    const deadline=Date.now()+15*60*1000;
+    let data;
+    let waiting=false;
+    while(current()){
+     const response=await rpc({type:'exposure',id:job,waitWhenBusy:true});
+     if(!response?.waiting){data=response;break;}
+     if(!current())break;
+     if(Date.now()>=deadline)throw Error('다른 서버 작업을 15분 동안 기다렸습니다. 검사를 다시 누르면 남은 페이지부터 처리합니다.');
+     if(!waiting){status(`가림 검사 대기 · ${done+1}/${pages.length}장 · 다른 서버 작업이 끝나면 계속합니다.`);waiting=true;}
+     await sleep(1500);
+    }
+    if(!current())break;
+    if(waiting)status('노출 가림 검사 · '+(done+1)+'/'+pages.length+'장');
     if(!validExposure(data,result))throw Error('가림 영역 응답이 잘못되었습니다.');
+    if(needsGroin&&!Array.isArray(data.groin))throw Error('사타구니 가림을 지원하는 최신 API를 실행하세요.');
+    if(needsChest&&!(data.detectorRevision>=4))throw Error('가슴 영역 보정을 지원하는 최신 API를 실행하세요.');
     const hadExposure=Object.hasOwn(result,'exposure');
     result.exposure=compatible?mergeExposure(previous,data,result.coverEdits):data;
     try{await remember(e,true);}catch(error){
@@ -515,8 +542,8 @@ async function inspectChapter(){
    if(hasPageImages(e))await overlay(e);done++;
   }
   if(identity===pageIdentity())status('이 회차 검사 '+(done===pages.length?'완료':'중지')+' · '+done+'/'+pages.length+'장 · 가림 '+masked+'장');
- }catch(error){status('이 회차 검사 중단 · '+(done+1)+'페이지 · '+error.message);}
- finally{running=false;if(reader&&position!=null&&identity===pageIdentity())await reader.restore(position);queueDisplay();}
+ }catch(error){status('이 회차 검사 중단 · '+(done+1)+'페이지 · '+error.message);if(batch)throw Error(message);}
+ finally{running=false;if(reader&&position!=null&&identity===pageIdentity())await reader.restore(position);}
 }
 async function openEditor(key){
  if(editOpening)throw Error('편집 화면을 준비하고 있습니다.');
@@ -658,18 +685,21 @@ async function overlay(e){
  if(revision===displayRevision&&(!needsGeometry(result)||geometryReady(e))&&restorationReady(e)&&(lightweightDisplay||displayMode!=='white'||e.whiteRevision===revision)&&(!forceTooltipRestoration||lightweightDisplay||e.forceRevision===revision&&e.forceResult===result)){e.displayRevision=revision;e.displayResult=result;}
 }
 let contextSuggestions=[];
-async function showContextResult(entry,changes){
+async function showContextResult(entry,changes,show=true){
  const response=await rpc({type:'contextApply',id:entry.job,changes});
  if(response.applied>0&&response.result){
   entry.result=response.result;entry.presentationBase=null;
-  await overlay(entry).catch(()=>{entry.state='문맥 교정 저장됨 · 표시 다시 적용';});
+  if(show)await overlay(entry).catch(()=>{entry.state='문맥 교정 저장됨 · 표시 다시 적용';});
  }
  return response;
 }
-async function reviewContext(keys,namesOnly=false){
+async function reviewContext(keys,namesOnly=false,batch){
  if(running||exporting||displayBusy||displayTask)throw Error('진행 중인 작업을 끝낸 뒤 문맥 재번역을 실행하세요.');
- const selected=entries.filter(e=>e.job&&e.result?.target==='Korean'&&!e.restoring&&!e.cachedRestore&&!e.pendingJob&&!e.applyingEdit&&(namesOnly||keys.includes(e.key)));
- if(!selected.length)throw Error('한국어 번역 결과가 있는 페이지를 선택하세요.');
+ const available=entries.filter(e=>e.job&&e.result?.target==='Korean'&&!e.restoring&&(batch||!e.cachedRestore)&&!e.pendingJob&&!e.applyingEdit&&
+  (!batch||e.result.regions.some(row=>row.text?.trim()&&row.translation?.trim())));
+ if(batch&&!available.length&&!batch.skip.size&&!batch.skipEmpty)throw Error('문맥 재번역할 한국어 번역 결과가 없습니다.');
+ const selected=available.filter(e=>batch?!batch.skip.has(batchPageKey(e)):namesOnly||keys.includes(e.key));
+ if(!selected.length&&!batch)throw Error('한국어 번역 결과가 있는 페이지를 선택하세요.');
  const identity=pageIdentity();running=true;nameBusy=true;stopped=false;contextSuggestions=[];
  let applied=0,failed=0,conflicts=0,failureMessage='';
  try{
@@ -680,15 +710,25 @@ async function reviewContext(keys,namesOnly=false){
    try{
     const changes=await rpc({type:'contextReview',id:job,result:before,namesOnly,previousPage:namesOnly?[]:previousDialogue(entry)});
     if(stopped||pageIdentity()!==identity)break;
-    if(entry.result!==before||entry.job!==job){++conflicts;continue;}
+    if(entry.result!==before||entry.job!==job){
+     ++conflicts;
+     if(batch){++failed;batch.failed(entry,'재번역 중 번역 결과가 바뀌었습니다.');}
+     continue;
+    }
     if(!Array.isArray(changes))throw Error('문맥 재번역 응답을 읽지 못했습니다.');
     const certain=changes.filter(change=>change.apply),pending=changes.filter(change=>!change.apply);
-    if(certain.length){const result=await showContextResult(entry,certain);applied+=result.applied||0;conflicts+=result.conflicts||0;}
-    for(const change of pending)contextSuggestions.push({change,job,key:entry.key,page:entry.index+1,identity});
-   }catch(error){++failed;failureMessage=error.message;nameMessage=failureMessage;status(nameMessage);if(/서버 (400|404|409):/.test(error.message))break;}
+    let count=0;
+    if(certain.length){const result=await showContextResult(entry,certain,!batch);count=result.applied||0;applied+=count;conflicts+=result.conflicts||0;}
+    if(batch)batch.completed(entry,count,pending.length);
+    else for(const change of pending)contextSuggestions.push({change,job,key:entry.key,page:entry.index+1,identity});
+   }catch(error){
+    ++failed;failureMessage=error.message;nameMessage=failureMessage;status(nameMessage);batch?.failed(entry,failureMessage);
+    if(!batch&&/서버 (400|404|409):/.test(error.message))break;
+   }
   }
   nameMessage=`${stopped?'문맥 재번역 중지':'문맥 재번역 완료'} · ${applied}곳 적용 · ${contextSuggestions.length}곳 검토${failed?' · '+failed+'장 실패 · '+failureMessage:''}${conflicts?' · 바뀐 대사 '+conflicts+'곳 유지':''}`;
   status(nameMessage);
+  return {failed,stopped,changedPage:pageIdentity()!==identity};
  }finally{running=false;nameBusy=false;queueDisplay();}
 }
 async function acceptContext(ids){
@@ -743,7 +783,7 @@ async function correctNames(undo=false,scope='chapter'){
   nameMessage=`${stopped?'중지됨':interrupted?'명칭 교정 대기':undo?'되돌림 완료':'명칭 통일 완료'} · ${changed}곳 변경 · ${failed}곳 확인 필요${interrupted?' · '+interrupted:''}`;status(nameMessage);
  }finally{running=false;nameBusy=false;queueDisplay();}
 }
-async function run(keys){
+async function run(keys,batch){
  if(running||displayTask||exporting)return;
  const requested=entries.filter(e=>keys.includes(e.key));
  if(!requested.length){status(keys.length?'선택한 이미지를 찾지 못했습니다. 새로고침을 눌러주세요.':'번역할 이미지를 선택하세요.');return;}
@@ -764,7 +804,7 @@ async function run(keys){
     if(!(e.pendingJob&&e.job===e.pendingJob&&e.result&&e.original&&e.cleaned)){
      e.state=e.result?'재번역 준비':'이미지 읽기';status(`${e.index+1}번 ${e.state}`);
      if(!e.pendingJob&&!e.result&&e.job)e.pendingJob=e.job;
-     if(!e.pendingJob){const data=await readImage(e);if(!active()){stopped=true;break;}e.pendingJob=(await rpc({type:'submit',data,sourceURL:e.sourceURL||urlOf(e.img),page:e.index+1})).id;}
+     if(!e.pendingJob){const data=await readImage(e);if(!active()){stopped=true;break;}e.pendingJob=(await rpc({type:'submit',data,sourceURL:e.sourceURL||urlOf(e.img),page:e.index+1})).id;batch?.pending(e);}
      const start=Date.now();
      for(;;){
       if(!active()){stopped=true;break;}
@@ -774,11 +814,19 @@ async function run(keys){
       if(response.status==='done'){
        const [original,cleaned]=await Promise.all(['original.png','cleaned.png'].map(name=>rpc({type:'asset',id:e.pendingJob,name})));
        if(!active()){stopped=true;break;}
-       if(e.original===original&&e.result){
+       // Only load the old image when the selected page has edits to retain.
+       let previousOriginal=e.original;
+       if(batch&&e.cachedRestore&&(e.result?.exposure||e.result?.coverEdits)){
+        previousOriginal=await rpc({type:'asset',id:e.cachedRestore.id,name:'original.png'}).catch(error=>{
+         if(!/서버 404:/.test(error.message))throw error;
+        });
+        if(!active()){stopped=true;break;}
+       }
+       if(previousOriginal===original&&e.result){
         if(e.result.exposure)response.result.exposure=e.result.exposure;
         if(e.result.coverEdits)response.result.coverEdits=e.result.coverEdits;
        }
-       Object.assign(e,{job:e.pendingJob,result:response.result,original,cleaned,savedRestorationChecked:false,bubbles:undefined,restoration:undefined,restored:undefined,savedSoundPreview:false});
+       Object.assign(e,{job:e.pendingJob,result:response.result,original,cleaned,cachedRestore:null,savedRestorationChecked:false,bubbles:undefined,restoration:undefined,restored:undefined,savedSoundPreview:false});
        await repairDialogue(e,true);
        if(!active()){stopped=true;break;}
        remember(e);break;
@@ -805,18 +853,151 @@ async function run(keys){
     }
     if(!active()){stopped=true;e.state='번역 완료 · 표시 적용 중지';break;}
     if(interrupted)break;
-    e.pendingJob=null;remember(e);done++;completed.add(e.key);displayEntry=null;displayMessage=displaySummary();
-   }catch(error){if(!active()){stopped=true;break;}e.error=error.message;e.state='실패: '+error.message;failed++;}
+    if(batch)await remember(e,true);
+    e.pendingJob=null;if(!batch)remember(e);done++;completed.add(e.key);displayEntry=null;displayMessage=displaySummary();batch?.completed(e);
+   }catch(error){if(!active()){stopped=true;break;}e.error=error.message;e.state='실패: '+error.message;failed++;batch?.failed(e,error.message);}
   }
   if(stopped||interrupted)globalThis.__mangaPausedBatch={keys:[...keys],remaining:selected.filter(e=>!completed.has(e.key)).map(e=>e.key),phase:displayEntry?'display':'translation',reason:interrupted?'display-error':'stopped'};
   status(`${stopped?'중지됨':interrupted?'표시 적용 대기':'처리 종료'} · ${done}장 완료 · ${failed}장 실패${interrupted?' · '+interrupted:''}`);
+  return {stopped,interrupted,page:displayEntry?.index+1};
  }finally{displayBusy=false;running=false;queueDisplay();if(rebindPending)rebindKnownImages();}
+}
+const batchPageKey=e=>JSON.stringify([e.sourceURL,e.index]);
+function chapterBatchStatus(batch){
+ return {ok:true,runId:batch.id,pageURL:batch.identity,phase:batch.phase,message:batch.message||message,total:batch.total,needsForeground:!!reader&&document.hidden,
+  completed:batch.completed.size,contextCounts:batch.contextCounts,skipped:batch.skipped,completedKeys:[...batch.completed],
+  failures:[...batch.failures.values()],pages:batch.pages,pendingJobs:Object.fromEntries(batch.pendingJobs)};
+}
+function startChapterBatchTask(batch,task){
+ task().catch(error=>{
+  batch.phase=batch.stop?'paused':'error';
+  batch.message=error.message;
+ });
+}
+function chapterBatchCommand(m){
+ if(m.action==='prepare'){
+  if(running||displayTask||entries.some(e=>e.restoring)||exporting||editOpening||entries.some(e=>e.applyingEdit)||['preparing','translating','covering','reviewing'].includes(chapterBatch?.phase))
+   throw Error('이 탭에서 진행 중인 작업이 있습니다.');
+  const batch=chapterBatch={id:m.runId,identity:pageIdentity(),phase:'preparing',total:0,skipped:0,completed:new Set(),failures:new Map(),pendingJobs:new Map(),stop:false};
+  startChapterBatchTask(batch,async()=>{
+   running=true;stopped=false;
+   try{
+    const settings=await rpc({type:'settings'});
+    const deadline=Date.now()+20000;
+    while(!batch.stop&&batch.identity===pageIdentity()){
+     await scan({loading:true,settings});
+     if(entries.length||reader||Date.now()>=deadline)break;
+     status('회차의 만화 이미지가 나타나기를 기다리는 중');
+     await sleep(500);
+    }
+   }finally{running=false;}
+   if(!batch.stop&&batch.identity===pageIdentity()){
+    const failures=await preload(true);
+    for(const failure of failures||[])batch.failures.set(failure.page,failure);
+   }
+   if(batch.stop){batch.phase='paused';return;}
+   if(batch.identity!==pageIdentity())throw Error('페이지 수집 중 회차가 바뀌었습니다.');
+   batch.total=entries.length;
+   if(m.includePages)batch.pages=entries.map(e=>!e.readerPage&&/^https?:/.test(e.sourceURL||'')?e.sourceURL:null);
+   if(!batch.total)throw Error('만화 페이지를 찾지 못했습니다. 회차 주소와 열람 상태를 확인하세요.');
+   batch.phase='ready';
+   batch.message=`${batch.total}장 수집 · ${batch.failures.size}장 읽기 실패`;
+  });
+  return chapterBatchStatus(batch);
+ }
+ const batch=chapterBatch;
+ if(!batch||batch.id!==m.runId)throw Error('일괄 작업과 회차 탭의 연결이 끊겼습니다.');
+ if(m.action==='stop'){
+  batch.stop=true;
+  if(['preparing','translating','covering','reviewing'].includes(batch.phase)){stopped=true;clearTimeout(displayTimer);}
+  if(batch.phase==='ready')batch.phase='paused';
+ }
+ if(m.action==='translate'){
+  if(batch.phase!=='ready'||batch.identity!==pageIdentity())throw Error('번역할 회차 목록을 다시 수집하세요.');
+  batch.phase='translating';batch.message='';batch.failures.clear();
+  startChapterBatchTask(batch,async()=>{
+   const skip=new Set(m.skipKeys||[]);
+   const keys=[];
+   for(const e of entries){
+    const page=batchPageKey(e);
+    if(skip.has(page))continue;
+    const job=m.resumeJobs?.[page];
+    if(typeof job==='string'&&/^[a-f0-9-]{36}$/i.test(job)){
+     e.pendingJob=job;batch.pendingJobs.set(page,job);
+    }else if(!m.overwrite&&e.result&&(e.result.manualDraft?e.result.regions.some(r=>r.translation?.trim()):!pendingTranslationState(e.result))){
+     batch.skipped++;continue;
+    }
+    keys.push(e.key);
+   }
+   if(!keys.length){batch.phase='done';batch.message='번역할 새 페이지가 없습니다.';return;}
+   const result=await run(keys,{
+    pending:e=>batch.pendingJobs.set(batchPageKey(e),e.pendingJob),
+    completed:e=>{
+     const key=batchPageKey(e);batch.pendingJobs.delete(key);
+     const partial=pendingTranslationState(e.result);
+     if(partial)batch.failures.set(e.index+1,{page:e.index+1,error:partial});
+     else batch.completed.add(key);
+    },
+    failed:(e,error)=>{
+     const key=batchPageKey(e);
+     if(!e.pendingJob)batch.pendingJobs.delete(key);
+     batch.failures.set(e.index+1,{page:e.index+1,error});
+    },
+   });
+   if(!result)throw Error('페이지 번역을 시작하지 못했습니다.');
+   if(result.interrupted){
+    batch.failures.set(result.page,{page:result.page,error:result.interrupted});
+    batch.message=result.interrupted;
+   }
+   batch.phase=batch.stop||result.stopped?'paused':result.interrupted||batch.failures.size?'error':'done';
+  });
+ }
+ if(m.action==='context'){
+  if(!['ready','done'].includes(batch.phase)||batch.identity!==pageIdentity())throw Error('재번역할 회차 목록을 다시 수집하세요.');
+  batch.phase='reviewing';batch.message='';batch.contextCounts={applied:0,pending:0};batch.failures.clear();batch.completed.clear();
+  startChapterBatchTask(batch,async()=>{
+   const result=await reviewContext([],false,{
+    skip:new Set(m.skipKeys||[]),
+    skipEmpty:m.skipEmpty===true,
+    completed:(entry,applied,pending)=>{
+     batch.completed.add(batchPageKey(entry));
+     batch.contextCounts.applied+=applied;
+     batch.contextCounts.pending+=pending;
+    },
+    failed:(entry,error)=>batch.failures.set(entry.index+1,{page:entry.index+1,error}),
+   });
+   if(result.changedPage)throw Error('문맥 재번역 중 회차가 바뀌었습니다.');
+   batch.phase=batch.stop||result.stopped?'paused':result.failed?'error':'done';
+  });
+ }
+ if(m.action==='cover'){
+  if(!['ready','done','error'].includes(batch.phase)||!batch.total||batch.identity!==pageIdentity())throw Error('검사할 회차 목록을 다시 수집하세요.');
+  if(!['chest','groin','intimate','body'].includes(m.mode))throw Error('가림 범위를 다시 선택하세요.');
+  const priorPhase=batch.phase;
+  const appearance=MangaRender.coverAppearance({block:m.block});
+  batch.phase='covering';batch.message='';
+  status('모자이크 검사 준비 중');
+  startChapterBatchTask(batch,async()=>{
+   await chrome.storage.local.set({[coverKey(batch.identity)]:m.mode,[coverAppearanceKey(batch.identity)]:appearance});
+   if(!batch.stop&&batch.identity===pageIdentity()){
+    setCover(m.mode,appearance);
+    await inspectChapter(batch);
+   }
+   if(batch.identity!==pageIdentity())throw Error('가림 검사 중 회차가 바뀌었습니다.');
+   batch.phase=batch.stop?'paused':priorPhase==='error'?'error':'done';
+  });
+ }
+ return chapterBatchStatus(batch);
 }
 new ResizeObserver(()=>entries.forEach(place)).observe(document.body);
 document.addEventListener('load',ev=>{if(ev.target instanceof HTMLImageElement){entries.forEach(place);if(isKnownImage(ev.target)&&!entries.some(e=>e.img===ev.target&&e.sourceURL===urlOf(ev.target)))rebindKnownImages();}},true);
 document.addEventListener('scroll',()=>{if(reader)entries.forEach(place);},{passive:true,capture:true});
 addEventListener('resize',()=>entries.forEach(place));addEventListener('scroll',()=>entries.forEach(place),{passive:true});
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
+ if(m.type==='chapterBatch'){
+  try{reply(chapterBatchCommand(m));}catch(error){reply({error:error.message});}
+  return;
+ }
  if(m.type==='jobsRemoved'){
   const ids=new Set(m.ids||[]);pageCache=(pageCache||[]).filter(x=>!m.all&&!ids.has(x.id));
   for(const e of entries)if(m.all||ids.has(e.job)||ids.has(e.pendingJob)){stopped=true;displayPaused=true;e.overlay?.remove();e.overlay=null;e.result=null;e.job=null;e.pendingJob=null;e.cachedRestore=null;e.restoration=null;e.savedSoundPreview=false;e.savedRestorationChecked=false;e.bubbles=null;e.original=null;e.cleaned=null;e.restored=null;e.baseResult=null;e.renderEpoch=(e.renderEpoch||0)+1;e.state='작업 데이터 삭제됨';}
@@ -827,7 +1008,7 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
   (async()=>{
    if(pageIdentity()!==scannedURL&&!running)await scan();
    if(m.action==='scan'||(m.action==='status'&&!running&&!entries.length))await scan();
-   if(m.action==='status'&&!running)for(const e of entries)if(e.cachedRestore&&!e.restoring&&Date.now()>=(e.restoreRetryAt||0))restoreEntry(e);
+   if(m.action==='status'&&!running)for(const e of entries)restoreVisibleEntry(e);
    if(m.action==='status')queueDisplay();
    if(m.action==='coverMode'){
     if(running||exporting)throw Error('진행 중인 작업이 끝난 뒤 바꾸세요.');
@@ -838,12 +1019,12 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
     const identity=pageIdentity();
     if(identity!==m.pageIdentity||identity!==coverIdentity)throw Error('회차가 바뀌었습니다. 다시 선택하세요.');
     const appearance=MangaRender.coverAppearance(m.appearance);
-    if(appearance.style!==coverAppearance.style||appearance.block!==coverAppearance.block){
+    if(!sameCoverAppearance(appearance,coverAppearance)){
      await chrome.storage.local.set({[coverAppearanceKey(identity)]:appearance});
      if(identity===pageIdentity())setCover(coverMode,appearance);
     }
    }
-   if(m.action==='coverScan'&&!coverScanning){coverScanning=true;inspectChapter().catch(error=>status(error.message)).finally(()=>{coverScanning=false;});}
+   if(m.action==='coverScan'&&!coverScanning){coverScanning=true;inspectChapter().catch(error=>status(error.message)).finally(()=>{coverScanning=false;queueDisplay();});}
    if(m.action==='displayMode'){
     if(exporting)throw Error('저장이 끝난 뒤 표시 방식을 바꾸세요.');
     const mode=await rpc({type:'displayMode',mode:m.mode});setDisplayMode(mode);queueDisplay();
@@ -911,21 +1092,32 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
    if(m.action==='export'){
     if(running)throw Error('작업이 끝난 뒤 저장하세요.');
     const originalExport=()=>m.exportId&&exportPosition?.id===m.exportId&&exportPosition.identity===pageIdentity();
-    if(m.originalOnly&&!originalExport())throw Error('만화 페이지가 바뀌었습니다. 새로고침 후 다시 선택하세요.');
-    const e=entries.find(e=>e.key===m.key);if(!e)throw Error('목록의 이미지를 찾지 못했습니다.');
-    const original=e.original||await readImage(e,false);let data=original,kind='original',warning='';
+    if((m.originalOnly||m.exportId)&&!originalExport())throw Error('만화 페이지가 바뀌었습니다. 새로고침 후 다시 선택하세요.');
+    const entry=entries.find(e=>e.key===m.key);if(!entry)throw Error('목록의 이미지를 찾지 못했습니다.');
+    const batchExport=!!chapterBatch&&originalExport();
+    // Load only the current page and keep the retained chapter metadata small.
+    const e=batchExport?{...entry}:entry;
+    const original=e.original||(batchExport&&e.result&&e.job?await rpc({type:'asset',id:e.job,name:'original.png'}):await readImage(e,false));let data=original,kind='original',warning='';
     if(m.originalOnly){
      if(!originalExport()||!entries.includes(e))throw Error('만화 페이지가 바뀌었습니다. 새로고침 후 다시 선택하세요.');
      return {data,kind};
     }
     const exportCover=exportPosition||{coverMode,coverAppearance,coverImageData};
     const hasExportCover=e.result&&MangaRender.exposureBoxes(e.result,exportCover.coverMode).length>0;
-    if(e.result&&(!e.error&&e.result.regions.length||hasExportCover)){try{
+    const hasText=e.result?.regions.some(row=>!batchExport||row.translation?.trim());
+    if(e.result&&(!e.error&&hasText||hasExportCover)){try{
      const cleaned=e.cleaned||await rpc({type:'asset',id:e.job,name:'cleaned.png'});
+     if(batchExport&&!e.restored){
+      const current=()=>originalExport()&&!chapterBatch.stop&&entries.includes(entry)&&entry.result===e.result;
+      const background=await loadSavedBackground(e.job,e.result,current,!lightweightDisplay&&needsDialogueRestoration(e));
+      if(!current())throw Error('회차 저장이 중단되었습니다.');
+      e.savedRestorationChecked=e.result.regions.some(hasSavedSharedRestoration);
+      if(background){e.restoration=background.mask;e.restored=background.restored;}
+     }
      await prepareTinyBalloons(e,original);
      await globalThis.MangaFonts?.ensure(e.result,lightweightDisplay);
      const canvas=document.createElement('canvas');
-     const image=exportCover.coverAppearance.style==='custom'?await MangaRender.loadCoverImage(exportCover.coverImageData):undefined;
+     const image=coverUsesImage(exportCover.coverAppearance)?await MangaRender.loadCoverImage(exportCover.coverImageData):undefined;
      await MangaRender.render(canvas,presentation(e),original,cleaned,e.restored,exportCover.coverMode,undefined,undefined,exportCover.coverAppearance,image);
      data=canvas.toDataURL('image/png');kind='translated';
     }catch(error){if(hasExportCover)throw error;warning='번역 이미지 렌더링 실패 · 원본 저장: '+error.message;}}
