@@ -22,6 +22,11 @@
 * 리눅스
 ```sh
 ./build.sh
+
+# If node version is previous than 24
+# npm exec --yes --package=node@24 -- ./build.sh
 ```
+
+
 
 라이선스: [MIT](LICENSE) · Copyright (c) 2026 edp1096.
