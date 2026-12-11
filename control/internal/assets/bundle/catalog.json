@@ -274,7 +274,27 @@
       "id": "exposure",
       "name": "만화 노출 가림",
       "memoryGiB": 2,
-      "note": "확장 패널에서 이 회차 검사·가리기를 눌렀을 때만 CPU로 노출 여부와 위치를 분석합니다."
+      "note": "WD SwinV2 v3가 노출 여부를 분류하고 Grounding DINO Tiny가 가릴 위치를 찾습니다. 회차 검사 시 CPU에서 실행합니다."
+    },
+    {
+      "id": "sam2-torso",
+      "name": "몸통 가림 · SAM 2.1 Tiny",
+      "group": "exposure",
+      "platforms": [
+        "linux-arm64"
+      ],
+      "artifacts": [
+        "exposure-tagger",
+        "exposure-dino",
+        "sam2-torso-encoder",
+        "sam2-torso-decoder"
+      ],
+      "dependencies": [
+        "ort"
+      ],
+      "path": "models/torso",
+      "memoryGiB": 3,
+      "note": "WD SwinV2 v3가 노출 여부를 분류하고 Grounding DINO Tiny가 가릴 위치를 찾습니다. SAM 2.1 Hiera Tiny(Meta)가 해당 부위의 마스크를 만듭니다. 전용 VRAM 16GiB급 또는 통합 메모리 24GiB급 CUDA GPU와 여유 메모리 3GiB가 필요합니다."
     },
     {
       "group": "restoration",
@@ -683,7 +703,7 @@
       ]
     }
   ],
-  "version": "0.7.10",
+  "version": "0.7.11",
   "artifacts": [
     {
       "id": "ort-linux-arm64",
@@ -5568,6 +5588,40 @@
           "size": 216516916
         }
       ]
+    },
+    {
+      "id": "sam2-torso-encoder",
+      "name": "SAM 2.1 Tiny encoder",
+      "group": "exposure",
+      "platform": "linux-arm64",
+      "url": "https://huggingface.co/cstr/sam2.1-hiera-tiny-ONNX/resolve/12bdf0f712731bd0b52ccbff807683ce49b726b9/encoder.onnx?download=true",
+      "sha256": "4fda6e68561e27808cedffa8689749a622bba5f11ba66f4ca4e3a8a9f6360db5",
+      "size": 109473919,
+      "format": "raw",
+      "files": [
+        {
+          "path": "models/torso/encoder.onnx",
+          "sha256": "4fda6e68561e27808cedffa8689749a622bba5f11ba66f4ca4e3a8a9f6360db5",
+          "size": 109473919
+        }
+      ]
+    },
+    {
+      "id": "sam2-torso-decoder",
+      "name": "SAM 2.1 Tiny decoder",
+      "group": "exposure",
+      "platform": "linux-arm64",
+      "url": "https://huggingface.co/cstr/sam2.1-hiera-tiny-ONNX/resolve/12bdf0f712731bd0b52ccbff807683ce49b726b9/decoder.onnx?download=true",
+      "sha256": "0ae944e08e55814c19afa4d143ef07b1a3dbad2decd77c15ec3ab220b9f57247",
+      "size": 20655795,
+      "format": "raw",
+      "files": [
+        {
+          "path": "models/torso/decoder.onnx",
+          "sha256": "0ae944e08e55814c19afa4d143ef07b1a3dbad2decd77c15ec3ab220b9f57247",
+          "size": 20655795
+        }
+      ]
     }
   ],
   "licenses": [
@@ -5670,6 +5724,11 @@
       "name": "Grounding DINO Tiny",
       "url": "https://huggingface.co/onnx-community/grounding-dino-tiny-ONNX",
       "license": "Apache-2.0"
+    },
+    {
+      "name": "SAM 2.1 Hiera Tiny ONNX",
+      "license": "Apache-2.0",
+      "url": "https://huggingface.co/cstr/sam2.1-hiera-tiny-ONNX/blob/12bdf0f712731bd0b52ccbff807683ce49b726b9/LICENSE"
     }
   ]
 }

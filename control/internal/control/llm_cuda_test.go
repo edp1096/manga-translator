@@ -65,6 +65,12 @@ func TestLinuxCUDAPresets(t *testing.T) {
 				g.CUDAIndex = &zero
 			}
 			for _, p := range m.executionProfilesFor(HardwareInfo{GPUs: []GPUInfo{g}}) {
+				if p.ID == torsoProfileID {
+					if p.Available != (tc.want == "cuda") || p.Settings.LLMExecution != "cuda" {
+						t.Fatal(platform, tc, p)
+					}
+					continue
+				}
 				if p.ID != "cpu" && p.Settings.LLMExecution != tc.want {
 					t.Fatal(platform, tc, p)
 				}

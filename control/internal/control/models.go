@@ -7,7 +7,8 @@ import (
 )
 
 type ModelState struct {
-	DownloadSize int64 `json:"downloadSize"`
+	UnavailableReason string `json:"unavailableReason,omitempty"`
+	DownloadSize      int64  `json:"downloadSize"`
 	Model
 	Size      int64 `json:"size"`
 	Installed bool  `json:"installed"`
@@ -71,6 +72,9 @@ func (m *Manager) selectedArtifactsForSettings(s Settings) []Artifact {
 		return m.catalog.Artifacts
 	}
 	ids := []string{s.Layout, s.OCR, s.Model}
+	if s.Profile == torsoProfileID {
+		ids = append(ids, torsoModelID)
+	}
 	if s.RestorationBackend == "libtorch" {
 		ids = append(ids, "manga-lama-torch")
 	}
@@ -131,6 +135,9 @@ func (m *Manager) modelStatesForSettings(settings Settings) []ModelState {
 	result := []ModelState{}
 	for _, model := range m.catalog.Models {
 		state := ModelState{Model: model, Installed: true, Selected: selection(settings, model.Group) == model.ID || (model.ID == "manga-lama-torch" && settings.RestorationBackend == "libtorch")}
+		if model.ID == torsoModelID {
+			_, state.UnavailableReason = m.torsoDevice(settings, hardwareSnapshot())
+		}
 		for _, a := range m.artifactsForSettings([]string{model.ID}, false, settings) {
 			if !m.artifactReady(a) && !isEmbedded(a) {
 				state.DownloadSize += a.Size

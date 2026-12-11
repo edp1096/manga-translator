@@ -126,10 +126,10 @@ struct NativePipeline{
   for(const auto& part:relative)require(part!="..","Restoration path leaves the app folder");
   require(fs::is_regular_file(root/relative),"Missing restoration model or runtime");return root/relative;
  }
- NativePipeline(fs::path p,json c):root(std::move(p)),config(std::move(c)){
+ NativePipeline(fs::path p,json c,bool preload_restorer=true):root(std::move(p)),config(std::move(c)){
   const auto backend=config.value("inpaint_backend",std::string("onnx"));
   require(backend=="onnx"||backend=="libtorch","Unknown restoration backend");
-  if(torch_restoration()){
+  if(preload_restorer&&torch_restoration()){
    require(config.value("inpaint_execution",std::string{})=="cuda","LibTorch restoration requires CUDA");
    resident_restorer=std::make_shared<MangaRestorer>(restoration_path("inpaint_model"),config.value("threads",4),OrtExecution{"cuda",config.value("inpaint_gpu_index",config.value("gpu_index",0))},restoration_path("inpaint_library"));
   }

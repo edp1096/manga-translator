@@ -428,7 +428,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
           signature=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
           if((await chrome.storage.session.get(memoKey))[memoKey]===signature)return [];
         }
-        const proposals=await languagePost(`/api/jobs/${msg.id}/context-review`,{result:{regions:rows},dictionary:dictionary||{},namesOnly:msg.namesOnly===true,meaningOnly:msg.meaningOnly===true,previousPage:msg.previousPage||[],screenMeaning:msg.screenMeaning===true,priorityIds:msg.priorityIds||[],...(msg.automatic?{duplicateIds:msg.duplicateIds}:{})});
+        const proposals=await languagePost(`/api/jobs/${msg.id}/context-review`,{result:{regions:rows},dictionary:dictionary||{},parallel:msg.parallel===true,namesOnly:msg.namesOnly===true,meaningOnly:msg.meaningOnly===true,previousPage:msg.previousPage||[],screenMeaning:msg.screenMeaning===true,priorityIds:msg.priorityIds||[],...(msg.automatic?{duplicateIds:msg.duplicateIds}:{})});
         if((await nameContext(sender.tab.url,'Korean')).work?.revision!==context.work?.revision)throw Error('명칭 사전이 바뀌었습니다. 다시 실행하세요.');
         if(memoKey&&!proposals.some(change=>change.apply))await chrome.storage.session.set({[memoKey]:signature}).catch(()=>{});
         return proposals;
@@ -471,7 +471,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       }
       case 'control':{
         if(!Number.isInteger(msg.tabId)||msg.tabId<0)throw Error('만화 페이지를 선택한 뒤 새로고침을 눌러주세요.');
-        const command={type:'control',action:msg.action,followPage:msg.followPage===true,keys:msg.keys,key:msg.key,sourceURL:msg.sourceURL,mode:msg.mode,enabled:msg.enabled,scope:msg.scope};
+        const command={type:'control',action:msg.action,followPage:msg.followPage===true,keys:msg.keys,key:msg.key,sourceURL:msg.sourceURL,mode:msg.mode,enabled:msg.enabled,scope:msg.scope,parallel:msg.parallel};
         if(msg.action==='coverAppearance'){command.appearance=msg.appearance;command.pageIdentity=msg.pageIdentity;}
         if(msg.action==='locate')await chrome.tabs.update(msg.tabId,{active:true});
         try{return await chrome.tabs.sendMessage(msg.tabId,command);}
@@ -513,12 +513,28 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         const blob=await (await fetch(msg.data)).blob(), form=new FormData();
         const options=await settings(),target=options.target,context=await nameContext(sender.tab?.url||'',target),dictionary=MangaNames.dictionary(context.work,context.target);
         if(msg.type==='submit')await checkDialectSupport(dictionary);
+        if(msg.type==='submit'&&msg.parallel===true)form.append('parallel','true');
         form.append('contextFonts',String(target==='Korean'&&!options.lightweightDisplay));form.append('contextReview',String(target==='Korean'&&!options.lightweightDisplay));form.append('image',blob,'page.png');form.append('target',target);form.append('pageURL',(sender.tab?.url||'').slice(0,8192));form.append('title',(sender.tab?.title||'').slice(0,1024));if(typeof msg.sourceURL==='string'&&msg.sourceURL.length<=8192)form.append('sourceURL',msg.sourceURL);if(Number.isInteger(msg.page)&&msg.page>0)form.append('page',String(msg.page));
         if(msg.type==='createDraft')form.append('draft','true');
         if(dictionary?.entries.length||dictionary?.interjections?.length||dictionary?.dialects)form.append('dictionary',JSON.stringify(dictionary));
         return (await api('/api/jobs',{method:'POST',body:form})).json();
       }
       case 'status':return (await api(`/api/jobs/${msg.id}`)).json();
+      case 'parallelCapacity':return (await api('/api/parallel-pages')).json();
+      case 'torsoCapability':{
+        try{return await (await api('/api/torso-mask/capability',{timeout:5000})).json();}
+        catch(error){return {ready:false,reason:error.status===404?'몸통 가림을 지원하는 이미지 API가 필요합니다.':error.message};}
+      }
+      case 'torsoMask':{
+        try{return await (await api('/api/jobs/'+encodeURIComponent(msg.id)+'/torso-mask',{method:'POST',timeout:100000})).json();}
+        catch(error){
+          if(msg.waitWhenBusy===true&&error.status===409){
+            const detail=await new Response(error.detail).json().catch(()=>null);
+            if(detail?.error==='다른 작업이 진행 중입니다.')return {waiting:true};
+          }
+          throw error;
+        }
+      }
       case 'exposure':{
         try{return (await api('/api/jobs/'+encodeURIComponent(msg.id)+'/exposure',{method:'POST',timeout:180000})).json();}
         catch(error){

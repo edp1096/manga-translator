@@ -423,6 +423,14 @@ func (m *Manager) DownloadModel(id string) error {
 	if m.modelByID(id) == nil {
 		return fmt.Errorf("알 수 없는 모델입니다")
 	}
+	if id == torsoModelID {
+		m.mu.Lock()
+		settings := m.settings
+		m.mu.Unlock()
+		if _, reason := m.torsoDevice(settings, HardwareReport()); reason != "" {
+			return errors.New(reason)
+		}
+	}
 	return m.beginSetup(id)
 }
 func (m *Manager) beginSetup(modelID string) error {
@@ -617,6 +625,8 @@ func (m *Manager) writeNativeConfig() error {
 		cfg["llm_protocol"] = model.LLM.Protocol
 	}
 	cfg["control_port"] = ControlPort
+	parallel, _ := parallelSlots(settings, HardwareReport())
+	cfg["parallel_pages"] = parallel
 	cfg["ko_sound_palette"] = json.RawMessage(koreanSoundPalette)
 	cfg["ja_ko_sound_effects"] = json.RawMessage(defaultSoundEffects)
 	cfg["default_usage_notes"] = json.RawMessage(defaultUsageNotes)
@@ -690,6 +700,11 @@ func (m *Manager) configureRestoration(cfg map[string]any, settings Settings, gp
 	return nil
 }
 func (m *Manager) UpdateSettings(settings Settings) error {
+	if settings.Profile == torsoProfileID {
+		if _, reason := m.torsoDevice(settings, HardwareReport()); reason != "" {
+			return errors.New(reason)
+		}
+	}
 	if err := m.validateExecution(settings); err != nil {
 		return err
 	}
@@ -829,6 +844,16 @@ func (m *Manager) start(ctx context.Context) error {
 		return fmt.Errorf("번역 모델을 선택하세요")
 	}
 	args := []string{"-m", filepath.Join(m.root, filepath.FromSlash(model.Path)), "--device", "none", "--gpu-layers", "0", "--no-op-offload", "--threads", fmt.Sprint(threads), "--threads-batch", fmt.Sprint(threads), "--ctx-size", "4096", "--parallel", "1", "--batch-size", "512", "--ubatch-size", "512", "--flash-attn", "off", "--cache-ram", "0", "--host", "127.0.0.1", "--port", fmt.Sprint(LLMPort), "--alias", modelID, "--api-key-file", filepath.Join(m.root, "data", "api-key"), "--jinja", "--reasoning", "off", "--reasoning-budget", "0", "--n-predict", "2048"}
+	if slots, _ := parallelSlots(settings, HardwareReport()); slots > 1 {
+		for i := 0; i+1 < len(args); i++ {
+			switch args[i] {
+			case "--parallel":
+				args[i+1] = fmt.Sprint(slots)
+			case "--ctx-size":
+				args[i+1] = fmt.Sprint(slots * 4096)
+			}
+		}
+	}
 	args = llmExecutionArgs(args, settings.LLMExecution)
 	args = llmMemoryArgs(args, settings.LLMExecution, m.platform)
 	args, modelArgsError := m.llmModelArgs(args, *model, settings.LLMExecution)

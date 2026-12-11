@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -48,4 +49,32 @@ func TestPackagedFontInstallAndZip(t *testing.T) {
 		}
 	}
 	t.Fatal("font missing from extension zip")
+}
+
+func TestExtensionZIPWithoutFonts(t *testing.T) {
+	bundle := fixtureBundle(testArtifact([]byte("test"), "http://localhost/test"))
+	bundle["extension/manifest.json"] = &fstest.MapFile{Data: []byte(`{"manifest_version":3}`)}
+	bundle["extension/fonts/dialogue.woff"] = &fstest.MapFile{Data: []byte("font")}
+	bundle["extension/fonts/specimens/guide.png"] = &fstest.MapFile{Data: []byte("specimen")}
+	bundle["extension/fonts.js"] = &fstest.MapFile{Data: []byte("font selection script")}
+	m := &Manager{root: t.TempDir(), bundle: bundle}
+	w := httptest.NewRecorder()
+	m.Handler().ServeHTTP(w, httptest.NewRequest("GET", "http://127.0.0.1:8794/extension_nofont.zip", nil))
+	if w.Code != 200 || w.Header().Get("Content-Disposition") != `attachment; filename="extension_nofont.zip"` {
+		t.Fatalf("status %d, disposition %q", w.Code, w.Header().Get("Content-Disposition"))
+	}
+	z, err := zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]bool{}
+	for _, file := range z.File {
+		if strings.HasPrefix(file.Name, "fonts/") {
+			t.Fatalf("font directory packaged: %s", file.Name)
+		}
+		files[file.Name] = true
+	}
+	if !files["manifest.json"] || !files["fonts.js"] {
+		t.Fatalf("extension resources missing: %v", files)
+	}
 }

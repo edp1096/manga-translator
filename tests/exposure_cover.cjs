@@ -80,7 +80,7 @@ assert.deepEqual(boxes(oldManual,'manual'),[{id:'legacy',box:[10,10,40,40],style
 console.log('PASS separate and combined scopes, stable geometry and old outfit fallback');
 
 const independent=coverAppearance({style:'custom',block:19,styles:{groin:'panties',body:'solid'}});
-assert.deepEqual(JSON.parse(JSON.stringify(independent.styles)),{chest:'custom',groin:'mosaic',body:'solid'});
+assert.deepEqual(JSON.parse(JSON.stringify(independent.styles)),{chest:'custom',groin:'mosaic',body:'solid',torso:'mosaic'});
 assert.equal(scope.MangaRender.sameCoverAppearance(independent,coverAppearance({style:'custom',block:19,styles:{groin:'mosaic',body:'solid'}})),true);
 assert.equal(scope.MangaRender.coverUsesImage(coverAppearance({styles:{groin:'custom'}})),true);
 const guarded=structuredClone(paired);

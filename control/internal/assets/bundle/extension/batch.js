@@ -14,6 +14,14 @@ const labels = {
   done: '완료', error: '실패', paused: '일시중지',
 };
 
+let availablePages = 0;
+async function refreshPageCapacity() {
+  try {
+    const reply = await chrome.runtime.sendMessage({type:'parallelCapacity'});
+    availablePages = reply?.value?.available || 0;
+  } catch { availablePages = 0; }
+  render();
+}
 let queue = null;
 let busy = false;
 let pauseRequested = false;
@@ -50,6 +58,9 @@ function render() {
     : mode === 'download' ? '회차마다 ZIP 하나를 저장합니다. 번역이 없는 페이지는 원본을 담습니다.' : '';
   help.hidden = !help.textContent;
   $('mosaic-size').textContent = $('mosaic-block').value + ' px';
+  $('parallel').disabled = locked || unsettled || !['translate','context'].includes(mode) || availablePages < 2;
+  $('parallel').title = availablePages < 2 ? '64GB급 CUDA 서버와 두 페이지 이상의 여유 슬롯이 필요합니다.' : '';
+  $('parallel-count').disabled = $('parallel').disabled || !$('parallel').checked;
   $('overwrite').disabled = locked || unsettled || $('mode').value !== 'translate';
   const done = jobs.filter(job => job.state === 'done').length;
   const errors = jobs.filter(job => job.state === 'error').length;
@@ -417,12 +428,12 @@ async function processChapter(job, worker) {
     let keys, context;
     if (action === 'translate') {
       keys = job.completedKeys || [];
-      options = {overwrite:queue.overwrite,skipKeys:keys,resumeJobs:job.pendingJobs};
+      options = {parallel:queue.parallel || 1,overwrite:queue.overwrite,skipKeys:keys,resumeJobs:job.pendingJobs};
     } else if (action === 'context') {
       keys = job.reviewedKeys || (queue.mode === 'context' ? job.completedKeys : null) || [];
       // A saved queue from a previous build may have used completedKeys for review.
       context = job.contextCounts || {applied:0,pending:0};
-      options = {skipKeys:keys,skipEmpty:queue.mode==='translate'};
+      options = {skipKeys:keys,skipEmpty:queue.mode==='translate',parallel:queue.parallel || 1};
     }
     report = await command(action, options);
     report = await waitForPhase(job, report, state, keys, context);
@@ -528,7 +539,7 @@ $('form').addEventListener('submit', event => {
       throw Error('진행 중인 대기열을 계속하거나 비운 뒤 새로 시작하세요.');
     }
     const mode = $('mode').value;
-    queue = {mode,overwrite:$('overwrite').checked,font:mode==='context'?'':$('font').value,
+    queue = {mode,parallel:['translate','context'].includes(mode) && availablePages>=2 && $('parallel').checked ? Math.min(10,Math.max(1,Math.floor(Number($('parallel-count').value)||1))) : 1,overwrite:$('overwrite').checked,font:mode==='context'?'':$('font').value,
       afterContext:mode==='translate'&&$('after-context').checked,
       afterZip:['translate','context'].includes(mode)&&$('after-zip').checked,
       mosaic:{mode:['translate','collect'].includes($('mode').value)?$('mosaic').value:'',block:$('mosaic-auto').checked?null:Number($('mosaic-block').value)},
@@ -575,6 +586,8 @@ loadQueue().then(saved => {
   if (saved) {
     $('urls').value = saved.jobs.map(job => job.url).join('\n');
     $('mode').value = saved.mode;
+    $('parallel').checked = saved.parallel > 1;
+    $('parallel-count').value = saved.parallel > 1 ? saved.parallel : 10;
     $('overwrite').checked = saved.overwrite;
     $('after-context').checked = !!saved.afterContext;
     $('after-zip').checked = !!saved.afterZip;
@@ -585,3 +598,7 @@ loadQueue().then(saved => {
     $('font').closest('details').open = !!(saved.font || saved.mosaic?.mode);
   }
 }).catch(error => {notice = error.message;}).finally(render);
+
+$('parallel').addEventListener('change', render);
+void refreshPageCapacity();
+setInterval(refreshPageCapacity,10000);

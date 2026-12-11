@@ -207,7 +207,25 @@ function redrawCoverBlockPreview(){
 const embeddedURL=()=>embeddedPanel?location.href:undefined;
 const isCurrentCoverPage=page=>page?.identity&&page===coverPage&&page.tabId===tabId&&page.location===embeddedURL();
 const sameCoverPage=(page,state)=>page.identity===state.pageIdentity&&page.url===state.pageURL;
-const coverParts=['chest','groin','body'];
+const coverParts=['chest','groin','body','torso'];
+let torsoCapability=null, checkingTorso=false, torsoCheckedAt=0;
+let parallelAvailable=0;
+async function refreshParallel(){
+ const option=$('parallel-pages');if(!option)return;
+ let capacity;try{capacity=await rpc({type:'parallelCapacity'});}catch{}
+ parallelAvailable=capacity?.available||0;
+ option.disabled=running||parallelAvailable<2;
+ option.title=parallelAvailable<2?'64GB급 CUDA 서버와 두 페이지 이상의 여유 슬롯이 필요합니다.':'페이지 병렬 번역';
+ $('parallel-count').disabled=option.disabled||!option.checked;
+}
+async function checkTorso(){
+ if(checkingTorso)return;
+ checkingTorso=true;void refreshParallel();
+ try{torsoCapability=await rpc({type:'torsoCapability'});
+  if(torsoCapability?.eligible&&!torsoCapability.ready&&torsoCapability.reason?.includes('다운로드'))torsoCapability.reason='관리 페이지 → 설치 관리 → CUDA · Gemma 12B QAT + 몸통 가림 → 선택한 조합 다운로드·복구';}
+ catch(error){torsoCapability={ready:false,reason:error.message};}
+ finally{torsoCheckedAt=Date.now();checkingTorso=false;selectionState();}
+}
 const coverStyleInput=part=>$('cover-style-'+part);
 const savedCoverAppearance=state=>({style:state.coverAppearance?.style||'mosaic',block:state.coverAppearance?.block??null,styles:state.coverAppearance?.styles||{}});
 const sameCoverAppearance=(a,b)=>a.block===b.block&&coverParts.every(part=>a.styles[part]===b.styles[part]);
@@ -236,6 +254,13 @@ function selectionState(){
  const groups=syncSaveOptions();$('zip').disabled=running||saving||displayBusy||!selected.size||!saveReady;$('save-options-toggle').disabled=saving;$('zip').textContent=`선택 저장 (${groups.length<selected.size?selected.size+'→'+groups.length:selected.size})`;
  $('cover-mode').disabled=saving||changingDisplay||running;
  const coverMode=$('cover-mode').value,coverDisabled=saving||changingDisplay||running||!isCurrentCoverPage(coverPage);
+ const torsoOption=$('cover-mode').querySelector('option[value="torso"]');
+ const torsoEligible=torsoCapability?.eligible??torsoCapability?.ready??false;
+ if(torsoOption){
+  torsoOption.disabled=!torsoEligible;
+  torsoOption.title=torsoCapability?.reason||'';
+  torsoOption.textContent=torsoCapability&&!torsoEligible?'몸통 (사용 불가)':'몸통';
+ }
  const activeParts=coverMode==='intimate'?['chest','groin']:coverParts.filter(part=>part===coverMode);
  const activeStyles=activeParts.map(part=>coverStyleInput(part).value);
  for(const part of coverParts){
@@ -250,7 +275,11 @@ function selectionState(){
  $('cover-image-remove').disabled=$('cover-image').disabled||!hasCoverImage;
  $('cover-image-status').textContent=hasCoverImage?'이미지 저장됨 · 다른 회차에서도 사용':'저장된 이미지가 없어 검은색으로 가립니다.';
  $('cover-scan').hidden=!activeParts.length;
- $('cover-scan').disabled=coverDisabled||displayBusy;
+ $('cover-scan').disabled=coverDisabled||displayBusy||(coverMode==='torso'&&!torsoCapability?.ready);
+ const torsoStatus=$('cover-torso-status');
+ torsoStatus.hidden=coverMode!=='torso'||torsoCapability?.ready===true;
+ torsoStatus.textContent=coverMode==='torso'?(torsoCapability?.reason||'몸통 마스크에 사용할 GPU를 확인 중입니다.'):'';
+ if(!torsoCapability||Date.now()-torsoCheckedAt>10000)void checkTorso();
  $('force-tooltip-restoration').disabled=saving||changingDisplay||$('lightweight-display').checked;
  $('sound-effect-restoration').disabled=saving||changingDisplay||$('lightweight-display').checked;
  $('lightweight-display').disabled=saving||changingDisplay;$('display-mode').disabled=saving||changingDisplay||$('lightweight-display').checked;$('outside-text-mode').disabled=saving||changingDisplay||$('lightweight-display').checked;$('display-retry').disabled=saving||changingDisplay||running||displayBusy;
@@ -342,7 +371,7 @@ async function control(action,extra={}){
 }
 $('preload').onclick=()=>control('preload');
 $('batch-link').onclick=()=>rpc({type:'openBatch'}).catch(error=>{noticeUntil=Date.now()+6000;$('status').textContent=error.message;});
-$('cover-mode').onchange=async()=>{changingDisplay=true;try{await control('coverMode',{mode:$('cover-mode').value});}finally{changingDisplay=false;await control('status');}};
+$('cover-mode').onchange=async()=>{if($('cover-mode').value==='torso')void checkTorso();changingDisplay=true;try{await control('coverMode',{mode:$('cover-mode').value});}finally{changingDisplay=false;await control('status');}};
 async function changeCoverAppearance(page,appearance){
  // Keep only the latest committed choice while a save is in flight.
  const savingAppearance=!!page.requested;
@@ -445,7 +474,8 @@ $('sound-effect-restoration').onchange=async()=>{
 $('display-retry').onclick=()=>control('displayRetry');
 if($('work-fonts'))$('work-fonts').onclick=()=>rpc({type:'openWorkFonts',tabId}).catch(error=>{noticeUntil=Date.now()+6000;$('status').textContent=error.message;});
 if($('names-settings'))$('names-settings').onclick=()=>rpc({type:'openNames',tabId}).catch(error=>{$('name-status').textContent=error.message;$('name-status').hidden=false;});
-if($('context-review'))$('context-review').onclick=()=>control('contextReview',{keys:[...selected]});
+function requestedParallelPages(){return $('parallel-pages').checked&&!$('parallel-pages').disabled?Math.min(10,Math.max(1,Number($('parallel-count').value)||1)):1;}
+if($('context-review'))$('context-review').onclick=()=>control('contextReview',{keys:[...selected],parallel:requestedParallelPages()});
 if($('context-check')){
  $('context-check').onclick=async()=>{
   try{
@@ -473,7 +503,8 @@ if($('name-scope')){
 }
 chrome.storage?.onChanged?.addListener((changes,area)=>{if(area==='local'&&changes.nameCorrectionScope&&!changingNameScope){nameScope=changes.nameCorrectionScope.newValue==='work'?'work':'chapter';if($('name-scope'))$('name-scope').value=nameScope;}});
 chrome.storage?.onChanged?.addListener((changes,area)=>{if(area==='local'&&(changes.nameWorks||changes.target)){namePageURL='';nameWork=null;control('status');}});
-$('run').onclick=()=>control('run',{keys:[...selected]});$('stop').onclick=()=>control('stop');$('toggle').onclick=()=>control('toggle');$('settings').onclick=()=>embeddedPanel?rpc({type:'openOptions'}):chrome.runtime.openOptionsPage();
+$('parallel-pages').onchange=()=>void refreshParallel();
+$('run').onclick=()=>control('run',{keys:[...selected],parallel:requestedParallelPages()});$('stop').onclick=()=>control('stop');$('toggle').onclick=()=>control('toggle');$('settings').onclick=()=>embeddedPanel?rpc({type:'openOptions'}):chrome.runtime.openOptionsPage();
 $('all').querySelector('input').onchange=e=>{
  autoSelectNew=e.target.checked;selected.clear();
  if(autoSelectNew)for(const key of known)selected.add(key);

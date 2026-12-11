@@ -1,4 +1,9 @@
 #pragma once
+#ifdef __linux__
+#include <sys/file.h>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include "ocr_dedup.hpp"
 #include "name_reading.hpp"
 #include "job_json.hpp"
@@ -160,6 +165,12 @@ template<class Read>
 json filter(json& rows,const std::vector<uint8_t>& gray,int w,int h,const fs::path& cache,const std::string& site,Read read){
  json discarded=json::array();
  if(!std::any_of(rows.begin(),rows.end(),[](const json& r){return possible(r.value("text",std::string{}));}))return discarded;
+#ifdef __linux__
+ // Each page process can learn a site watermark. Serialize the cache read/modify/write.
+ fs::create_directories(cache.parent_path());
+ struct CacheLock{int fd;~CacheLock(){if(fd>=0)::close(fd);}} lock{::open((cache.string()+".lock").c_str(),O_CREAT|O_RDWR|O_CLOEXEC,0600)};
+ if(lock.fd<0||::flock(lock.fd,LOCK_EX)!=0)return discarded;
+#endif
  json sites=json::object();Pattern pattern;
  try{
   if(!site.empty()&&fs::is_regular_file(cache)&&fs::file_size(cache)<128*1024){

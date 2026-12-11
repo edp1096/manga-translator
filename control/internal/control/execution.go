@@ -104,12 +104,18 @@ func (m *Manager) executionProfilesFor(hardware HardwareInfo) []ExecutionProfile
 			profiles = append(profiles, ExecutionProfile{ID: gpu.Profile, Name: "GPU · Gemma E2B", Note: "탐지·OCR·번역을 GPU로 실행 · Hayai v2.1 FP32 + 작은 번역 모델", Settings: gpu})
 			gpu.Profile = "gpu-12gb"
 			gpu.Model = "gemma-e4b"
-			profiles = append(profiles, ExecutionProfile{ID: gpu.Profile, Name: "GPU · Gemma E4B", Note: "Hayai v2.1 FP32 + 큰 번역 모델 · VRAM 8GB급 권장 (사용 환경에 따라 차이)", VRAMGiB: 8, Settings: gpu})
+			profiles = append(profiles, ExecutionProfile{ID: gpu.Profile, Name: "GPU · Gemma E4B", Note: "Hayai v2.1 FP32 + 큰 번역 모델 · VRAM 8GB급 이상", VRAMGiB: 8, MemoryRequired: true, Settings: gpu})
 			if m.modelByID("gemma-12b-qat") != nil {
 				gpu.Profile = "gpu-12b-qat"
 				gpu.Model = "gemma-12b-qat"
 				gpu.OCR = "hayai-supernova-fp32"
 				profiles = append(profiles, ExecutionProfile{ID: gpu.Profile, Name: "GPU · Gemma 12B QAT", Note: "Hayai v2.7 Supernova FP32 + 12B QAT · VRAM 12GB급 이상", VRAMGiB: 12, MemoryRequired: true, Settings: gpu})
+				if m.modelByID(torsoModelID) != nil && m.runtimeByID("ort-cuda") != nil && m.runtimeByID("llama-cuda") != nil {
+					torso := gpu
+					torso.Profile = torsoProfileID
+					torso.LLMExecution, torso.LayoutExecution, torso.OCRExecution = "cuda", "cuda", "cuda"
+					profiles = append(profiles, ExecutionProfile{ID: torso.Profile, Name: "CUDA · Gemma 12B QAT + 몸통 가림", Note: "WD SwinV2 v3가 노출 여부를 분류하고 Grounding DINO Tiny가 가릴 위치를 찾습니다. SAM 2.1 Hiera Tiny(Meta)가 해당 부위의 마스크를 만듭니다. 조합 다운로드에 세 모델이 포함됩니다. 전용 VRAM 16GiB급 또는 통합 메모리 24GiB급.", VRAMGiB: 16, MemoryRequired: true, Settings: torso})
+				}
 			}
 		}
 	}
@@ -133,7 +139,7 @@ func (m *Manager) executionProfilesFor(hardware HardwareInfo) []ExecutionProfile
 					s.PageOCR = "tensorrt"
 					profiles[i].Note += " · 페이지 OCR TensorRT FP32"
 					s.RestorationBackend = "onnx"
-					if s.Profile == "gpu-12b-qat" {
+					if s.Profile == "gpu-12b-qat" || s.Profile == torsoProfileID {
 						s.RestorationBackend = "libtorch"
 						profiles[i].Note += " · Manga LaMa LibTorch CUDA"
 					}
@@ -145,6 +151,9 @@ func (m *Manager) executionProfilesFor(hardware HardwareInfo) []ExecutionProfile
 				}
 				continue
 			}
+		}
+		if s.Profile == torsoProfileID {
+			continue
 		}
 		s.LLMExecution = "vulkan"
 		if g, err := selectedGPU(s, gpus); err == nil {
@@ -174,6 +183,11 @@ func (m *Manager) executionProfilesFor(hardware HardwareInfo) []ExecutionProfile
 				profiles[i].Available = false
 				profiles[i].UnavailableReason = fmt.Sprintf("VRAM %dGB급 GPU가 필요합니다", profiles[i].VRAMGiB)
 			}
+		}
+		if profiles[i].ID == torsoProfileID {
+			_, reason := m.torsoDevice(profiles[i].Settings, hardware)
+			profiles[i].Available = reason == ""
+			profiles[i].UnavailableReason = reason
 		}
 	}
 	return profiles

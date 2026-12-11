@@ -26,6 +26,8 @@
       <option value="context">문맥 재번역</option>
       <option value="download">회차별 ZIP 다운로드</option>
     </select>
+    <label class="check"><input id="batch-parallel" type="checkbox" disabled> 회차 내 페이지 병렬</label>
+    <label>동시 페이지 상한 <input type="number" min="1" max="10" value="10" id="batch-parallel-count" disabled></label>
     <label class="check"><input id="batch-overwrite" type="checkbox"> 기존 페이지도 재번역</label>
     <button id="batch-start" type="submit">일괄 실행</button>
   </div>
@@ -46,6 +48,7 @@
         <option value="groin">사타구니</option>
         <option value="intimate">가슴·사타구니</option>
         <option value="body">노출된 인물 전체</option>
+        <option value="torso">몸통</option>
       </select>
     </div>
     <div id="batch-mosaic-options" class="actions" hidden>

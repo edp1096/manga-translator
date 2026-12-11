@@ -23,6 +23,8 @@ func (m *Manager) Handler() http.Handler {
 	m.dialogueStyleRoutes(mux)
 	m.deviceRoutes(mux)
 	m.coverRoutes(mux)
+	mux.HandleFunc("GET /api/parallel-hardware", m.parallelHardware)
+	mux.HandleFunc("GET /api/torso-hardware", m.torsoHardwareHandler)
 	mux.HandleFunc("GET /api/jobs/data", func(w http.ResponseWriter, r *http.Request) {
 		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -288,30 +290,8 @@ func (m *Manager) Handler() http.Handler {
 	}
 	mux.HandleFunc("POST /api/extension/pair", pairHandler)
 	mux.HandleFunc("OPTIONS /api/extension/pair", pairHandler)
-	mux.HandleFunc("GET /extension.zip", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/zip")
-		w.Header().Set("Content-Disposition", `attachment; filename="manga-translator-extension.zip"`)
-		z := zip.NewWriter(w)
-		defer z.Close()
-		_ = fs.WalkDir(m.bundle, "extension", func(name string, entry fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if entry.IsDir() {
-				return nil
-			}
-			data, err := fs.ReadFile(m.bundle, name)
-			if err != nil {
-				return err
-			}
-			f, err := z.Create(strings.TrimPrefix(name, "extension/"))
-			if err != nil {
-				return err
-			}
-			_, err = f.Write(data)
-			return err
-		})
-	})
+	mux.HandleFunc("GET /extension.zip", m.extensionZIP("manga-translator-extension.zip", true))
+	mux.HandleFunc("GET /extension_nofont.zip", m.extensionZIP("extension_nofont.zip", false))
 	web, e := fs.Sub(m.bundle, "web")
 	if e != nil {
 		panic(e)
@@ -420,6 +400,50 @@ func decodeLimited(w http.ResponseWriter, r *http.Request, v any, limit int64) b
 func (m *Manager) LogWriter() (*os.File, error) {
 	return os.OpenFile(filepath.Join(m.root, "data", "control.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 }
+
+func (m *Manager) extensionZIP(filename string, includeFonts bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+		z := zip.NewWriter(extensionDownloadWriter{writer: w, response: http.NewResponseController(w)})
+		defer z.Close()
+		_ = fs.WalkDir(m.bundle, "extension", func(name string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() && !includeFonts && name == "extension/fonts" {
+				return fs.SkipDir
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			data, err := fs.ReadFile(m.bundle, name)
+			if err != nil {
+				return err
+			}
+			f, err := z.Create(strings.TrimPrefix(name, "extension/"))
+			if err != nil {
+				return err
+			}
+			_, err = f.Write(data)
+			return err
+		})
+	}
+}
+
+type extensionDownloadWriter struct {
+	writer   io.Writer
+	response *http.ResponseController
+}
+
+func (w extensionDownloadWriter) Write(p []byte) (int, error) {
+	// Bound a stalled write without imposing a deadline on the whole ZIP.
+	if err := w.response.SetWriteDeadline(time.Now().Add(30 * time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return 0, err
+	}
+	return w.writer.Write(p)
+}
+
 func NewServer(handler http.Handler) *http.Server {
 	return &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 * 1024}
 }

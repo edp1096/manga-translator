@@ -4,6 +4,7 @@
 #include "platform.hpp"
 #include "pipeline.hpp"
 #include "exposure.hpp"
+#include "torso_mask.hpp"
 #include "job_json.hpp"
 #include "job_lock.hpp"
 #include "cover_restoration.hpp"
@@ -27,6 +28,11 @@ static bool token_equal(const std::string&a,const std::string&b){size_t diff=a.s
 #ifdef MANGA_HAYAI_TRT
 #include "hayai_tensorrt_builder.hpp"
 #endif
+#ifdef __linux__
+#include <sys/prctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 int run(int argc,char**argv){try{
 #ifdef MANGA_HAYAI_TRT
  if(argc==5 && (std::string(argv[1])=="--build-hayai" || std::string(argv[1])=="--build-hayai-v21")){
@@ -49,7 +55,8 @@ int run(int argc,char**argv){try{
  }
 #endif
  const bool cover_mode=argc==4&&std::string(argv[1])=="--cover-restore";
- require(cover_mode||(argc==3&&std::string(argv[1])=="--root"),"Usage: manga-translator-server --root ABSOLUTE_DATA_DIRECTORY");fs::path root=fs::u8path(argv[2]);require(root.is_absolute(),"Data directory must be absolute");root=root.lexically_normal();
+ const bool page_worker=argc==4&&std::string(argv[1])=="--parallel-page"&&valid_id(argv[3]);
+ require(page_worker||cover_mode||(argc==3&&std::string(argv[1])=="--root"),"Usage: manga-translator-server --root ABSOLUTE_DATA_DIRECTORY");fs::path root=fs::u8path(argv[2]);require(root.is_absolute(),"Data directory must be absolute");root=root.lexically_normal();
  const auto cover_work=cover_mode?fs::u8path(argv[3]):fs::path{};
  require(!cover_mode||cover_work.is_absolute(),"Cover workspace must be absolute");
  auto config=read_json(cover_mode?cover_work/"request.json":root/"config/native_api.json");
@@ -70,6 +77,17 @@ int run(int argc,char**argv){try{
   require(!relative.empty()&&!relative.is_absolute()&&!relative.has_root_name(),"LiteRT path must be relative to the app folder");
   for(const auto&part:relative)require(part!="..","LiteRT path leaves the app folder");
   manga_litert::library_path=root/relative;
+ }
+if(page_worker){
+  auto folder=root/config.at("data_dir").get<std::string>()/"jobs"/argv[3];
+  auto request=read_json(folder/"request.json");
+  atomic_json(folder/"status.json",{{"status","loading_models"}});
+  NativePipeline engine(root,config,false);
+  auto progress=[&](std::string phase){atomic_json(folder/"status.json",{{"status",phase}});};
+  auto dictionary=request.value("dictionary",json::object());
+  auto result=engine.process(folder,request.at("target").get<std::string>(),progress,dictionary,request.value("contextFonts",false),request.value("contextReview",false));
+  if(dictionary.contains("entries")&&result.value("nameWarnings",json::array()).empty())result["nameDictionary"]={{"id",dictionary.value("id",std::string{})},{"revision",dictionary.value("revision",std::string{})}};
+  result["maxRssMiB"]=peak_rss_mib();atomic_json(folder/"result.json",result);return 0;
  }
 const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"||listen_host=="0.0.0.0","Invalid API listen address");int port=config.at("port");require(port>1024&&port<65536,"Invalid port");require(fs::is_regular_file(root/config.at("layout_model").get<std::string>()),"Layout model missing");require(fs::is_directory(root/config.at("ocr_dir").get<std::string>()),"OCR directory missing");fs::path data=root/config.at("data_dir").get<std::string>(),jobs=data/"jobs";fs::create_directories(jobs);private_permissions(data,true);auto tokenfile=data/"access-token";if(!fs::exists(tokenfile)){std::ofstream f(tokenfile);f<<random_hex(32)<<'\n';require(bool(f),"Cannot write API token");}private_permissions(tokenfile,false);std::string token="Bearer "+strip(read_text(tokenfile));require(token.size()>32,"API token is too short");
  std::mutex mutex,upload_mutex,inference_mutex;std::condition_variable cv;std::deque<std::pair<std::string,std::string>> queue;std::set<std::string> active;std::map<std::string,std::shared_ptr<JobLease>> job_leases;std::map<std::string,std::string> terminal_errors;std::atomic<bool> stopping{false};
@@ -107,7 +125,23 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
  };
  server.set_pre_routing_handler([&](const httplib::Request&req,httplib::Response&res){auto origin=req.get_header_value("Origin");if(origin.rfind("chrome-extension://",0)==0){res.set_header("Access-Control-Allow-Origin",origin);res.set_header("Access-Control-Allow-Methods","GET,POST,OPTIONS");res.set_header("Access-Control-Allow-Headers","Authorization,Content-Type");res.set_header("Access-Control-Allow-Private-Network","true");res.set_header("Vary","Origin");}if(req.method=="OPTIONS"){res.status=204;return httplib::Server::HandlerResponse::Handled;}if(req.path.rfind("/api/",0)==0&&!token_equal(req.get_header_value("Authorization"),token)&&!device_authorized(req.get_header_value("Authorization"))){reply(res,{{"error","Invalid access token"}},401);return httplib::Server::HandlerResponse::Handled;}return httplib::Server::HandlerResponse::Unhandled;});
  server.set_exception_handler([&](const httplib::Request&,httplib::Response&res,std::exception_ptr ep){try{std::rethrow_exception(ep);}catch(const std::exception&e){reply(res,{{"error",std::string(e.what()).substr(0,1000)}},500);}catch(...){reply(res,{{"error","Internal error"}},500);}});
- server.Get("/health",[&](const httplib::Request&,httplib::Response&res){std::lock_guard<std::mutex> lock(mutex);reply(res,{{"ok",true},{"version","0.7.10-native"},{"native",true},{"pageOcrEngine",config.value("page_ocr_engine",std::string("default"))},{"jobLocksVersion",1},{"jobStore",jobs.u8string()},{"restorationBackend",config.value("inpaint_backend",std::string("onnx"))},{"restorationReady",bool(pipeline.resident_restorer)},{"active",active.size()+manual_active.load()},{"maxRssMiB",peak_rss_mib()},{"models",{{"layout",config.at("layout_model")},{"ocr",config.at("ocr_dir")},{"ocrBackend",config.value("ocr_backend",std::string("litert"))},{"translation",config.at("llm_model")}}}});});
+ server.Get("/health",[&](const httplib::Request&,httplib::Response&res){std::lock_guard<std::mutex> lock(mutex);reply(res,{{"ok",true},{"version","0.7.11-native"},{"native",true},{"pageOcrEngine",config.value("page_ocr_engine",std::string("default"))},{"jobLocksVersion",1},{"jobStore",jobs.u8string()},{"restorationBackend",config.value("inpaint_backend",std::string("onnx"))},{"restorationReady",bool(pipeline.resident_restorer)},{"active",active.size()+manual_active.load()},{"maxRssMiB",peak_rss_mib()},{"models",{{"layout",config.at("layout_model")},{"ocr",config.at("ocr_dir")},{"ocrBackend",config.value("ocr_backend",std::string("litert"))},{"translation",config.at("llm_model")}}}});});
+ const int slots=std::clamp(config.value("parallel_pages",0),0,10);
+ std::set<std::string> reviews;
+ if(slots>1)server.new_task_queue=[slots]{return new httplib::ThreadPool(slots+4);};
+ std::deque<std::string> parallel_queue;
+ auto capacity=[&](){
+  if(slots<2)return 0;
+  httplib::Client ctl("127.0.0.1",config.value("control_port",8794));ctl.set_connection_timeout(1);ctl.set_read_timeout(3);
+  auto response=ctl.Get("/api/parallel-hardware");
+  if(!response||response->status!=200)return 0;
+  auto state=json::parse(response->body,nullptr,false);
+  return state.is_object()?std::clamp(state.value("available",0),0,slots):0;
+ };
+ server.Get("/api/parallel-pages",[&](const httplib::Request&,httplib::Response& res){
+  int allowed=capacity();std::lock_guard<std::mutex> lock(mutex);
+  reply(res,{{"available",std::max(0,allowed-int(active.size()+reviews.size()))},{"limit",slots}});
+ });
  server.Post("/api/jobs",[&](const httplib::Request&req,httplib::Response&res){
   if(stopping){reply(res,{{"error","Server stopping"}},503);return;}
   if(!req.has_file("image")){reply(res,{{"error","Missing image"}},400);return;}
@@ -116,7 +150,9 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
   if(target!="Korean"&&target!="English"&&target!="Japanese"&&target!="Chinese"){reply(res,{{"error","Unsupported target language"}},400);return;}
   json dictionary=json::object();try{if(req.has_file("dictionary"))dictionary=checked_dictionary(json::parse(req.get_file_value("dictionary").content),target);}catch(const std::exception& error){reply(res,{{"error",error.what()}},400);return;}
   std::lock_guard<std::mutex> upload_lock(upload_mutex);
-  if(!draft){std::lock_guard<std::mutex> lock(mutex);if(active.size()>=8){reply(res,{{"error","Queue full; retry shortly"}},429);return;}}
+  const bool parallel=!draft&&req.has_file("parallel")&&req.get_file_value("parallel").content=="true";
+  if(parallel){auto allowed=capacity();std::lock_guard<std::mutex> lock(mutex);if(int(active.size()+reviews.size())>=allowed){reply(res,{{"error","Parallel slots busy"}},429);return;}}
+  if(!draft&&!parallel){std::lock_guard<std::mutex> lock(mutex);if(active.size()>=8||(slots>1&&active.size()+reviews.size()>=size_t(slots))){reply(res,{{"error","Queue full; retry shortly"}},429);return;}}
   if(available_kib()<(draft?512:3*1024)*1024){reply(res,{{"error","Insufficient available memory; retry when other workloads finish"}},503);return;}
   const auto& raw=req.get_file_value("image").content;if(raw.size()>24*1024*1024){reply(res,{{"error","Image exceeds 24 MiB"}},413);return;}
   PageImage im;try{im=decode_upload(raw);}catch(const std::exception&e){reply(res,{{"error",e.what()}},400);return;}
@@ -142,15 +178,16 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
    }
    atomic_json(folder/"status.json",{{"status","queued"}});
   }catch(...){std::error_code ignored;fs::remove_all(folder,ignored);throw;}
-  {std::lock_guard<std::mutex> lock(mutex);active.insert(id);job_leases[id]=job_lease;queue.emplace_back(id,target);}
-  cv.notify_one();reply(res,{{"id",id}});
+  {std::lock_guard<std::mutex> lock(mutex);active.insert(id);job_leases[id]=job_lease;if(parallel)parallel_queue.push_back(id);else queue.emplace_back(id,target);}
+  cv.notify_all();reply(res,{{"id",id}});
  });
  server.Get(R"(/api/jobs/([0-9a-f-]+))",[&](const httplib::Request&req,httplib::Response&res){std::string id=req.matches[1];if(!valid_id(id)||!fs::is_directory(jobs/id)){reply(res,{{"error","Not found"}},404);return;}JobLease job_lease(jobs,id);if(!job_lease){reply(res,{{"error","Job is being deleted; retry later"}},409);return;}if(!valid_id(id)){reply(res,{{"error","Not found"}},404);return;}{std::lock_guard<std::mutex> lock(mutex);const auto failure=terminal_errors.find(id);if(failure!=terminal_errors.end()){reply(res,{{"status","error"},{"error",failure->second}});return;}}auto s=read_job_snapshot(jobs/id);if(s.is_null()){reply(res,{{"error","Not found"}},404);return;}reply(res,s);});
  server.Get(R"(/api/jobs/([0-9a-f-]+)/([^/]+))",[&](const httplib::Request&req,httplib::Response&res){std::string id=req.matches[1],name=req.matches[2];if(!valid_id(id)||!fs::is_directory(jobs/id)){reply(res,{{"error","Not found"}},404);return;}JobLease job_lease(jobs,id);if(!job_lease){reply(res,{{"error","Job is being deleted; retry later"}},409);return;}if(!valid_id(id)||(name!="original.png"&&name!="cleaned.png"&&name!="mask.png"&&name!="result.json"&&name!="restored-v1.png"&&name!="restored-sfx-v1.png"&&!std::regex_match(name,std::regex("manual-[0-9a-f]{32}\\.png")))||!fs::is_regular_file(jobs/id/name)){reply(res,{{"error","Not found"}},404);return;}res.set_content(read_text(jobs/id/name),name=="result.json"?"application/json":"image/png");res.set_header("Cache-Control","no-store");});
  server.Post(R"(/api/jobs/([0-9a-f-]+)/restoration)",[&](const httplib::Request& request,httplib::Response& response){
   const std::string id=request.matches[1];if(!valid_id(id)||!fs::is_directory(jobs/id)){reply(response,{{"error","Not found"}},404);return;}JobLease job_lease(jobs,id);if(!job_lease){reply(response,{{"error","Job is being deleted; retry later"}},409);return;}if(!valid_id(id)||!fs::is_regular_file(jobs/id/"result.json")){reply(response,{{"error","Not found"}},404);return;}
-  {std::lock_guard<std::mutex> lock(mutex);if(!active.empty()){reply(response,{{"error","Translation is running; retry after it finishes"}},409);return;}}
+  {std::lock_guard<std::mutex> lock(mutex);if(active.count(id)){reply(response,{{"error","Translation is running; retry after it finishes"}},409);return;}}
   std::unique_lock<std::mutex> lock(inference_mutex,std::try_to_lock);if(!lock.owns_lock()){reply(response,{{"error","Another engine task is running"}},409);return;}
+  struct DisplayActivity {std::atomic<size_t>& n; explicit DisplayActivity(std::atomic<size_t>& v):n(v){++n;} ~DisplayActivity(){--n;}} activity(manual_active);
   if(stopping||available_kib()<2*1024*1024){reply(response,{{"error","Engine is unavailable; retry later"}},503);return;}
   if(request.get_param_value("sounds")=="only"&&
      (!fs::is_regular_file(root/"models/manga-text-segmentation/segment.onnx")||!fs::is_regular_file(root/"models/manga-text-segmentation/model.safetensors"))){
@@ -161,7 +198,7 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
  server.Post(R"(/api/jobs/([0-9a-f-]+)/restoration/manual)",[&](const httplib::Request& request,httplib::Response& response){
   const std::string id=request.matches[1];if(!valid_id(id)||!fs::is_directory(jobs/id)){reply(response,{{"error","Not found"}},404);return;}JobLease job_lease(jobs,id);if(!job_lease){reply(response,{{"error","Job is being deleted; retry later"}},409);return;}if(!valid_id(id)||!fs::is_regular_file(jobs/id/"original.png")||!fs::is_regular_file(jobs/id/"result.json")){reply(response,{{"error","Not found"}},404);return;}
   json input;try{require(request.body.size()<=4*1024*1024,"Manual mask is too large");input=json::parse(request.body);const auto result=read_json(jobs/id/"result.json");checked_manual_mask(input,result.at("width"),result.at("height"));}catch(const std::exception& e){reply(response,{{"error",e.what()}},400);return;}
-  {std::lock_guard<std::mutex> lock(mutex);if(!active.empty()){reply(response,{{"error","Translation is running; retry after it finishes"}},409);return;}}
+  {std::lock_guard<std::mutex> lock(mutex);if(active.count(id)){reply(response,{{"error","Translation is running; retry after it finishes"}},409);return;}}
   std::unique_lock<std::mutex> lock(inference_mutex,std::try_to_lock);if(!lock.owns_lock()){reply(response,{{"error","Another engine task is running"}},409);return;}
   if(stopping||available_kib()<2*1024*1024){reply(response,{{"error","Engine is unavailable; retry later"}},503);return;}
   struct BusyManual{std::atomic<size_t>& count;BusyManual(std::atomic<size_t>& c):count(c){++count;}~BusyManual(){--count;}} busy(manual_active);
@@ -187,12 +224,51 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
   const auto result=manga_cover::detect(models,load_page(folder/"original.png"),std::clamp(config.value("threads",2),1,4));
   atomic_json(cached,result);release_heap();reply(res,result);
  });
+ server.Get("/api/torso-mask/capability",[&](const httplib::Request&,httplib::Response& res){
+  reply(res,torso_mask::capability(root/"models/torso",config.value("control_port",8794)));
+ });
+ server.Post(R"(/api/jobs/([0-9a-f-]+)/torso-mask)",[&](const httplib::Request& req,httplib::Response& res){
+  const std::string id=req.matches[1];
+  const auto folder=jobs/id, source=folder/"original.png", exposure=folder/"exposure-v1.json", cached=folder/"torso-onnx-v1.json";
+  if(!valid_id(id)||!fs::is_regular_file(source)){reply(res,{{"error","Not found"}},404);return;}
+  JobLease lease(jobs,id);
+  if(!lease){reply(res,{{"error","Job is being deleted; retry later"}},409);return;}
+  if(!fs::is_regular_file(exposure)){reply(res,{{"error","노출 가림 검사를 먼저 실행하세요"}},409);return;}
+  const auto guides=read_json(exposure);
+  const int width=guides.value("width",0), height=guides.value("height",0), revision=guides.value("detectorRevision",0);
+  if(width<=0||height<=0||revision<manga_cover::detector_revision){
+   reply(res,{{"error","현재 API에서 노출 가림 검사를 다시 실행하세요"}},409);return;
+  }
+  if(fs::is_regular_file(cached)){
+   try{
+    auto saved=read_json(cached);
+    if(torso_mask::valid(saved,width,height,revision)){reply(res,saved);return;}
+   }catch(...){}
+  }
+  std::unique_lock<std::mutex> lock(inference_mutex,std::try_to_lock);
+  if(!lock.owns_lock()){reply(res,{{"error","다른 작업이 진행 중입니다."}},409);return;}
+  if(stopping||req.is_connection_closed()){reply(res,{{"error","몸통 가림 검사가 중지되었습니다"}},503);return;}
+  const auto models=root/"models/torso";
+  auto capability=torso_mask::capability(models,config.value("control_port",8794));
+  if(!capability.value("ready",false)){
+   reply(res,{{"error",capability.value("reason",std::string("몸통 마스크 생성에 필요한 GPU가 없습니다"))}},503);return;
+  }
+  struct Activity{std::atomic<size_t>& n;Activity(std::atomic<size_t>& value):n(value){++n;}~Activity(){--n;}} activity(manual_active);
+  const auto result=torso_mask::generate(models,load_page(source),guides,config.value("gpu_index",0),
+                                         std::clamp(config.value("threads",2),1,4));
+  if(!torso_mask::valid(result,width,height,revision)){
+   reply(res,{{"error","몸통 마스크 응답이 올바르지 않습니다"}},502);return;
+  }
+  atomic_json(cached,result);
+  reply(res,result);
+ });
  server.Post(R"(/api/jobs/([0-9a-f-]+)/bubbles)",[&](const httplib::Request& request,httplib::Response& response){
   const std::string identifier=request.matches[1];if(!valid_id(identifier)||!fs::is_directory(jobs/identifier)){reply(response,{{"error","Not found"}},404);return;}JobLease job_lease(jobs,identifier);if(!job_lease){reply(response,{{"error","Job is being deleted; retry later"}},409);return;}
   if(!valid_id(identifier)||!fs::is_regular_file(jobs/identifier/"original.png")){reply(response,{{"error","Not found"}},404);return;}
-  {std::lock_guard<std::mutex> state_lock(mutex);if(!active.empty()){reply(response,{{"error","Translation is running; retry after it finishes"}},409);return;}}
+  {std::lock_guard<std::mutex> state_lock(mutex);if(active.count(identifier)){reply(response,{{"error","Translation is running; retry after it finishes"}},409);return;}}
   std::unique_lock<std::mutex> inference_lock(inference_mutex,std::try_to_lock);
   if(!inference_lock.owns_lock()){reply(response,{{"error","Translation is running; retry after it finishes"}},409);return;}
+  struct DisplayActivity {std::atomic<size_t>& n; explicit DisplayActivity(std::atomic<size_t>& v):n(v){++n;} ~DisplayActivity(){--n;}} activity(manual_active);
   if(stopping||available_kib()<3*1024*1024){reply(response,{{"error","Engine is unavailable; retry later"}},503);return;}
   const auto geometry=pipeline.bubbles(jobs/identifier);
   release_heap();reply(response,geometry);
@@ -242,6 +318,28 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
     dictionary=checked_dictionary(input.value("dictionary",json::object()),"Korean");
    }
   }catch(const std::exception& error){reply(res,{{"error",error.what()}},400);return;}
+  if(req.matches[3].str()=="context-review" && slots>1 && input.contains("parallel") && input["parallel"]==true){
+   const int allowed=capacity();
+   {
+    // Submissions hold the same lock through job admission.
+    std::lock_guard<std::mutex> upload_guard(upload_mutex);
+    std::lock_guard<std::mutex> state_guard(mutex);
+    if(stopping){reply(res,{{"error","Server stopping"}},503);return;}
+    if(int(active.size()+reviews.size())>=allowed||!reviews.insert(id).second){
+     reply(res,{{"error","Gemma slots busy"}},429);return;
+    }
+    ++manual_active;
+   }
+   struct ReviewLease{
+    std::mutex& mutex;
+    std::set<std::string>& reviews;
+    const std::string& id;
+    std::atomic<size_t>& active;
+    ~ReviewLease(){std::lock_guard<std::mutex> guard(mutex);reviews.erase(id);--active;}
+   } busy{mutex,reviews,id,manual_active};
+   reply(res,pipeline.context_review(jobs/id,input,dictionary));
+   return;
+  }
   {std::lock_guard<std::mutex> state_lock(mutex);if(!active.empty()){reply(res,{{"error","진행 중인 번역이 끝난 뒤 실행하세요."}},409);return;}}
   std::unique_lock<std::mutex> lock(inference_mutex,std::try_to_lock);
   if(!lock.owns_lock()){reply(res,{{"error","다른 처리를 완료한 뒤 실행하세요."}},409);return;}
@@ -288,14 +386,35 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
    outcome["result"]=view.at("result");reply(res,outcome);
   }catch(const std::exception& error){reply(res,{{"error",error.what()}},400);}
  });
- server.Get("/api/ping",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true},{"version","0.7.10-native"},{"manualDraftVersion",1},{"dialectMapping",!pipeline.uses_plamo()},{"automaticDialect",!pipeline.uses_plamo()},{"contextReview",!pipeline.uses_plamo()}});});
+ server.Get("/api/ping",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true},{"version","0.7.11-native"},{"manualDraftVersion",1},{"dialectMapping",!pipeline.uses_plamo()},{"automaticDialect",!pipeline.uses_plamo()},{"contextReview",!pipeline.uses_plamo()}});});
  server.Post("/api/shutdown",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true}});stop_requested=1;});
  std::signal(SIGINT,request_stop);std::signal(SIGTERM,request_stop);
 #ifdef _WIN32
  SetConsoleCtrlHandler(console_stop,TRUE);
 #endif
  std::thread worker([&](){for(;;){std::pair<std::string,std::string> next;{std::unique_lock<std::mutex> lock(mutex);cv.wait(lock,[&]{return stopping||!queue.empty();});if(stopping&&queue.empty())break;next=queue.front();queue.pop_front();}auto folder=jobs/next.first;try{require(!stopping,"Server stopping; retry this page");require(available_kib()>=3*1024*1024,"Insufficient available memory; retry later");auto progress=[&](std::string phase){require(!stopping,"Server stopping; retry this page");atomic_json(folder/"status.json",{{"status",phase}});std::cerr<<next.first<<' '<<phase<<std::endl;};json result;{std::lock_guard<std::mutex> inference_lock(inference_mutex);const auto dictionary=checked_dictionary(read_json(folder/"request.json").value("dictionary",json::object()),next.second);result=pipeline.process(folder,next.second,progress,dictionary,read_json(folder/"request.json").value("contextFonts",false),read_json(folder/"request.json").value("contextReview",false));if(dictionary.contains("entries")&&result.value("nameWarnings",json::array()).empty())result["nameDictionary"]={{"id",dictionary.value("id",std::string{})},{"revision",dictionary.value("revision",std::string{})}};}result["maxRssMiB"]=peak_rss_mib();atomic_json(folder/"result.json",result);atomic_json(folder/"status.json",{{"status","done"}});std::cerr<<next.first<<" done "<<result["timings"]<<std::endl;}catch(const std::exception&e){const auto message=std::string(e.what()).substr(0,1500);{std::lock_guard<std::mutex> lock(mutex);if(terminal_errors.size()>=200)terminal_errors.erase(terminal_errors.begin());terminal_errors[next.first]=message;}try{atomic_json(folder/"status.json",{{"status","error"},{"error",message}});}catch(const std::exception& save_error){std::cerr<<next.first<<" status save failed "<<save_error.what()<<std::endl;}std::cerr<<next.first<<" error "<<message<<std::endl;}release_heap();{std::lock_guard<std::mutex> lock(mutex);active.erase(next.first);job_leases.erase(next.first);}cleanup();}});
- std::thread signal_thread([&](){while(!stopping&&!stop_requested)std::this_thread::sleep_for(std::chrono::milliseconds(100));if(stop_requested){stopping=true;cv.notify_all();server.stop();}});std::cout<<"Manga native API listening on "<<listen_host<<":"<<port<<std::endl;bool ok=server.listen(listen_host,port);stopping=true;cv.notify_all();worker.join();signal_thread.join();require(ok,"HTTP listen failed");return 0;
+ std::vector<std::thread> page_workers;
+#ifdef __linux__
+ for(int i=0;i<slots;++i)page_workers.emplace_back([&](){
+  for(;;){
+   std::string id;
+   {std::unique_lock<std::mutex> lock(mutex);cv.wait(lock,[&]{return stopping||!parallel_queue.empty();});
+    if(parallel_queue.empty())return;
+    id=parallel_queue.front();parallel_queue.pop_front();}
+   auto folder=jobs/id;
+   try {
+    require(!stopping,"Server stopping");const auto parent=getpid();auto pid=fork();
+    if(pid==0){prctl(PR_SET_PDEATHSIG,SIGKILL);if(getppid()!=parent)_exit(1);execl("/proc/self/exe","manga-translator-server","--parallel-page",root.c_str(),id.c_str(),(char*)nullptr);_exit(1);}
+    require(pid>0,"Cannot start page worker");int status=0;pid_t waited;
+    do{waited=waitpid(pid,&status,0);}while(waited<0&&errno==EINTR);
+    require(waited==pid&&WIFEXITED(status)&&WEXITSTATUS(status)==0,"Page worker failed; see vision log");
+    atomic_json(folder/"status.json",{{"status","done"}});
+   }catch(const std::exception& e){atomic_json(folder/"status.json",{{"status","error"},{"error",e.what()}});}
+   std::lock_guard<std::mutex> lock(mutex);active.erase(id);job_leases.erase(id);
+  }
+ });
+#endif
+ std::thread signal_thread([&](){while(!stopping&&!stop_requested)std::this_thread::sleep_for(std::chrono::milliseconds(100));if(stop_requested){stopping=true;cv.notify_all();server.stop();}});std::cout<<"Manga native API listening on "<<listen_host<<":"<<port<<std::endl;bool ok=server.listen(listen_host,port);stopping=true;cv.notify_all();worker.join();for(auto& thread:page_workers)thread.join();signal_thread.join();require(ok,"HTTP listen failed");return 0;
  }catch(const std::exception&e){std::cerr<<"ERROR "<<e.what()<<std::endl;return 1;}}
 
 #ifdef _WIN32
