@@ -85,7 +85,11 @@ if(page_worker){
   NativePipeline engine(root,config,false);
   auto progress=[&](std::string phase){atomic_json(folder/"status.json",{{"status",phase}});};
   auto dictionary=request.value("dictionary",json::object());
-  auto result=engine.process(folder,request.at("target").get<std::string>(),progress,dictionary,request.value("contextFonts",false),request.value("contextReview",false));
+  json geometry;
+  auto result=engine.process(folder,request.at("target").get<std::string>(),progress,dictionary,
+                             request.value("contextFonts",false),request.value("contextReview",false),
+                             request.value("displayGeometry",false)?&geometry:nullptr);
+  if(!geometry.is_null())result["displayGeometry"]=std::move(geometry);
   if(dictionary.contains("entries")&&result.value("nameWarnings",json::array()).empty())result["nameDictionary"]={{"id",dictionary.value("id",std::string{})},{"revision",dictionary.value("revision",std::string{})}};
   result["maxRssMiB"]=peak_rss_mib();atomic_json(folder/"result.json",result);return 0;
  }
@@ -128,7 +132,9 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
  server.Get("/health",[&](const httplib::Request&,httplib::Response&res){std::lock_guard<std::mutex> lock(mutex);reply(res,{{"ok",true},{"version","0.7.11-native"},{"native",true},{"pageOcrEngine",config.value("page_ocr_engine",std::string("default"))},{"jobLocksVersion",1},{"jobStore",jobs.u8string()},{"restorationBackend",config.value("inpaint_backend",std::string("onnx"))},{"restorationReady",bool(pipeline.resident_restorer)},{"active",active.size()+manual_active.load()},{"maxRssMiB",peak_rss_mib()},{"models",{{"layout",config.at("layout_model")},{"ocr",config.at("ocr_dir")},{"ocrBackend",config.value("ocr_backend",std::string("litert"))},{"translation",config.at("llm_model")}}}});});
  const int slots=std::clamp(config.value("parallel_pages",0),0,10);
  std::set<std::string> reviews;
- if(slots>1)server.new_task_queue=[slots]{return new httplib::ThreadPool(slots+4);};
+ // Display requests can overlap language reviews. Leave threads for status,
+ // cancellation, and other short requests when both groups are busy.
+ if(slots>1)server.new_task_queue=[slots]{return new httplib::ThreadPool(2*slots+4);};
  std::deque<std::string> parallel_queue;
  auto capacity=[&](){
   if(slots<2)return 0;
@@ -138,9 +144,24 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
   auto state=json::parse(response->body,nullptr,false);
   return state.is_object()?std::clamp(state.value("available",0),0,slots):0;
  };
+ // Called with mutex held. The controller reports how many *additional*
+ // page models fit in current free memory. Keep reservations for workers
+ // still loading models, then count only their occupied language slots.
+ auto available_pages=[&](int memory_slots){
+  const int language_slots=slots-int(active.size()+reviews.size());
+  if(memory_slots<=0||language_slots<=0)return 0;
+  if(memory_slots>=int(active.size())+language_slots)return language_slots;
+  for(const auto& id:active){
+   std::ifstream input(jobs/id/"status.json");
+   const auto state=json::parse(input,nullptr,false);
+   if(!state.is_object()||state.value("status",std::string{})!="translating")--memory_slots;
+  }
+  return std::clamp(memory_slots,0,language_slots);
+ };
  server.Get("/api/parallel-pages",[&](const httplib::Request&,httplib::Response& res){
-  int allowed=capacity();std::lock_guard<std::mutex> lock(mutex);
-  reply(res,{{"available",std::max(0,allowed-int(active.size()+reviews.size()))},{"limit",slots}});
+  const int free=capacity();
+  std::lock_guard<std::mutex> lock(mutex);
+  reply(res,{{"available",available_pages(free)},{"limit",slots}});
  });
  server.Post("/api/jobs",[&](const httplib::Request&req,httplib::Response&res){
   if(stopping){reply(res,{{"error","Server stopping"}},503);return;}
@@ -151,7 +172,11 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
   json dictionary=json::object();try{if(req.has_file("dictionary"))dictionary=checked_dictionary(json::parse(req.get_file_value("dictionary").content),target);}catch(const std::exception& error){reply(res,{{"error",error.what()}},400);return;}
   std::lock_guard<std::mutex> upload_lock(upload_mutex);
   const bool parallel=!draft&&req.has_file("parallel")&&req.get_file_value("parallel").content=="true";
-  if(parallel){auto allowed=capacity();std::lock_guard<std::mutex> lock(mutex);if(int(active.size()+reviews.size())>=allowed){reply(res,{{"error","Parallel slots busy"}},429);return;}}
+  if(parallel){
+   const int free=capacity();
+   std::lock_guard<std::mutex> lock(mutex);
+   if(available_pages(free)==0){reply(res,{{"error","Parallel slots busy"}},429);return;}
+  }
   if(!draft&&!parallel){std::lock_guard<std::mutex> lock(mutex);if(active.size()>=8||(slots>1&&active.size()+reviews.size()>=size_t(slots))){reply(res,{{"error","Queue full; retry shortly"}},429);return;}}
   if(available_kib()<(draft?512:3*1024)*1024){reply(res,{{"error","Insufficient available memory; retry when other workloads finish"}},503);return;}
   const auto& raw=req.get_file_value("image").content;if(raw.size()>24*1024*1024){reply(res,{{"error","Image exceeds 24 MiB"}},413);return;}
@@ -162,6 +187,7 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
    write_png(folder/"original.png",im.width,im.height,3,im.rgb.data());
    json metadata={{"target",target},{"backend","native-local"},{"dictionary",dictionary},{"contextFonts",target=="Korean"&&req.has_file("contextFonts")&&req.get_file_value("contextFonts").content=="true"}};
    if(draft)metadata["draft"]=true;
+   if(parallel&&req.has_file("displayGeometry")&&req.get_file_value("displayGeometry").content=="true")metadata["displayGeometry"]=true;
    if(target=="Korean"&&req.has_file("contextReview")&&req.get_file_value("contextReview").content=="true")metadata["contextReview"]=true;
    for(const auto* key:{"title","pageURL","sourceURL","page"})if(req.has_file(key)){
     const auto value=req.get_file_value(key).content;if(value.size()>8192)continue;
@@ -183,26 +209,67 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
  });
  server.Get(R"(/api/jobs/([0-9a-f-]+))",[&](const httplib::Request&req,httplib::Response&res){std::string id=req.matches[1];if(!valid_id(id)||!fs::is_directory(jobs/id)){reply(res,{{"error","Not found"}},404);return;}JobLease job_lease(jobs,id);if(!job_lease){reply(res,{{"error","Job is being deleted; retry later"}},409);return;}if(!valid_id(id)){reply(res,{{"error","Not found"}},404);return;}{std::lock_guard<std::mutex> lock(mutex);const auto failure=terminal_errors.find(id);if(failure!=terminal_errors.end()){reply(res,{{"status","error"},{"error",failure->second}});return;}}auto s=read_job_snapshot(jobs/id);if(s.is_null()){reply(res,{{"error","Not found"}},404);return;}reply(res,s);});
  server.Get(R"(/api/jobs/([0-9a-f-]+)/([^/]+))",[&](const httplib::Request&req,httplib::Response&res){std::string id=req.matches[1],name=req.matches[2];if(!valid_id(id)||!fs::is_directory(jobs/id)){reply(res,{{"error","Not found"}},404);return;}JobLease job_lease(jobs,id);if(!job_lease){reply(res,{{"error","Job is being deleted; retry later"}},409);return;}if(!valid_id(id)||(name!="original.png"&&name!="cleaned.png"&&name!="mask.png"&&name!="result.json"&&name!="restored-v1.png"&&name!="restored-sfx-v1.png"&&!std::regex_match(name,std::regex("manual-[0-9a-f]{32}\\.png")))||!fs::is_regular_file(jobs/id/name)){reply(res,{{"error","Not found"}},404);return;}res.set_content(read_text(jobs/id/name),name=="result.json"?"application/json":"image/png");res.set_header("Cache-Control","no-store");});
+ // A display slot owns its pipeline until the request finishes. Even legacy
+ // requests reserve the job here, since they write the same caches and crops.
+ struct DisplaySlot {std::string job;std::unique_ptr<NativePipeline> engine;};
+ std::vector<DisplaySlot> displays(std::max(1,slots));
+ auto display=[&](const httplib::Request& request,httplib::Response& response,
+                  const std::string& id,int minimum_gib,auto render){
+  const bool parallel=slots>1&&request.get_param_value("parallel")=="1";
+  const int limit=parallel?capacity():int(displays.size());
+  std::unique_lock<std::mutex> legacy(inference_mutex,std::defer_lock);
+  if(!parallel&&!legacy.try_lock()){reply(response,{{"error","Another engine task is running"}},409);return;}
+  if(stopping||stop_requested||request.is_connection_closed()||available_kib()<minimum_gib*1024*1024){
+   reply(response,{{"error","Engine is unavailable; retry later"}},503);return;
+  }
+  DisplaySlot* slot=nullptr;
+  {
+   std::lock_guard<std::mutex> guard(mutex);
+   if(active.count(id)){reply(response,{{"error","Translation is running; retry after it finishes"}},409);return;}
+   int busy=0;
+   for(auto& item:displays){
+    if(item.job==id){reply(response,{{"error","Display work is running for this page"}},409);return;}
+    if(!item.job.empty())++busy;
+    else if(!slot)slot=&item;
+   }
+   if(!slot||busy>=limit){reply(response,{{"error","Display slots busy"}},409);return;}
+   slot->job=id;
+   ++manual_active;
+  }
+  struct DisplayActivity {
+   std::mutex& mutex;
+   DisplaySlot& slot;
+   std::atomic<size_t>& active;
+   ~DisplayActivity(){std::lock_guard<std::mutex> guard(mutex);slot.job.clear();--active;}
+  } activity{mutex,*slot,manual_active};
+  if(parallel&&!slot->engine){
+   slot->engine=std::make_unique<NativePipeline>(root,config,false);
+   // LibTorch serializes only the forward pass inside manga_lama_run.
+   // Loading additional copies also modifies process-wide Torch settings.
+   slot->engine->resident_restorer=pipeline.resident_restorer;
+  }
+  auto check=[&](){require(!stopping&&!stop_requested&&!request.is_connection_closed(),"Display stopped; retry later");};
+  check();
+  const auto result=render(parallel?*slot->engine:pipeline,check);
+  release_heap();
+  reply(response,result);
+ };
  server.Post(R"(/api/jobs/([0-9a-f-]+)/restoration)",[&](const httplib::Request& request,httplib::Response& response){
   const std::string id=request.matches[1];if(!valid_id(id)||!fs::is_directory(jobs/id)){reply(response,{{"error","Not found"}},404);return;}JobLease job_lease(jobs,id);if(!job_lease){reply(response,{{"error","Job is being deleted; retry later"}},409);return;}if(!valid_id(id)||!fs::is_regular_file(jobs/id/"result.json")){reply(response,{{"error","Not found"}},404);return;}
-  {std::lock_guard<std::mutex> lock(mutex);if(active.count(id)){reply(response,{{"error","Translation is running; retry after it finishes"}},409);return;}}
-  std::unique_lock<std::mutex> lock(inference_mutex,std::try_to_lock);if(!lock.owns_lock()){reply(response,{{"error","Another engine task is running"}},409);return;}
-  struct DisplayActivity {std::atomic<size_t>& n; explicit DisplayActivity(std::atomic<size_t>& v):n(v){++n;} ~DisplayActivity(){--n;}} activity(manual_active);
-  if(stopping||available_kib()<2*1024*1024){reply(response,{{"error","Engine is unavailable; retry later"}},503);return;}
-  if(request.get_param_value("sounds")=="only"&&
-     (!fs::is_regular_file(root/"models/manga-text-segmentation/segment.onnx")||!fs::is_regular_file(root/"models/manga-text-segmentation/model.safetensors"))){
-   reply(response,{{"soundModelMissing",true}});return;
-  }
-  const auto restored=pipeline.restore_outside(jobs/id,[&](){require(!stopping&&!stop_requested&&!request.is_connection_closed(),"Restoration stopped; retry later");},request.get_param_value("sounds")=="1"||request.get_param_value("sounds")=="only");release_heap();reply(response,restored);
+  display(request,response,id,2,[&](NativePipeline& engine,const auto& check){
+   const auto sounds=request.get_param_value("sounds");
+   if(sounds=="only"&&(!fs::is_regular_file(root/"models/manga-text-segmentation/segment.onnx")||
+                       !fs::is_regular_file(root/"models/manga-text-segmentation/model.safetensors")))
+    return json{{"soundModelMissing",true}};
+   return engine.restore_outside(jobs/id,check,sounds=="1"||sounds=="only");
+  });
  });
  server.Post(R"(/api/jobs/([0-9a-f-]+)/restoration/manual)",[&](const httplib::Request& request,httplib::Response& response){
   const std::string id=request.matches[1];if(!valid_id(id)||!fs::is_directory(jobs/id)){reply(response,{{"error","Not found"}},404);return;}JobLease job_lease(jobs,id);if(!job_lease){reply(response,{{"error","Job is being deleted; retry later"}},409);return;}if(!valid_id(id)||!fs::is_regular_file(jobs/id/"original.png")||!fs::is_regular_file(jobs/id/"result.json")){reply(response,{{"error","Not found"}},404);return;}
   json input;try{require(request.body.size()<=4*1024*1024,"Manual mask is too large");input=json::parse(request.body);const auto result=read_json(jobs/id/"result.json");checked_manual_mask(input,result.at("width"),result.at("height"));}catch(const std::exception& e){reply(response,{{"error",e.what()}},400);return;}
-  {std::lock_guard<std::mutex> lock(mutex);if(active.count(id)){reply(response,{{"error","Translation is running; retry after it finishes"}},409);return;}}
-  std::unique_lock<std::mutex> lock(inference_mutex,std::try_to_lock);if(!lock.owns_lock()){reply(response,{{"error","Another engine task is running"}},409);return;}
-  if(stopping||available_kib()<2*1024*1024){reply(response,{{"error","Engine is unavailable; retry later"}},503);return;}
-  struct BusyManual{std::atomic<size_t>& count;BusyManual(std::atomic<size_t>& c):count(c){++count;}~BusyManual(){--count;}} busy(manual_active);
-  const auto restored=pipeline.restore_manual(jobs/id,input,"manual-"+random_hex(16)+".png",[&](){require(!stopping&&!stop_requested&&!request.is_connection_closed(),"Restoration stopped; retry later");});release_heap();reply(response,restored);
+  display(request,response,id,2,[&](NativePipeline& engine,const auto& check){
+   return engine.restore_manual(jobs/id,input,"manual-"+random_hex(16)+".png",check);
+  });
  });
  server.Post(R"(/api/jobs/([0-9a-f-]+)/exposure)",[&](const httplib::Request& req,httplib::Response& res){
   const std::string id=req.matches[1];const auto folder=jobs/id;
@@ -265,13 +332,9 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
  server.Post(R"(/api/jobs/([0-9a-f-]+)/bubbles)",[&](const httplib::Request& request,httplib::Response& response){
   const std::string identifier=request.matches[1];if(!valid_id(identifier)||!fs::is_directory(jobs/identifier)){reply(response,{{"error","Not found"}},404);return;}JobLease job_lease(jobs,identifier);if(!job_lease){reply(response,{{"error","Job is being deleted; retry later"}},409);return;}
   if(!valid_id(identifier)||!fs::is_regular_file(jobs/identifier/"original.png")){reply(response,{{"error","Not found"}},404);return;}
-  {std::lock_guard<std::mutex> state_lock(mutex);if(active.count(identifier)){reply(response,{{"error","Translation is running; retry after it finishes"}},409);return;}}
-  std::unique_lock<std::mutex> inference_lock(inference_mutex,std::try_to_lock);
-  if(!inference_lock.owns_lock()){reply(response,{{"error","Translation is running; retry after it finishes"}},409);return;}
-  struct DisplayActivity {std::atomic<size_t>& n; explicit DisplayActivity(std::atomic<size_t>& v):n(v){++n;} ~DisplayActivity(){--n;}} activity(manual_active);
-  if(stopping||available_kib()<3*1024*1024){reply(response,{{"error","Engine is unavailable; retry later"}},503);return;}
-  const auto geometry=pipeline.bubbles(jobs/identifier);
-  release_heap();reply(response,geometry);
+  display(request,response,identifier,3,[&](NativePipeline& engine,const auto&){
+   return engine.bubbles(jobs/identifier);
+  });
  });
  server.Post(R"(/api/jobs/([0-9a-f-]+)/recognize-region)",[&](const httplib::Request& request,httplib::Response& response){
   const std::string id=request.matches[1];if(!valid_id(id)||!fs::is_regular_file(jobs/id/"original.png")||!fs::is_regular_file(jobs/id/"request.json")){reply(response,{{"error","Not found"}},404);return;}
@@ -325,7 +388,8 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
     std::lock_guard<std::mutex> upload_guard(upload_mutex);
     std::lock_guard<std::mutex> state_guard(mutex);
     if(stopping){reply(res,{{"error","Server stopping"}},503);return;}
-    if(int(active.size()+reviews.size())>=allowed||!reviews.insert(id).second){
+    // A review uses the resident Gemma model and loads no page models.
+    if(allowed==0||int(active.size()+reviews.size())>=slots||!reviews.insert(id).second){
      reply(res,{{"error","Gemma slots busy"}},429);return;
     }
     ++manual_active;
@@ -381,6 +445,10 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
    require(base.value("target",std::string{})=="Korean","한국어 페이지에서 실행하세요.");
    const auto file=jobs/id/"presentation.json";
    auto view=fs::exists(file)?read_json(file):json{{"result",base}};
+   if(view.at("result").contains("displayGeometry")){
+    if(!view.contains("bubbles"))view["bubbles"]=std::move(view["result"]["displayGeometry"]);
+    view["result"].erase("displayGeometry");
+   }
    auto outcome=context_translation::apply(base,view.at("result"),input.at("changes"));
    if(outcome.at("applied").get<int>()>0)atomic_json(file,view);
    outcome["result"]=view.at("result");reply(res,outcome);

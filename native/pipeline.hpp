@@ -97,9 +97,9 @@ struct NativePipeline{
  bool reuse_cuda_sessions(const char* stage) const {
   return config.value("reuse_cuda_sessions", false) && ort_execution(config,stage).backend=="cuda";
  }
- OnnxLayout& page_layout(std::unique_ptr<OnnxLayout>& local) {
-  auto& session = reuse_cuda_sessions("layout") ? resident_page_layout : local;
-  if(!session)session=std::make_unique<OnnxLayout>(root/config.at("layout_model").get<std::string>(),config.value("threads",4),ort_execution(config,"layout"));
+ OnnxLayout& page_layout(std::unique_ptr<OnnxLayout>& local,bool cpu_fallback=false) {
+  auto& session = !cpu_fallback && reuse_cuda_sessions("layout") ? resident_page_layout : local;
+  if(!session)session=std::make_unique<OnnxLayout>(root/config.at("layout_model").get<std::string>(),config.value("threads",4),cpu_fallback?OrtExecution{"cpu",0}:ort_execution(config,"layout"));
   return *session;
  }
  Engine& selected_ocr(std::unique_ptr<Engine>& local, const std::string& backend) {
@@ -156,6 +156,7 @@ struct NativePipeline{
    if(torch_restoration())throw;
    std::string message=error.what();std::transform(message.begin(),message.end(),message.begin(),[](unsigned char c){return char(std::tolower(c));});
    if((preferred=="cpu"&&config.value("layout_execution",std::string("cpu"))=="cpu")||(message.find("dml")==std::string::npos&&message.find("cuda")==std::string::npos&&message.find("gpu")==std::string::npos&&message.find("887a")==std::string::npos&&message.find("out of memory")==std::string::npos))throw;
+   resident_page_layout.reset();
    check_cancel();std::cerr<<"Restoration GPU failed; retrying this page on CPU: "<<error.what()<<std::endl;
    return restore_outside_on(folder,check_cancel,"cpu",true,includeSounds);
   }
@@ -205,7 +206,8 @@ struct NativePipeline{
   if(fs::is_regular_file(saved)&&fs::is_regular_file(asset)){try{auto cached=read_json(saved);if(cached.at("cacheKey")==key){cached.erase("cacheKey");cached["cached"]=true;return cached;}}catch(const std::exception&) {}}
   std::vector<Region> found,confirmedEffects;LayoutRaw restorationRaw;
   size_t detail_passes=0;RestorationRevalidation revalidation,isolated,boundary,smallText;EnclosureRestoration enclosures;std::map<int,json> componentEvidence,paragraphEvidence;JointRestoration joint;
-  {OnnxLayout detector(layout_path,config.value("threads",4),fallback?OrtExecution{"cpu",0}:ort_execution(config,"layout"));auto input=layout_input(image,false,false,detector.input_side());restorationRaw=detector.run(input);const auto& raw=restorationRaw;found=decode_regions(raw,image.width,image.height);refine_small_bubbles(image,detector,raw,found);deduplicate(found);restoration_uncertain_bubbles(raw,image.width,image.height,result.at("regions"),found);detail_passes=restoration_bubble_guards(image,detector,found,result.at("regions"),check_cancel);if(std::any_of(result.at("regions").begin(),result.at("regions").end(),[&](const json& r){return (r.value("panelCandidate",false)&&restoration_verified_text(r))||(sounds&&sound_effect::eligible(r)&&(r.value("panelEffectCandidate",false)||r.value("detectorConfidence",1.)<.48));}))detail_passes+=refine_panel_text(image,detector,found,raw.mask_side,check_cancel,sounds,&confirmedEffects);ocr_punctuation_duplicate::replay(found,result.at("regions"),image.width,image.height);restoration_verified_regions(found,result.at("regions"));const auto jointSources=found;detail_passes+=restoration_refine_masks(image,detector,found,result.at("regions"),check_cancel);joint=joint_restoration(image,jointSources,result.at("regions"),&found);std::unique_ptr<Engine> readingEngine;
+  {std::unique_ptr<OnnxLayout> local;auto& detector=page_layout(local,fallback);
+   auto input=layout_input(image,false,false,detector.input_side());restorationRaw=detector.run(input);const auto& raw=restorationRaw;found=decode_regions(raw,image.width,image.height);refine_small_bubbles(image,detector,raw,found);deduplicate(found);restoration_uncertain_bubbles(raw,image.width,image.height,result.at("regions"),found);detail_passes=restoration_bubble_guards(image,detector,found,result.at("regions"),check_cancel);if(std::any_of(result.at("regions").begin(),result.at("regions").end(),[&](const json& r){return (r.value("panelCandidate",false)&&restoration_verified_text(r))||(sounds&&sound_effect::eligible(r)&&(r.value("panelEffectCandidate",false)||r.value("detectorConfidence",1.)<.48));}))detail_passes+=refine_panel_text(image,detector,found,raw.mask_side,check_cancel,sounds,&confirmedEffects);ocr_punctuation_duplicate::replay(found,result.at("regions"),image.width,image.height);restoration_verified_regions(found,result.at("regions"));const auto jointSources=found;detail_passes+=restoration_refine_masks(image,detector,found,result.at("regions"),check_cancel);joint=joint_restoration(image,jointSources,result.at("regions"),&found);std::unique_ptr<Engine> readingEngine;
    auto readRestorationImage=[&](const PageImage& readingImage,Box readingBox,int scale,bool inverse)->std::string{check_cancel();if(!readingEngine){const auto backend=config.value("ocr_backend",std::string("litert"));const auto exec=fallback?OrtExecution{"cpu",0}:ort_execution(config,"ocr");readingEngine=make_ocr_engine(validationModel,backend,config.value("threads",4),exec);}
     fs::create_directories(folder/"crops");const auto scratch=folder/"crops"/"restoration-reading.ppm";auto crop=name_crop(readingImage,readingBox,scale,12);if(inverse)for(auto& pixel:crop.rgb)pixel=255-pixel;crop_ppm(scratch,crop,{0,0,crop.width,crop.height});const auto reading=readingEngine->run(scratch,64);return reading.stopped?readingEngine->tokenizer.decode(reading.ids):std::string{};};
    auto readRestorationView=[&](const json& row,int scale,bool inverse){return readRestorationImage(image,row.at("bbox").get<Box>(),scale,inverse);};
@@ -449,7 +451,7 @@ struct NativePipeline{
   const auto started=Clock::now();const auto image=load_page(folder/"original.png");const auto model=root/config.at("layout_model").get<std::string>();
   const auto key=display_detection_cache::identity(folder/"original.png",model,config);std::vector<Region> regions;
   const bool cached=display_detection_cache::load(folder,key,regions);
-  if(!cached){OnnxLayout detector(model,config.value("threads",4),ort_execution(config,"layout"));auto input=layout_input(image,false,false,detector.input_side());const auto raw=detector.run(input);regions=decode_regions(raw,image.width,image.height);refine_small_bubbles(image,detector,raw,regions);display_detection_cache::save(folder,key,regions);}
+  if(!cached){std::unique_ptr<OnnxLayout> local;auto& detector=page_layout(local);auto input=layout_input(image,false,false,detector.input_side());const auto raw=detector.run(input);regions=decode_regions(raw,image.width,image.height);refine_small_bubbles(image,detector,raw,regions);display_detection_cache::save(folder,key,regions);}
   auto result=bubble_geometry(image,regions);result["detectionCached"]=cached;result["elapsedMs"]=ms(started);return result;
  }
  bool uses_plamo() const {
@@ -1275,9 +1277,28 @@ struct NativePipeline{
   for(size_t i=0;i<proposals.size();i++){const auto key=std::to_string(i);if(!roles.contains(key)||!roles.at(key).is_string())continue;const std::string role=roles.at(key);if(!outside_classification_supported(regions,proposals[i].members,proposals[i].region.at("text").get<std::string>(),role))continue;auto row=proposals[i].region;row["textVerification"]["role"]=role;const auto owner=proposals[i].members.front();replacements[owner]=std::move(row);for(const auto member:proposals[i].members)if(member!=owner)removed.insert(member);accepted++;}
   json output=json::array();for(size_t i=0;i<regions.size();i++)if(!removed.count(i))output.push_back(replacements.count(i)?std::move(replacements[i]):std::move(regions[i]));regions=std::move(output);return accepted;
  }
- json process(const fs::path& folder,const std::string& target,const std::function<void(std::string)>& progress,const json& dictionary=json::object(),bool contextFonts=false,bool contextReview=false){auto whole=Clock::now();json timings;progress("loading_models");auto im=load_page(folder/"original.png");int w=im.width,h=im.height;auto gray=grayscale(im);std::vector<Region> found;bool retried=false;int layout_side=0,mask_side=0;size_t refinement_passes=0;auto detection=Clock::now();
+ json process(const fs::path& folder,const std::string& target,const std::function<void(std::string)>& progress,
+              const json& dictionary=json::object(),bool contextFonts=false,bool contextReview=false,
+              json* displayGeometry=nullptr){
+ auto whole=Clock::now();json timings;progress("loading_models");auto im=load_page(folder/"original.png");int w=im.width,h=im.height;auto gray=grayscale(im);std::vector<Region> found;bool retried=false;int layout_side=0,mask_side=0;size_t refinement_passes=0;auto detection=Clock::now();
  {std::unique_ptr<OnnxLayout> temporary;auto& detector=page_layout(temporary);layout_side=detector.input_side();mask_side=layout_side/4;progress("detecting");auto input=layout_input(im,false,false,layout_side);auto raw=detector.run(input);bool retry=false;for(int q=0;q<300;++q){int cls=0;for(int c=1;c<4;++c)if(raw.logits[q*5+c]>raw.logits[q*5+cls])cls=c;float score=1.f/(1.f+std::exp(-std::clamp(raw.logits[q*5+cls],-30.f,30.f)));if(cls!=0||score<.12f||score>=.25f)continue;auto box=raw_box(raw.boxes.data()+q*4,w,h);if(box[2]-box[0]>=4&&box[3]-box[1]>=4&&dark_surround(gray,w,h,box))retry=true;}
- found=decode_regions(raw,w,h);refinement_passes=refine_small_bubbles(im,detector,raw,found);{const auto cacheStart=Clock::now();display_detection_cache::save(folder,display_detection_cache::identity(folder/"original.png",root/config.at("layout_model").get<std::string>(),config),found);timings["display_cache_ms"]=ms(cacheStart);}raw=LayoutRaw{};timings["detail_passes"]=refinement_passes;for(auto&r:found)if(r.cls==0)r.box=tighten_dark_text(gray,w,h,r.box);
+ found=decode_regions(raw,w,h);
+ refinement_passes=refine_small_bubbles(im,detector,raw,found);
+ const auto cacheStart=Clock::now();
+ display_detection_cache::save(folder,display_detection_cache::identity(folder/"original.png",root/config.at("layout_model").get<std::string>(),config),found);
+ timings["display_cache_ms"]=ms(cacheStart);
+ raw=LayoutRaw{};
+ // Use the same masks as /bubbles, before OCR adjusts the text bounds.
+ if(displayGeometry){
+  const auto start=Clock::now();
+  try{
+   *displayGeometry=bubble_geometry(im,found);
+   timings["display_geometry_ms"]=ms(start);
+  }catch(const std::exception& error){
+   std::cerr<<"Inline bubble geometry unavailable, use /bubbles: "<<error.what()<<std::endl;
+  }
+ }
+ timings["detail_passes"]=refinement_passes;for(auto&r:found)if(r.cls==0)r.box=tighten_dark_text(gray,w,h,r.box);
  if(retry){retried=true;progress("detecting_dark_text");auto inverse=layout_input(im,false,true,layout_side);auto inverted=detector.run(inverse);auto additional=decode_regions(inverted,w,h);inverted=LayoutRaw{};for(auto&r:additional){if(r.cls!=0||!dark_surround(gray,w,h,r.box))continue;auto colors=flat_colors(im,r.box);if(paper_background(gray,w,h,r.box)==0||(colors.valid&&(int(colors.background[0])+colors.background[1]+colors.background[2])/3.<80)){r.box=tighten_dark_text(gray,w,h,r.box);merge_text(found,std::move(r));}}}
  timings["panelDetailPasses"]=refine_panel_text(im,detector,found,mask_side,[&](){progress("detecting");},target=="Korean");
  }release_heap();size_t suppressed=sound_effect_parent::suppress(found,w,h);suppressed+=deduplicate(found);timings["detection_ms"]=ms(detection);std::vector<size_t> texts,bubbles;for(size_t i=0;i<found.size();++i){if(found[i].cls<2)texts.push_back(i);else if(found[i].cls==2)bubbles.push_back(i);}require(texts.size()<=150,"More than 150 text regions; split the page");std::stable_sort(texts.begin(),texts.end(),[&](size_t a,size_t b){if(found[a].panel_candidate!=found[b].panel_candidate)return !found[a].panel_candidate;int ya=std::nearbyint(found[a].box[1]/std::max(50.,h/20.)),yb=std::nearbyint(found[b].box[1]/std::max(50.,h/20.));return ya==yb?found[a].box[0]>found[b].box[0]:ya<yb;});json regions=json::array();std::vector<uint8_t> removal(size_t(w)*h),paint=im.rgb;fs::create_directories(folder/"crops");auto post=Clock::now();

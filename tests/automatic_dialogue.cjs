@@ -60,4 +60,18 @@ priorPage.pendingJob='unconfirmed';assert.deepEqual([...scope.previousDialogue(c
  assert.deepEqual([...requests[0].previousPage],['急いで','隣の村へ']);
  currentPage.result.models={translation:'plamo-3-translate'};
  await scope.repairDialogue(currentPage,true);assert.equal(requests.length,1);
+ delete currentPage.result.models;
+ let attempts=0,waits=0;
+ scope.sleep=async()=>{waits++;};
+ scope.rpc=async message=>{
+  assert.equal(message.type,'contextReview');
+  assert.equal(message.parallel,true);
+  if(++attempts===1)throw Error('서버 429: Gemma slots busy');
+  return [];
+ };
+ await scope.repairDialogue(currentPage,true,true);
+ assert.equal(attempts,2);assert.equal(waits,1);
+ attempts=0;
+ await scope.repairDialogue(currentPage,true,true,()=>waits<2);
+ assert.equal(attempts,1);assert.equal(waits,2);
 })().catch(error => {console.error(error); process.exitCode = 1;});

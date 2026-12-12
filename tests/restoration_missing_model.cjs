@@ -23,6 +23,13 @@ vm.runInContext(fs.readFileSync(require('node:path').join(__dirname,'../extensio
  context.fetch=async()=>{posts++;return {ok:true,json:async()=>({version:1,cached:true})}};
  const preview=await request({savedOnly:true});assert(preview.ok);assert.equal(preview.value.asset,'restored-sfx-v1.png');assert(!('cacheKey' in preview.value));assert.equal(posts,0);
  assert((await request({})).value.cached);assert.equal(reads,1);assert.equal(posts,1);
+ const routes=[];
+ context.fetch=async url=>{routes.push(new URL(url).search);return {ok:true,json:async()=>({version:1})}};
+ await request({parallel:true,onlySounds:true});
+ await request({parallel:true,sounds:false});
+ await request({type:'manualRestoration',parallel:true,mask:{}});
+ await request({type:'bubbles',parallel:true});
+ assert.deepEqual(routes,['?sounds=only&parallel=1','?parallel=1','?parallel=1','?parallel=1']);
  context.fetch=async()=>({ok:true,json:async()=>({soundModelMissing:true})});
  assert.equal((await request({onlySounds:true})).value.asset,'restored-sfx-v1.png');
  context.fetch=async()=>{throw Error('offline')};

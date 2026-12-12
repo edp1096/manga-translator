@@ -513,7 +513,10 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         const blob=await (await fetch(msg.data)).blob(), form=new FormData();
         const options=await settings(),target=options.target,context=await nameContext(sender.tab?.url||'',target),dictionary=MangaNames.dictionary(context.work,context.target);
         if(msg.type==='submit')await checkDialectSupport(dictionary);
-        if(msg.type==='submit'&&msg.parallel===true)form.append('parallel','true');
+        if(msg.type==='submit'&&msg.parallel===true){
+          form.append('parallel','true');
+          if(!options.lightweightDisplay)form.append('displayGeometry','true');
+        }
         form.append('contextFonts',String(target==='Korean'&&!options.lightweightDisplay));form.append('contextReview',String(target==='Korean'&&!options.lightweightDisplay));form.append('image',blob,'page.png');form.append('target',target);form.append('pageURL',(sender.tab?.url||'').slice(0,8192));form.append('title',(sender.tab?.title||'').slice(0,1024));if(typeof msg.sourceURL==='string'&&msg.sourceURL.length<=8192)form.append('sourceURL',msg.sourceURL);if(Number.isInteger(msg.page)&&msg.page>0)form.append('page',String(msg.page));
         if(msg.type==='createDraft')form.append('draft','true');
         if(dictionary?.entries.length||dictionary?.interjections?.length||dictionary?.dialects)form.append('dictionary',JSON.stringify(dictionary));
@@ -545,7 +548,13 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
           throw error;
         }
       }
-      case 'bubbles':try{return await(await MangaLibrary.request('/bubbles/'+msg.id)).json();}catch{return (await api(`/api/jobs/${msg.id}/bubbles`,{method:'POST'})).json();}
+      case 'bubbles':{
+        try{return await(await MangaLibrary.request('/bubbles/'+msg.id)).json();}
+        catch{
+          const query=msg.parallel?'?parallel=1':'';
+          return (await api(`/api/jobs/${msg.id}/bubbles${query}`,{method:'POST'})).json();
+        }
+      }
       case 'recognizeRegion':{
         if(!/^[0-9a-f-]+$/.test(msg.id))throw Error('잘못된 작업 ID입니다.');
         const saved=await MangaEditorSessions.load(msg.id,sender);
@@ -556,7 +565,10 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         await checkDialectSupport(payload.dictionary);
         return (await api(`/api/jobs/${msg.id}/recognize-region`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),timeout:240000})).json();
       }
-      case 'manualRestoration':return (await api(`/api/jobs/${msg.id}/restoration/manual`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(msg.mask),timeout:240000})).json();
+      case 'manualRestoration':{
+        const query=msg.parallel?'?parallel=1':'';
+        return (await api(`/api/jobs/${msg.id}/restoration/manual${query}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(msg.mask),timeout:240000})).json();
+      }
       case 'restoration':{
         const stored=async()=>{
           const file=msg.sounds?'restoration-sfx-v1.json':'restoration-v1.json';
@@ -571,7 +583,10 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
           if(mask||msg.savedOnly)return mask;
         }
         try{
-          const query=msg.sounds?(msg.onlySounds?'?sounds=only':'?sounds=1'):'';
+          const params=[];
+          if(msg.sounds)params.push(msg.onlySounds?'sounds=only':'sounds=1');
+          if(msg.parallel)params.push('parallel=1');
+          const query=params.length?'?'+params.join('&'):'';
           const mask=await(await api('/api/jobs/'+msg.id+'/restoration'+query,{method:'POST',timeout:240000})).json();
           if(mask.soundModelMissing&&msg.sounds)return await stored()||mask;
           return mask;
