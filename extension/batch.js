@@ -36,6 +36,7 @@ function render() {
   const unsettled = jobs.some(job => activeStates.includes(job.state) || ['queued', 'paused'].includes(job.state));
   const locked = busy || jobs.some(job => activeStates.includes(job.state));
   $('start').disabled = locked || unsettled;
+  if ($('spreads')) $('spreads').disabled = locked;
   $('pause').disabled = !executing || pauseRequested;
   $('worker').disabled = workerWindowId == null;
   $('resume').disabled = busy || !unsettled;
@@ -612,5 +613,12 @@ loadQueue().then(saved => {
 }).catch(error => {notice = error.message;}).finally(render);
 
 $('parallel').addEventListener('change', render);
+if ($('spreads')) $('spreads').onclick = () => {
+  try {
+    const urls = $('urls').value.trim() ? parseLinks($('urls').value) : (queue?.jobs || []).map(j=>j.url);
+    if (!urls.length) throw Error('검사할 회차 주소를 입력하세요.');
+    MangaSpreads.open(urls);
+  } catch (error) { notice = error.message; render(); }
+};
 void refreshPageCapacity();
 setInterval(refreshPageCapacity,10000);

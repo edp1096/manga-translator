@@ -349,6 +349,7 @@ func (m *Manager) editorData(id string) (map[string]any, error) {
 }
 
 func (m *Manager) libraryRoutes(mux *http.ServeMux) {
+	m.spreadRoutes(mux)
 	m.libraryGroupRoutes(mux)
 	mux.HandleFunc("GET /api/library/editor/{id}", func(w http.ResponseWriter, r *http.Request) {
 		data, err := m.editorData(r.PathValue("id"))

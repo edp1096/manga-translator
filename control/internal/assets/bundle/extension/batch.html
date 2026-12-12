@@ -10,6 +10,9 @@
 <script src="names.js" defer></script>
 <script src="work-font-settings.js" defer></script>
 <script src="zip.js" defer></script>
+<script src="readers.js" defer></script>
+<script src="server-addresses.js" defer></script>
+<script src="spreads.js" defer></script>
 <script src="batch.js" defer></script>
 </head>
 <body>
@@ -36,6 +39,10 @@
     <label class="check"><input id="batch-after-zip" type="checkbox"> 완료 후 회차별 ZIP 다운로드</label>
   </div>
   <p id="batch-mode-help" class="queue-help" hidden></p>
+  <div class="actions spread-tools">
+    <button id="batch-spreads" type="button">두 페이지 묶음 찾기</button>
+    <span class="queue-help">저장된 회차에서 후보를 미리 보고 ZIP에 적용합니다.</span>
+  </div>
   <details class="batch-options">
     <summary>일괄 표시 설정</summary>
     <div class="actions">
@@ -60,6 +67,20 @@
     <p>글꼴은 작품 단위로 저장되며 경량 처리에서는 기본 글꼴을 사용합니다. 모자이크 검사는 선택한 회차에만 실행합니다.</p>
   </details>
 </form>
+<dialog id="spread-dialog" aria-labelledby="spread-title">
+ <header>
+  <div class="queue-toolbar"><strong id="spread-title">두 페이지 묶음 미리보기</strong><button type="button" id="spread-close">닫기</button></div>
+  <p class="queue-help">가림을 적용하기 전 원본입니다. 그림이 이어지는 쌍만 선택하세요. 다음 ZIP 저장부터 반영됩니다.</p>
+  <div class="actions">
+   <label>읽기 방향 <select id="spread-direction"><option value="rtl">오른쪽 → 왼쪽</option><option value="ltr">왼쪽 → 오른쪽</option></select></label>
+   <button id="spread-scan" type="button">후보 검사</button>
+   <button id="spread-recommend" type="button" disabled>추천만 선택</button>
+  </div>
+  <p id="spread-status" role="status"></p>
+ </header>
+ <div id="spread-items"></div>
+ <footer class="queue-toolbar"><span id="spread-count"></span><button type="button" id="spread-save" disabled>선택한 묶음 저장</button></footer>
+</dialog>
 <section class="card" aria-label="작업 대기열">
   <div class="queue-toolbar">
     <div id="batch-status" role="status">대기열을 불러오는 중…</div>
