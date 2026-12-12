@@ -753,13 +753,25 @@ async function overlay(e){
 const chapterStages={
  upload:'원본 전송 대기',queued:'서버 대기열',submitting:'작업 접수',loading_models:'모델 준비',
  detecting:'영역 탐지',detecting_dark_text:'검은 배경 글자 탐지',ocr:'글자 인식',translating:'번역',
- translated:'번역 완료',bubbles:'말풍선 경계 분석',reviewing:'대사 검토',context:'문맥 재번역',restoring:'이미지 복원',saving:'저장 중'
+ translated:'번역 완료',bubbles:'말풍선 경계 분석',reviewing:'대사 검토',context:'문맥 재번역',kinship:'회차 호칭 검사',restoring:'이미지 복원',saving:'저장 중'
 };
 const unfinishedChapters=new Map();
 let activeChapter;
 let reconnecting,chapterScanTimer;
 const reconnectDeadlines=new Map();
+function validSuggestions(e,changes){
+ return changes?.filter(c=>!c.apply&&e.result?.regions?.some(r=>r.id===c.id&&r.text===c.text&&r.translation===c.before&&!r.manual&&!r.textEdited&&!r.manualRecognition));
+}
 function restoreChapterPages(settings){
+ if(!chapterBatch&&!running){
+  const identity=pageIdentity();
+  contextSuggestions=contextSuggestions.filter(p=>p.identity===identity&&entries.some(e=>e.key===p.key&&e.job===p.job));
+  for(const e of entries){
+   if(!e.cachedRestore?.suggestions||e.suggestions!==undefined)continue;
+   e.suggestions=validSuggestions(e,e.cachedRestore.suggestions);
+   for(const change of e.suggestions)contextSuggestions.push({change,job:e.job,key:e.key,page:e.index+1,identity});
+  }
+ }
  const handles=settings?.chapters||[];
  if(!chapterBatch&&!running&&!reconnecting&&handles.length){
   const pending=handles.filter(h=>!unfinishedChapters.has(h.mode));
@@ -1019,8 +1031,8 @@ async function reviewContext(keys,namesOnly=false,batch,parallel=1,attachment=nu
   if(!namesOnly&&(attachment||capacity?.serverQueue===1)&&selected.length){
    const originals=new Map(selected.map(e=>[e,e.result]));
    let reviewed=0;
-   const progress=()=>{
-    nameMessage=`문맥 재번역 중 · ${reviewed}/${selected.length}장 완료`;
+   const progress=(_entry,stage)=>{
+    nameMessage=`${stage==='회차 호칭 검사'?stage:'문맥 재번역 중'} · ${reviewed}/${selected.length}장 완료`;
     status(nameMessage);
    };
    function record(entry,data){

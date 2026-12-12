@@ -229,7 +229,7 @@ func (q *chapterQueue) load(id string) (*chapterRun, error) {
 			return nil, fmt.Errorf("페이지 작업 ID가 올바르지 않습니다")
 		}
 		switch p.Stage {
-		case "done":
+		case "done", "kinship":
 			// A crash may have interrupted cleanup after the final checkpoint.
 			os.Remove(r.file(p.Page, ".image"))
 		case "error":
@@ -375,6 +375,14 @@ func (q *chapterQueue) dispatch() {
 		if r.State != "running" || r.admitting {
 			continue
 		}
+		if r.active == 0 && q.active < q.limit && readyForKinship(r.Pages) {
+			r.active++
+			q.active++
+			q.workers.Add(1)
+			task := &chapterTask{q: q, run: r}
+			go task.finishKinship(r.snapshot().Pages)
+			continue
+		}
 		for i := range r.Pages {
 			if q.active >= q.limit {
 				return
@@ -486,6 +494,9 @@ func (t *chapterTask) execute() {
 	switch {
 	case err == nil:
 		p.Stage = "done"
+		if result.kinship {
+			p.Stage = "kinship"
+		}
 		p.Applied = result.Applied
 		p.Pending = len(result.Suggestions)
 		p.Conflicts = result.Conflicts
@@ -495,7 +506,7 @@ func (t *chapterTask) execute() {
 		p.Stage = "error"
 		p.Error = err.Error()
 	}
-	if q.checkpoint(r) == nil && p.Stage == "done" {
+	if q.checkpoint(r) == nil && (p.Stage == "done" || p.Stage == "kinship") {
 		os.Remove(r.file(p.Page, ".image"))
 	}
 	q.dispatch()

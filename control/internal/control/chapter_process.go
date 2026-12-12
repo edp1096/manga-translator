@@ -18,6 +18,7 @@ type chapterChange struct {
 }
 
 type chapterReview struct {
+	kinship     bool
 	Job         string          `json:"job"`
 	Changes     []chapterChange `json:"changes,omitempty"`
 	Suggestions []chapterChange `json:"suggestions,omitempty"`
@@ -27,7 +28,27 @@ type chapterReview struct {
 }
 
 func (r *chapterRun) readReview(page int, job string) (chapterReview, error) {
-	return readChapterReview(r.file(page, ".review"), job)
+	review, err := readChapterReview(r.file(page, ".review"), job)
+	if err != nil {
+		return review, err
+	}
+	extra, err := readChapterReview(r.file(page, ".kinship"), job)
+	if errors.Is(err, os.ErrNotExist) {
+		return review, nil
+	}
+	if err == nil && extra.Committed {
+		review.Applied += extra.Applied
+		review.Conflicts += extra.Conflicts
+		review.Suggestions = slices.DeleteFunc(review.Suggestions, func(c chapterChange) bool {
+			return slices.ContainsFunc(extra.Changes, func(x chapterChange) bool { return c.ID == x.ID })
+		})
+		for _, c := range extra.Suggestions {
+			if !slices.ContainsFunc(review.Suggestions, func(x chapterChange) bool { return c.ID == x.ID }) {
+				review.Suggestions = append(review.Suggestions, c)
+			}
+		}
+	}
+	return review, err
 }
 
 func readChapterReview(filename, job string) (chapterReview, error) {
@@ -96,7 +117,14 @@ func (t *chapterTask) process() (chapterReview, error) {
 				result = updated["result"].(json.RawMessage)
 			}
 		}
-		return t.review(result, false)
+		review, err = t.review(result, false)
+		if err == nil {
+			review.kinship = hasSiblingDialogue(result)
+			if !review.kinship {
+				err = t.storeSuggestions(review.Suggestions)
+			}
+		}
+		return review, err
 	}
 	return review, nil
 }
@@ -332,6 +360,11 @@ func (t *chapterTask) review(result json.RawMessage, automatic bool) (chapterRev
 	if err = t.progress("saving", true); err != nil {
 		return review, err
 	}
+	return t.commitReview(filename, review, recovered)
+}
+
+func (t *chapterTask) commitReview(filename string, review chapterReview, recovered bool) (chapterReview, error) {
+	var err error
 	var reply struct {
 		Result             json.RawMessage
 		Applied, Conflicts int
@@ -374,4 +407,46 @@ func (t *chapterTask) restore(result, bubbles json.RawMessage) error {
 		return fmt.Errorf("이미지 복원 결과가 올바르지 않습니다")
 	}
 	return nil
+}
+
+// Batch runs are removed after delivery. Keep pending corrections with their
+// job so a later library restore does not depend on the browser cache.
+const suggestionFile = "context-suggestions.json"
+
+func (t *chapterTask) storeSuggestions(changes []chapterChange) error {
+	dir, err := jobPath(t.q.manager.root, t.job)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, suggestionFile)
+	if len(changes) == 0 && absent(path) {
+		return nil
+	}
+	release, err := t.acquireJob(true)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if len(changes) > 0 {
+		return writeJSON(path, changes)
+	}
+	err = os.Remove(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func matchingSuggestions(data, result json.RawMessage) []chapterChange {
+	var changes []chapterChange
+	var page chapterResult
+	if json.Unmarshal(data, &changes) != nil || len(changes) > 150 || json.Unmarshal(result, &page) != nil {
+		return nil
+	}
+	return slices.DeleteFunc(changes, func(c chapterChange) bool {
+		return c.Apply || !slices.ContainsFunc(page.Regions, func(r chapterRegion) bool {
+			var id int
+			return !r.Manual && !r.TextEdited && !hasEdit(r.ManualRecognition) && json.Unmarshal(r.ID, &id) == nil && id == c.ID && r.Text == c.Text && r.Translation == c.Before
+		})
+	})
 }

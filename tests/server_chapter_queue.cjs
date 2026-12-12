@@ -23,7 +23,7 @@ async function installServer({count, reconnect}) {
   window.log = {starts: [], attachments: [], uploads: [], previews: [], results: [], assets: [], saved: {}, events: [], unexpected: []};
   const chapters = [];
   const incomplete = reconnect === 'missing' || reconnect === 'reordered';
-  if (reconnect) {
+  if (reconnect && reconnect !== 'suggestions') {
     run = {id: crypto.randomUUID(), mode: 'translate', state: 'running', parallel: 2,
       pages: jobs.map((job, i) => ({job, page: i + 1, stage: 'queued'}))};
     chapters.push({id: run.id, mode: run.mode, pages: run.pages.map(p => p.page)});
@@ -79,7 +79,13 @@ async function installServer({count, reconnect}) {
     switch (m.type) {
       case 'settings': return ok({selector: 'main img', target: 'Korean', outsideTextMode: 'restore',
         serverQueue: 1, chapters: m.chapters ? chapters : []});
-      case 'restore': return ok(incomplete ? images.map((sourceURL, i) => ({
+      case 'restore':
+        if (reconnect === 'suggestions') return ok(images.map((sourceURL, i) => ({
+          sourceURL, key: jobs[i], id: jobs[i],
+          suggestions: [{id: 1, text: '兄が', before: '형이', translation: '오빠가', apply: false}],
+          result: {...size, target: 'Korean', regions: [{id: 1, text: '兄が', translation: i ? '수정' : '형이'}]}
+        })));
+        return ok(incomplete ? images.map((sourceURL, i) => ({
         sourceURL, key: jobs[i], id: jobs[i], result: {...size, target: 'Korean', regions: []}
       })) : []);
       case 'parallelCapacity': return ok({limit: 10, available: 10, serverQueue: 1});
@@ -378,6 +384,9 @@ async function reconnect(browser) {
   const browser = await chromium.launch({channel: process.env.MANGA_BROWSER_CHANNEL || 'chromium', headless: true});
   try {
     for (const batch of [false, true]) await translateAndReview(browser, batch);
+    const restored = await setup(browser, false, 2, 'suggestions');
+    assert.deepEqual((await restored.command('contextSuggestions')).map(s => s.page), [1]);
+    await restored.page.close();
     await resume(browser);
     await changeSelection(browser);
     await reconnect(browser);

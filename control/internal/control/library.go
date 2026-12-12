@@ -202,12 +202,13 @@ func (m *Manager) Library(query string) (LibraryList, error) {
 }
 
 type SavedJob struct {
-	ID        string          `json:"id"`
-	Key       string          `json:"key"`
-	SourceURL string          `json:"sourceURL"`
-	Result    json.RawMessage `json:"result,omitempty"`
-	Bubbles   json.RawMessage `json:"bubbles,omitempty"`
-	Updated   int64           `json:"updated"`
+	Suggestions []chapterChange `json:"suggestions,omitempty"`
+	ID          string          `json:"id"`
+	Key         string          `json:"key"`
+	SourceURL   string          `json:"sourceURL"`
+	Result      json.RawMessage `json:"result,omitempty"`
+	Bubbles     json.RawMessage `json:"bubbles,omitempty"`
+	Updated     int64           `json:"updated"`
 }
 
 func readLibraryJSON(root, id, name string) (json.RawMessage, error) {
@@ -286,6 +287,11 @@ func (m *Manager) savedJobs(jobs []JobInfo, page, target string) ([]SavedJob, er
 						s.Updated = info.ModTime().UnixMilli()
 					}
 				}
+			}
+		}
+		if !absent(filepath.Join(p, suggestionFile)) {
+			if data, err := readLibraryJSON(m.root, j.ID, suggestionFile); err == nil {
+				s.Suggestions = matchingSuggestions(data, s.Result)
 			}
 		}
 		out = append(out, s)
