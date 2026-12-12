@@ -29,6 +29,8 @@ static bool token_equal(const std::string&a,const std::string&b){size_t diff=a.s
 #include "hayai_tensorrt_builder.hpp"
 #endif
 #ifdef __linux__
+#include <cstdio>
+#include <fcntl.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -111,7 +113,31 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
    std::lock_guard<std::mutex> files_lock(job_json_mutex());fs::remove_all(entry.path(),ec);
   }
  };cleanup();
- for(auto&entry:fs::directory_iterator(jobs)){if(!entry.is_directory()||!valid_id(entry.path().filename().string())||!fs::exists(entry.path()/"status.json"))continue;auto s=read_json(entry.path()/"status.json");if(s.value("status","")!="done"&&s.value("status","")!="error")atomic_json(entry.path()/"status.json",{{"status","error"},{"error","Server restarted. Retry this page."}});}
+ for(const auto& entry:fs::directory_iterator(jobs)){
+  const auto& folder=entry.path();
+  const auto id=folder.filename().string();
+  if(!valid_id(id)||entry.is_symlink()||!entry.is_directory())continue;
+  const auto status=folder/"status.json";
+  if(!fs::is_regular_file(fs::symlink_status(status)))continue;
+  const auto phase=read_json(status).value("status","");
+  if(phase=="done"||phase=="error")continue;
+  JobLease lease(jobs,id,true);
+  if(!lease||fs::is_symlink(folder/"status.json.tmp"))continue;
+  // A worker commits result.json atomically before the parent marks it done.
+  // Preserve a finished queued page if a restart fell between these writes.
+  const auto request=folder/"request.json",result=folder/"result.json";
+  if(fs::is_regular_file(fs::symlink_status(request))&&fs::is_regular_file(fs::symlink_status(result))){
+   const auto metadata=json::parse(std::ifstream(request),nullptr,false);
+   if(metadata.contains("reservedID")&&metadata.at("reservedID")==id){
+    const auto saved=json::parse(std::ifstream(result),nullptr,false);
+    if(saved.contains("regions")&&saved.at("regions").is_array()&&saved.contains("target")&&
+       metadata.contains("target")&&saved.at("target")==metadata.at("target")){
+     atomic_json(status,{{"status","done"}});continue;
+    }
+   }
+  }
+  atomic_json(status,{{"status","error"},{"error","Server restarted. Retry this page."}});
+ }
  NativePipeline pipeline(root,config);std::atomic<size_t> manual_active{0};httplib::Server server;
  server.set_socket_options([](auto sock){int enabled=1;
 #ifdef _WIN32
@@ -131,6 +157,11 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
  server.set_exception_handler([&](const httplib::Request&,httplib::Response&res,std::exception_ptr ep){try{std::rethrow_exception(ep);}catch(const std::exception&e){reply(res,{{"error",std::string(e.what()).substr(0,1000)}},500);}catch(...){reply(res,{{"error","Internal error"}},500);}});
  server.Get("/health",[&](const httplib::Request&,httplib::Response&res){std::lock_guard<std::mutex> lock(mutex);reply(res,{{"ok",true},{"version","0.7.11-native"},{"native",true},{"pageOcrEngine",config.value("page_ocr_engine",std::string("default"))},{"jobLocksVersion",1},{"jobStore",jobs.u8string()},{"restorationBackend",config.value("inpaint_backend",std::string("onnx"))},{"restorationReady",bool(pipeline.resident_restorer)},{"active",active.size()+manual_active.load()},{"maxRssMiB",peak_rss_mib()},{"models",{{"layout",config.at("layout_model")},{"ocr",config.at("ocr_dir")},{"ocrBackend",config.value("ocr_backend",std::string("litert"))},{"translation",config.at("llm_model")}}}});});
  const int slots=std::clamp(config.value("parallel_pages",0),0,10);
+#if defined(__linux__) && defined(__aarch64__)
+ const bool server_queue=slots>1;
+#else
+ const bool server_queue=false;
+#endif
  std::set<std::string> reviews;
  // Display requests can overlap language reviews. Leave threads for status,
  // cancellation, and other short requests when both groups are busy.
@@ -161,32 +192,56 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
  server.Get("/api/parallel-pages",[&](const httplib::Request&,httplib::Response& res){
   const int free=capacity();
   std::lock_guard<std::mutex> lock(mutex);
-  reply(res,{{"available",available_pages(free)},{"limit",slots}});
+  json state={{"available",available_pages(free)},{"limit",slots}};
+  if(server_queue)state["serverQueue"]=1;
+  reply(res,state);
  });
  server.Post("/api/jobs",[&](const httplib::Request&req,httplib::Response&res){
   if(stopping){reply(res,{{"error","Server stopping"}},503);return;}
   if(!req.has_file("image")){reply(res,{{"error","Missing image"}},400);return;}
   const bool draft=req.has_file("draft")&&req.get_file_value("draft").content=="true";
+  const bool parallel=!draft&&req.has_file("parallel")&&req.get_file_value("parallel").content=="true";
+  const bool reserved=req.has_file("reservedID");
+  std::string id;
+  if(reserved){
+   // cpp-httplib fills remote_addr from getpeername, independently of headers.
+   if(req.remote_addr.rfind("127.",0)!=0&&req.remote_addr!="::1"){
+    reply(res,{{"error","Reserved job IDs require a loopback connection"}},403);return;
+   }
+   id=req.get_file_value("reservedID").content;
+   if(!server_queue||!parallel||req.files.count("parallel")!=1||req.files.count("reservedID")!=1||id.size()!=36||!valid_id(id)){
+    reply(res,{{"error","Invalid reserved parallel job"}},400);return;
+   }
+  }
   const std::string target=req.has_file("target")?req.get_file_value("target").content:(req.has_param("target")?req.get_param_value("target"):"Korean");
   if(target!="Korean"&&target!="English"&&target!="Japanese"&&target!="Chinese"){reply(res,{{"error","Unsupported target language"}},400);return;}
   json dictionary=json::object();try{if(req.has_file("dictionary"))dictionary=checked_dictionary(json::parse(req.get_file_value("dictionary").content),target);}catch(const std::exception& error){reply(res,{{"error",error.what()}},400);return;}
   std::lock_guard<std::mutex> upload_lock(upload_mutex);
-  const bool parallel=!draft&&req.has_file("parallel")&&req.get_file_value("parallel").content=="true";
+  // A retry after a lost response must find its job even if all slots are full.
+  if(reserved&&fs::exists(fs::symlink_status(jobs/id))){
+   reply(res,{{"error","Job already exists"}},409);return;
+  }
   if(parallel){
    const int free=capacity();
    std::lock_guard<std::mutex> lock(mutex);
+   if(reserved&&active.count(id)){reply(res,{{"error","Job already exists"}},409);return;}
    if(available_pages(free)==0){reply(res,{{"error","Parallel slots busy"}},429);return;}
   }
   if(!draft&&!parallel){std::lock_guard<std::mutex> lock(mutex);if(active.size()>=8||(slots>1&&active.size()+reviews.size()>=size_t(slots))){reply(res,{{"error","Queue full; retry shortly"}},429);return;}}
   if(available_kib()<(draft?512:3*1024)*1024){reply(res,{{"error","Insufficient available memory; retry when other workloads finish"}},503);return;}
   const auto& raw=req.get_file_value("image").content;if(raw.size()>24*1024*1024){reply(res,{{"error","Image exceeds 24 MiB"}},413);return;}
   PageImage im;try{im=decode_upload(raw);}catch(const std::exception&e){reply(res,{{"error",e.what()}},400);return;}
-  const auto id=job_id();auto job_lease=std::make_shared<JobLease>(jobs,id);require(bool(*job_lease),"Job is in use");
-  const auto folder=jobs/id;require(fs::create_directory(folder),"Cannot create job directory");
+  if(!reserved)id=job_id();
+  auto job_lease=std::make_shared<JobLease>(jobs,id);require(bool(*job_lease),"Job is in use");
+  // The controller knows the ID before submission. Publish only complete
+  // uploads, and never run error cleanup against a caller-supplied path.
+  const auto folder=reserved?jobs/(".upload-"+random_hex(16)):jobs/id;
+  require(fs::create_directory(folder),"Cannot create job directory");
   try{
    write_png(folder/"original.png",im.width,im.height,3,im.rgb.data());
    json metadata={{"target",target},{"backend","native-local"},{"dictionary",dictionary},{"contextFonts",target=="Korean"&&req.has_file("contextFonts")&&req.get_file_value("contextFonts").content=="true"}};
    if(draft)metadata["draft"]=true;
+   if(reserved)metadata["reservedID"]=id;
    if(parallel&&req.has_file("displayGeometry")&&req.get_file_value("displayGeometry").content=="true")metadata["displayGeometry"]=true;
    if(target=="Korean"&&req.has_file("contextReview")&&req.get_file_value("contextReview").content=="true")metadata["contextReview"]=true;
    for(const auto* key:{"title","pageURL","sourceURL","page"})if(req.has_file(key)){
@@ -204,7 +259,26 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
    }
    atomic_json(folder/"status.json",{{"status","queued"}});
   }catch(...){std::error_code ignored;fs::remove_all(folder,ignored);throw;}
-  {std::lock_guard<std::mutex> lock(mutex);active.insert(id);job_leases[id]=job_lease;if(parallel)parallel_queue.push_back(id);else queue.emplace_back(id,target);}
+  {
+   std::lock_guard<std::mutex> lock(mutex);
+#if defined(__linux__) && defined(__aarch64__)
+   if(reserved){
+    // A file, directory or dangling symlink could appear after the early check.
+    // Ordinary rename would replace an existing empty directory.
+    const bool shutdown=stopping||stop_requested;
+    if(shutdown||::renameat2(AT_FDCWD,folder.c_str(),AT_FDCWD,(jobs/id).c_str(),RENAME_NOREPLACE)!=0){
+     const int error=errno;
+     std::error_code ignored;fs::remove_all(folder,ignored);
+     if(shutdown){reply(res,{{"error","Server stopping"}},503);return;}
+     if(error==EEXIST||error==ENOTEMPTY){reply(res,{{"error","Job already exists"}},409);return;}
+     throw std::system_error(error,std::generic_category(),"Cannot publish job");
+    }
+    terminal_errors.erase(id);
+   }
+#endif
+   active.insert(id);job_leases[id]=job_lease;
+   if(parallel)parallel_queue.push_back(id);else queue.emplace_back(id,target);
+  }
   cv.notify_all();reply(res,{{"id",id}});
  });
  server.Get(R"(/api/jobs/([0-9a-f-]+))",[&](const httplib::Request&req,httplib::Response&res){std::string id=req.matches[1];if(!valid_id(id)||!fs::is_directory(jobs/id)){reply(res,{{"error","Not found"}},404);return;}JobLease job_lease(jobs,id);if(!job_lease){reply(res,{{"error","Job is being deleted; retry later"}},409);return;}if(!valid_id(id)){reply(res,{{"error","Not found"}},404);return;}{std::lock_guard<std::mutex> lock(mutex);const auto failure=terminal_errors.find(id);if(failure!=terminal_errors.end()){reply(res,{{"status","error"},{"error",failure->second}});return;}}auto s=read_job_snapshot(jobs/id);if(s.is_null()){reply(res,{{"error","Not found"}},404);return;}reply(res,s);});
@@ -460,7 +534,18 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
 #ifdef _WIN32
  SetConsoleCtrlHandler(console_stop,TRUE);
 #endif
- std::thread worker([&](){for(;;){std::pair<std::string,std::string> next;{std::unique_lock<std::mutex> lock(mutex);cv.wait(lock,[&]{return stopping||!queue.empty();});if(stopping&&queue.empty())break;next=queue.front();queue.pop_front();}auto folder=jobs/next.first;try{require(!stopping,"Server stopping; retry this page");require(available_kib()>=3*1024*1024,"Insufficient available memory; retry later");auto progress=[&](std::string phase){require(!stopping,"Server stopping; retry this page");atomic_json(folder/"status.json",{{"status",phase}});std::cerr<<next.first<<' '<<phase<<std::endl;};json result;{std::lock_guard<std::mutex> inference_lock(inference_mutex);const auto dictionary=checked_dictionary(read_json(folder/"request.json").value("dictionary",json::object()),next.second);result=pipeline.process(folder,next.second,progress,dictionary,read_json(folder/"request.json").value("contextFonts",false),read_json(folder/"request.json").value("contextReview",false));if(dictionary.contains("entries")&&result.value("nameWarnings",json::array()).empty())result["nameDictionary"]={{"id",dictionary.value("id",std::string{})},{"revision",dictionary.value("revision",std::string{})}};}result["maxRssMiB"]=peak_rss_mib();atomic_json(folder/"result.json",result);atomic_json(folder/"status.json",{{"status","done"}});std::cerr<<next.first<<" done "<<result["timings"]<<std::endl;}catch(const std::exception&e){const auto message=std::string(e.what()).substr(0,1500);{std::lock_guard<std::mutex> lock(mutex);if(terminal_errors.size()>=200)terminal_errors.erase(terminal_errors.begin());terminal_errors[next.first]=message;}try{atomic_json(folder/"status.json",{{"status","error"},{"error",message}});}catch(const std::exception& save_error){std::cerr<<next.first<<" status save failed "<<save_error.what()<<std::endl;}std::cerr<<next.first<<" error "<<message<<std::endl;}release_heap();{std::lock_guard<std::mutex> lock(mutex);active.erase(next.first);job_leases.erase(next.first);}cleanup();}});
+ auto job_failed=[&](const std::string& id,const std::exception& error){
+  const auto message=std::string(error.what()).substr(0,1500);
+  {
+   std::lock_guard<std::mutex> lock(mutex);
+   if(terminal_errors.size()>=200)terminal_errors.erase(terminal_errors.begin());
+   terminal_errors[id]=message;
+  }
+  try{atomic_json(jobs/id/"status.json",{{"status","error"},{"error",message}});}
+  catch(const std::exception& save_error){std::cerr<<id<<" status save failed "<<save_error.what()<<std::endl;}
+  std::cerr<<id<<" error "<<message<<std::endl;
+ };
+ std::thread worker([&](){for(;;){std::pair<std::string,std::string> next;{std::unique_lock<std::mutex> lock(mutex);cv.wait(lock,[&]{return stopping||!queue.empty();});if(stopping&&queue.empty())break;next=queue.front();queue.pop_front();}auto folder=jobs/next.first;try{require(!stopping,"Server stopping; retry this page");require(available_kib()>=3*1024*1024,"Insufficient available memory; retry later");auto progress=[&](std::string phase){require(!stopping,"Server stopping; retry this page");atomic_json(folder/"status.json",{{"status",phase}});std::cerr<<next.first<<' '<<phase<<std::endl;};json result;{std::lock_guard<std::mutex> inference_lock(inference_mutex);const auto dictionary=checked_dictionary(read_json(folder/"request.json").value("dictionary",json::object()),next.second);result=pipeline.process(folder,next.second,progress,dictionary,read_json(folder/"request.json").value("contextFonts",false),read_json(folder/"request.json").value("contextReview",false));if(dictionary.contains("entries")&&result.value("nameWarnings",json::array()).empty())result["nameDictionary"]={{"id",dictionary.value("id",std::string{})},{"revision",dictionary.value("revision",std::string{})}};}result["maxRssMiB"]=peak_rss_mib();atomic_json(folder/"result.json",result);atomic_json(folder/"status.json",{{"status","done"}});std::cerr<<next.first<<" done "<<result["timings"]<<std::endl;}catch(const std::exception&e){job_failed(next.first,e);}release_heap();{std::lock_guard<std::mutex> lock(mutex);active.erase(next.first);job_leases.erase(next.first);}cleanup();}});
  std::vector<std::thread> page_workers;
 #ifdef __linux__
  for(int i=0;i<slots;++i)page_workers.emplace_back([&](){
@@ -477,7 +562,7 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
     do{waited=waitpid(pid,&status,0);}while(waited<0&&errno==EINTR);
     require(waited==pid&&WIFEXITED(status)&&WEXITSTATUS(status)==0,"Page worker failed; see vision log");
     atomic_json(folder/"status.json",{{"status","done"}});
-   }catch(const std::exception& e){atomic_json(folder/"status.json",{{"status","error"},{"error",e.what()}});}
+   }catch(const std::exception& e){job_failed(id,e);}
    std::lock_guard<std::mutex> lock(mutex);active.erase(id);job_leases.erase(id);
   }
  });

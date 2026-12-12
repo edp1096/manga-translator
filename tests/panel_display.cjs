@@ -43,7 +43,10 @@ const extension=path.resolve(__dirname,'../extension');
     }
     else if(message.type==='connect')value=await call({action:'scan'});
     else if(message.type==='control')value=await call(message);
-    else if(message.type==='edit'){fixture.edited=structuredClone(message);value=true;}
+    else if(message.type==='edit'){
+     fixture.edited=await new Promise(resolve=>fixture.listeners[0]({...message,type:'getEditState'},null,resolve));
+     value=true;
+    }
     else if(message.type==='submit'){fixture.submits++;value={id:'new-job'};}
     else if(message.type==='status')value={status:'done',result:structuredClone(result)};
     else throw Error(message.type);
@@ -51,14 +54,16 @@ const extension=path.resolve(__dirname,'../extension');
    }}};
    window.MangaPagePanel={root:document,tabId:1,isOpen:()=>true};
   });
-  async function load(){
+  async function load(options={}){
    await page.goto('https://display.test/chapter');
+   await page.evaluate(options=>Object.assign(fixture,options),options);
    await page.evaluate(html=>{
     const parsed=new DOMParser().parseFromString(html,'text/html');document.body.prepend(parsed.querySelector('main'));
     for(let index=1;index<=3;index++){const image=document.createElement('img');image.src=fixture.original+'#'+index;image.alt='Page '+index;image.width=400;image.height=600;document.getElementById('manga').append(image);}
    },fs.readFileSync(path.join(extension,'panel.html'),'utf8'));
-   for(const file of ['render.js','content.js','panel.js'])await page.addScriptTag({path:path.join(extension,file)});
-   await page.waitForFunction(async()=>{const state=await call({action:'status'});return state.items.filter(item=>item.done).every(item=>item.state.includes('복원'))&&!state.displayBusy;});
+   for(const file of ['render.js','content.js','zip.js','panel.js'])await page.addScriptTag({path:path.join(extension,file)});
+   await page.locator('#display-tools summary').click();
+   await page.waitForFunction(async()=>{const state=await call({action:'status'});return state.items.length===3&&state.items.filter(item=>item.done).every(item=>item.state.includes('이전 결과 복원'))&&!state.displayBusy;});
   }
   const settled=async()=>{
    const mode=await page.locator('#display-mode').inputValue(),outside=await page.locator('#outside-text-mode').inputValue();let stable=0;
@@ -96,11 +101,15 @@ const extension=path.resolve(__dirname,'../extension');
   await page.evaluate(async()=>{const state=await call({action:'status'});await call({action:'run',keys:[state.items[2].key]});});
   await page.waitForFunction(()=>fixture.submits===1);await settled();
   await page.waitForFunction(()=>document.querySelectorAll('[data-tip]').length===6);assert.equal(await page.evaluate(()=>fixture.requests),1);
-  await page.evaluate(()=>{localStorage.removeItem('fixture');});await load();
-  await page.evaluate(()=>fixture.hold=true);await page.locator('#display-mode').selectOption('white');
+  // Precise display now requests geometry even on initial load. Start in
+  // lightweight mode to control the exact moment those requests begin.
+  await page.evaluate(()=>{localStorage.removeItem('fixture');});await load({light:true,hold:true,mode:'white'});
+  await page.locator('#lightweight-display').uncheck();
   await page.waitForFunction(()=>fixture.requests===1);await page.locator('#display-mode').selectOption('auto');
   await page.evaluate(()=>fixture.hold=false);await settled();assert.equal(await canvas(),before);
-  await page.evaluate(()=>fixture.fail=true);await page.locator('#display-mode').selectOption('white');
+  assert.equal(await page.evaluate(()=>fixture.requests),2,'Switching modes repeated boundary analysis');
+  await page.evaluate(()=>{localStorage.removeItem('fixture');});await load({light:true,fail:true,mode:'white'});
+  await page.locator('#lightweight-display').uncheck();
   await page.waitForFunction(async()=>(await call({action:'status'})).displayPaused);
   assert.equal(await canvas(),before);assert.equal(await page.evaluate(async()=>(await call({action:'status'})).items.filter(item=>item.error).length),0);
   await page.waitForFunction(()=>!document.getElementById('display-retry').hidden&&!document.getElementById('display-retry').disabled);
@@ -127,8 +136,8 @@ const extension=path.resolve(__dirname,'../extension');
   assert.equal(await canvas(),before);
   const deferred=await page.evaluate(()=>call({action:'exportEnd'}));assert.equal(deferred.outsideTextMode,'white');assert.equal(deferred.displayMode,'white');
   await page.waitForFunction(()=>document.querySelectorAll('[data-tip]').length===2);assert.equal(await canvas(),both);
-  await page.evaluate(()=>{localStorage.removeItem('fixture');});await load();
-  await page.evaluate(()=>fixture.hold=true);await page.selectOption('#outside-text-mode','white');
+  await page.evaluate(()=>{localStorage.removeItem('fixture');});await load({light:true,hold:true,outside:'white'});
+  await page.locator('#lightweight-display').uncheck();
   await page.waitForFunction(()=>fixture.requests===1);await page.selectOption('#outside-text-mode','tooltip');
   await page.evaluate(()=>fixture.hold=false);await settled();assert.equal(await canvas(),before);
   await page.selectOption('#outside-text-mode','white');await settled();
@@ -154,7 +163,7 @@ const extension=path.resolve(__dirname,'../extension');
   assert.equal(await canvas(),restored);
   // Lightweight mode must skip server work, remember both preferences, and
   // restore the precise display without resubmitting OCR/translation jobs.
-  await page.evaluate(()=>{localStorage.removeItem('fixture');});await load();
+  await page.evaluate(()=>{localStorage.removeItem('fixture');});await load({light:true});
   await page.locator('#lightweight-display').check();await settled();
   await page.evaluate(async()=>{await call({action:'displayMode',mode:'white'});await call({action:'outsideTextMode',mode:'restore'});});await page.waitForFunction(()=>document.querySelector('#display-mode').value==='white'&&document.querySelector('#outside-text-mode').value==='restore');await settled();
   assert.equal(await page.evaluate(()=>fixture.requests),0);assert.equal(await page.evaluate(()=>fixture.restores),0);

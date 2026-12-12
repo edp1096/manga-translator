@@ -98,6 +98,7 @@ type managedProcess struct {
 	resource processResource
 }
 type Manager struct {
+	chapters      *chapterQueue
 	coverOnce     sync.Once
 	covers        *coverWorkspace
 	coverGPU      bool
@@ -896,7 +897,11 @@ func (m *Manager) start(ctx context.Context) error {
 		timeout = 180 * time.Second
 	}
 	m.mu.Unlock()
-	return m.waitHealthy(ctx, "vision", VisionPort, timeout)
+	if err := m.waitHealthy(ctx, "vision", VisionPort, timeout); err != nil {
+		return err
+	}
+	m.chapterQueue().recoverRuns()
+	return nil
 }
 func (m *Manager) launch(name, binary string, args []string) error {
 	for _, dir := range []string{"data/cache/llama", "data/cache/litert", "data/cache/cuda", "data/cache/shaders", "data/tmp"} {
@@ -1005,7 +1010,11 @@ func (m *Manager) Stop() error {
 	generation := m.generation
 	m.phase = "stopping"
 	m.busy = true
+	chapters := m.chapters
 	m.mu.Unlock()
+	if chapters != nil {
+		chapters.pauseAll()
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -1231,7 +1240,11 @@ func (m *Manager) Close() {
 	m.shutdown()
 	m.mu.Lock()
 	m.generation++
+	chapters := m.chapters
 	m.mu.Unlock()
+	if chapters != nil {
+		chapters.close()
+	}
 	m.mu.Lock()
 	cancel := m.cancel
 	m.mu.Unlock()

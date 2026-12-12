@@ -19,6 +19,7 @@ import (
 func (m *Manager) Handler() http.Handler {
 	mux := http.NewServeMux()
 	m.libraryRoutes(mux)
+	m.chapterRoutes(mux)
 	m.usageRoutes(mux)
 	m.dialogueStyleRoutes(mux)
 	m.deviceRoutes(mux)
@@ -338,7 +339,7 @@ func (m *Manager) Handler() http.Handler {
 		if !m.controlAccess(w, r) {
 			return
 		}
-		if r.URL.Path != "/api/extension/pair" && r.URL.Path != "/api/library/work-titles" && r.URL.Path != "/api/covers/import" && !strings.HasPrefix(r.URL.Path, "/api/library/presentation/") && r.Method != "GET" && r.Method != "HEAD" {
+		if r.URL.Path != "/api/extension/pair" && r.URL.Path != "/api/library/work-titles" && r.URL.Path != "/api/covers/import" && !strings.HasPrefix(r.URL.Path, "/api/library/presentation/") && !strings.HasPrefix(r.URL.Path, chapterRoutePrefix) && r.Method != "GET" && r.Method != "HEAD" {
 			if r.Header.Get("Origin") != "http://"+r.Host || r.Header.Get("X-Manga-Control") != "1" {
 				respond(w, map[string]string{"error": "관리 화면에서 요청하세요"}, 403)
 				return

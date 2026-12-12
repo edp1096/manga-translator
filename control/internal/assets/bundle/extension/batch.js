@@ -219,12 +219,19 @@ async function openChapter(job, previous) {
 
 function updateProgress(job, report, startingKeys, startingContext) {
   job.total = report.total || job.total;
+  if (report.serverRun && ['translating','reviewing'].includes(job.state)) job.serverRun = report.serverRun;
   if (queue.mode === 'collect' && Array.isArray(report.pages)) job.pages = report.pages;
   if (job.state === 'translating') {
     job.completedKeys = [...new Set([...startingKeys, ...(report.completedKeys || [])])];
     job.completed = job.completedKeys.length;
     job.skipped = report.skipped || 0;
     job.pendingJobs = report.pendingJobs || {};
+    if (report.combinedReview) {
+      job.reviewOnlyKeys = [...new Set([...(job.reviewOnlyKeys || []), ...(report.reviewOnlyKeys || [])])];
+      job.reviewed = job.completedKeys.length;
+      job.skipped += job.reviewOnlyKeys.length;
+      job.completed = Math.max(0, job.reviewed - job.reviewOnlyKeys.length);
+    }
   }
   if (job.state === 'reviewing') {
     job.reviewedKeys = [...new Set([...startingKeys, ...(report.completedKeys || [])])];
@@ -248,7 +255,7 @@ async function waitForPhase(job, report, working, startingKeys, startingContext)
   let checkpoint = '';
   while (report.phase === working) {
     updateProgress(job, report, startingKeys, startingContext);
-    const progress = JSON.stringify([job.completedKeys,job.reviewedKeys,job.pendingJobs,job.failures]);
+    const progress = JSON.stringify([job.completedKeys,job.reviewedKeys,job.pendingJobs,job.failures,job.serverRun]);
     if (progress !== checkpoint) {
       checkpoint = progress;
       await saveQueue();
@@ -420,6 +427,7 @@ async function processChapter(job, worker) {
   if (queue.mosaic?.mode) steps.push(['covering','cover']);
   for (const [i,[state,action]] of steps.entries()) {
     if (i < (job.nextStep || 0)) continue;
+    if (action === 'context' && job.combinedReview) continue;
     if (pauseRequested) return 'paused';
     job.state = state;
     await saveQueue();
@@ -428,17 +436,20 @@ async function processChapter(job, worker) {
     let keys, context;
     if (action === 'translate') {
       keys = job.completedKeys || [];
-      options = {parallel:queue.parallel || 1,overwrite:queue.overwrite,skipKeys:keys,resumeJobs:job.pendingJobs};
+      options = {parallel:queue.parallel || 1,overwrite:queue.overwrite,skipKeys:keys,resumeJobs:job.pendingJobs,serverRun:job.serverRun,afterContext:queue.afterContext};
+      if (queue.afterContext) context = job.contextCounts || {applied:0,pending:0};
     } else if (action === 'context') {
       keys = job.reviewedKeys || (queue.mode === 'context' ? job.completedKeys : null) || [];
       // A saved queue from a previous build may have used completedKeys for review.
       context = job.contextCounts || {applied:0,pending:0};
-      options = {skipKeys:keys,skipEmpty:queue.mode==='translate',parallel:queue.parallel || 1};
+      options = {skipKeys:keys,skipEmpty:queue.mode==='translate',parallel:queue.parallel || 1,serverRun:job.serverRun};
     }
     report = await command(action, options);
     report = await waitForPhase(job, report, state, keys, context);
     if (report.phase === 'paused' || pauseRequested && report.phase !== 'done') return 'paused';
     if (report.phase !== 'done' || job.failures.length) return 'error';
+    if (action === 'translate') job.combinedReview = !!report.combinedReview;
+    delete job.serverRun;
     job.nextStep = i+1;
     await saveQueue();
   }
@@ -489,6 +500,7 @@ async function executeQueue() {
         delete job.completedKeys;
         delete job.pendingJobs;
         delete job.reviewedKeys;
+        delete job.reviewOnlyKeys;
         delete job.nextStep;
       }
       await saveQueue();

@@ -16,6 +16,14 @@ import (
 
 var jobIdentifier = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
+func newJobID() (string, error) {
+	secret, e := randomSecret()
+	if e != nil {
+		return "", e
+	}
+	return fmt.Sprintf("%s-%s-4%s-8%s-%s", secret[:8], secret[8:12], secret[13:16], secret[17:20], secret[20:32]), nil
+}
+
 type JobInfo struct {
 	libraryReady bool
 	ID           string    `json:"id"`

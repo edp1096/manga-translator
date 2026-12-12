@@ -1,5 +1,5 @@
 const defaults = {server:'http://127.0.0.1:8793',token:'',managementServer:'',target:'Korean',selector:'',captureFallback:true,displayMode:'auto',outsideTextMode:'tooltip',lightweightDisplay:false,forceTooltipRestoration:false,soundEffectRestoration:true,nameCorrectionScope:'chapter',fontPolicy:{}};
-importScripts('server-addresses.js','fonts.js','panel_scope.js','readers.js','names.js','glossary-search.js','work-font-settings.js','job_cache.js','library.js','editor-session.js');
+importScripts('server-addresses.js','fonts.js','panel_scope.js','readers.js','names.js','glossary-search.js','work-font-settings.js','job_cache.js','library.js','chapter-runs.js','editor-session.js');
 async function settings(){return {...defaults,...await chrome.storage.local.get(Object.keys(defaults))};}
 async function api(path, options={}) {
   const s=await settings();
@@ -320,15 +320,18 @@ function rememberPage(msg,sender){
  const task=cacheWrites.catch(()=>{}).then(async()=>{
   if(discardedJobs.has(msg.id))return false;
   if(!sender.tab?.url||typeof msg.sourceURL!=='string'||msg.sourceURL.length>8192||!msg.result||!Array.isArray(msg.result.regions)||msg.result.regions.length>150)return false;
-  let persisted=false;
-  try{await MangaLibrary.remember(msg);persisted=true;}catch(error){if(msg.requirePersist)throw error;console.warn('표시 정보 저장:',error.message);}
+  let persisted=msg.cacheOnly===true,version;
+  if(!persisted){
+   try{version=await MangaLibrary.remember(msg);persisted=true;}
+   catch(error){if(msg.requirePersist||msg.version)throw error;console.warn('표시 정보 저장:',error.message);}
+  }
   try{
    const key=pageCacheKey(sender.tab.url),server=(await settings()).server,saved=(await chrome.storage.local.get(key))[key],now=Date.now();
    const prior=saved?.server===server?saved.items||[]:[],items=prior.filter(x=>x.sourceURL!==msg.sourceURL&&now-x.updated<86400000);
    items.push({sourceURL:msg.sourceURL,key:msg.key,id:msg.id,result:msg.result,...(msg.bubbles?{bubbles:msg.bubbles}:{}),updated:now});
    await MangaJobCache.writePage(key,{server,updated:now,items:items.slice(-200)});
   }catch(error){if(!persisted&&msg.requirePersist)throw error;console.warn('브라우저 표시 캐시:',error.message);}
-  return true;
+  return version||true;
  });cacheWrites=task;return task;
 }
 chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
@@ -338,6 +341,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       case 'settings':{
         const prefs=await settings(),tabURL=sender.tab?.url||'';
         const fromManga=/^https?:/.test(tabURL);
+        if(fromManga&&msg.chapters)prefs.chapters=await MangaChapterRuns.handles(tabURL,prefs,msg.batch,sender.tab.id);
         if(fromManga&&prefs.lightweightDisplay)return {...prefs,addedFonts:[],workFontPolicy:null};
         const pageURL=fromManga?tabURL:msg.pageURL,tabId=fromManga?sender.tab.id:msg.tabId;
         const fonts=await addedFonts();MangaFonts.registerAdded(fonts);
@@ -524,6 +528,15 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       }
       case 'status':return (await api(`/api/jobs/${msg.id}`)).json();
       case 'parallelCapacity':return (await api('/api/parallel-pages')).json();
+      case 'chapterStart':
+      case 'chapterAttach':
+      case 'chapterUpload':
+      case 'chapterStatus':
+      case 'chapterResult':
+      case 'chapterPause':
+      case 'chapterResume':
+      case 'chapterFinish':
+        return MangaChapterRuns.handle(msg,sender);
       case 'torsoCapability':{
         try{return await (await api('/api/torso-mask/capability',{timeout:5000})).json();}
         catch(error){return {ready:false,reason:error.status===404?'몸통 가림을 지원하는 이미지 API가 필요합니다.':error.message};}
@@ -682,7 +695,15 @@ chrome.tabs.onUpdated.addListener((tabId,change,tab)=>{
  (async()=>{
  const worker=(await chrome.storage.session.get('mangaChapterBatchWorker')).mangaChapterBatchWorker;
  if(worker?.tabId===tabId)return;
- if(MangaServers.allowed(tab.url,await settings()))return;if(!await MangaLibrary.known(tab.url,tabId))return;const saved=await MangaLibrary.restore(tab.url,tabId);if(!saved.length)return;const current=await chrome.tabs.get(tabId);if(current.url!==tab.url)return;
+ const prefs=await settings();
+ if(MangaServers.allowed(tab.url,prefs))return;
+ const chapters=await MangaChapterRuns.handles(tab.url,prefs,false,tabId);
+ if(!chapters.length){
+  if(!await MangaLibrary.known(tab.url,tabId))return;
+  const saved=await MangaLibrary.restore(tab.url,tabId);
+  if(!saved.length)return;
+ }
+ const current=await chrome.tabs.get(tabId);if(current.url!==tab.url)return;
  await chrome.scripting.executeScript({target:{tabId,frameIds:[0]},files:['polygon.js','fonts.js','rotation.js','render.js','readers.js','names.js','content.js']});
  await chrome.tabs.sendMessage(tabId,{type:'control',action:'scan'});
  })().catch(error=>console.debug('저장 번역 불러오기:',error.message));

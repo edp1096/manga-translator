@@ -1,6 +1,7 @@
 package control
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -398,8 +399,23 @@ func (m *Manager) libraryRoutes(mux *http.ServeMux) {
 		if e == nil {
 			p, e = safeDestination(p, "presentation.json")
 		}
+		// A delayed canvas render must not replace an edit saved in another
+		// tab after the chapter result was delivered.
+		ifMatch := r.Header.Get("If-Match")
+		if e == nil && ifMatch != "" {
+			current, err := savedResultVersion(m.root, id, base)
+			if err != nil || current != ifMatch {
+				respond(w, map[string]string{"error": "페이지가 다른 곳에서 수정됐습니다. 최신 결과를 다시 불러오세요."}, http.StatusPreconditionFailed)
+				return
+			}
+		}
 		if e == nil {
 			e = writeJSON(p, view)
+		}
+		if e == nil && ifMatch != "" {
+			var version string
+			version, e = savedResultVersion(m.root, id, base)
+			w.Header().Set("ETag", version)
 		}
 		action(w, e)
 	})
@@ -463,6 +479,25 @@ func (m *Manager) libraryRoutes(mux *http.ServeMux) {
 		}
 		http.ServeFile(w, r, p)
 	})
+}
+
+func resultVersion(raw json.RawMessage) string {
+	return fmt.Sprintf(`"%x"`, sha256.Sum256(raw))
+}
+
+func savedResultVersion(root, id string, base json.RawMessage) (string, error) {
+	raw, err := readLockedLibraryJSON(root, id, "presentation.json")
+	if os.IsNotExist(err) {
+		return resultVersion(base), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var view struct{ Result json.RawMessage }
+	if err = json.Unmarshal(raw, &view); err != nil {
+		return "", err
+	}
+	return resultVersion(view.Result), nil
 }
 
 func validPresentation(raw, base json.RawMessage) bool {

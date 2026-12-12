@@ -115,7 +115,8 @@ func (m *Manager) controlAccess(w http.ResponseWriter, r *http.Request) bool {
 		// Inference tokens may read saved work and persist presentation, never manage models or delete jobs.
 		libraryRead := (r.Method == "GET" || r.Method == "HEAD") && (r.URL.Path == "/api/library" || strings.HasPrefix(r.URL.Path, "/api/library/"))
 		presentation := r.Method == "POST" && (strings.HasPrefix(r.URL.Path, "/api/library/presentation/") || r.URL.Path == "/api/library/work-titles")
-		if (libraryRead || presentation) && (m.matchesCredential("data/native_api/access-token", bearer) || m.deviceAPIAccess(bearer)) {
+		chapter := r.Method == "POST" && strings.HasPrefix(r.URL.Path, chapterRoutePrefix)
+		if (libraryRead || presentation || chapter) && (m.matchesCredential("data/native_api/access-token", bearer) || m.deviceAPIAccess(bearer)) {
 			return true
 		}
 	}

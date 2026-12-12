@@ -270,7 +270,7 @@ func saveCoverInputs(temp string, u coverUpload, job *coverJob) error {
 }
 
 func (s *coverWorkspace) create(u coverUpload, analyze bool) (coverJob, error) {
-	id, e := coverJobID()
+	id, e := newJobID()
 	if e != nil {
 		return coverJob{}, e
 	}
@@ -303,14 +303,6 @@ func (s *coverWorkspace) create(u coverUpload, analyze bool) (coverJob, error) {
 		s.enqueue(job.ID, coverAnalyze)
 	}
 	return job, nil
-}
-
-func coverJobID() (string, error) {
-	secret, e := randomSecret()
-	if e != nil {
-		return "", e
-	}
-	return fmt.Sprintf("%s-%s-4%s-8%s-%s", secret[:8], secret[8:12], secret[13:16], secret[17:20], secret[20:32]), nil
 }
 
 func (s *coverWorkspace) enqueue(id string, task coverTask) {

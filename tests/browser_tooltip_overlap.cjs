@@ -58,7 +58,9 @@ if(process.env.MANGA_TOOLTIP_FIXTURES){fixtures.splice(0,fixtures.length,...JSON
      if(message.type==='remember')return {ok:true,value:true};
      throw Error('Unexpected request: '+message.type);
     }}};
-    window.send=message=>new Promise(resolve=>listeners[0](message,null,resolve));
+    // Chrome serializes runtime messages as JSON, omitting unset drawing fields.
+    window.send=message=>new Promise(resolve=>listeners[0](message,null,
+     response=>resolve(response==null?response:JSON.parse(JSON.stringify(response)))));
    },{regions,readerMode,lightweight});
    await page.addScriptTag({path:path.join(extensionRoot,'polygon.js')});
    await page.addScriptTag({path:path.join(extensionRoot,'render.js')});

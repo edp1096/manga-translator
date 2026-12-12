@@ -12,8 +12,8 @@ const helpTopics={
   '뒤쪽 이미지가 목록에 없으면 새로고침을 누르세요. 스크롤하거나 지원 뷰어의 페이지를 넘겨 본문을 불러옵니다.',
   '새로고침이나 번역이 끝나도 시작 위치로 돌아가지 않습니다. 토나리노 영점프처럼 화면을 읽는 뷰어는 만화 탭을 활성 상태로 유지하세요.',
   '전체 선택과 체크박스로 번역·저장할 페이지를 고릅니다. 이동은 해당 이미지를 보여주고, 편집에서는 번역문과 배치를 개별 수정할 수 있습니다.',
- '한 페이지의 번역과 선택한 흰 배경·이미지 복원을 마친 뒤 다음 페이지로 넘어갑니다. 목록의 완료는 최종 표시까지 끝났다는 뜻입니다. 표시 적용 오류는 완료된 번역을 보관하며, 다시 적용으로 이어갈 수 있습니다.',
-  '사이트에는 번역 이미지만 표시하며 처리는 확장에서 합니다. 단색 배경의 대사는 직접 표시하고, 복잡한 그림은 원본을 보존합니다.']],
+  '페이지 병렬은 기본 번역과 문맥 재번역에 함께 적용됩니다. 서버는 원본을 받은 순서대로 처리하고, 한 장의 작업을 마치면 빈자리에 다음 장을 넣습니다.',
+  '회차 대기열을 지원하는 서버는 탭이 가려져도 접수한 페이지의 번역과 복원을 계속합니다. 목록의 완료는 화면 표시까지 끝났다는 뜻입니다. 표시 중 오류가 나면 다시 적용으로 이어갈 수 있습니다.']],
  names:['명칭 사전',[
   '작품과 번역 언어에 맞는 사전에 인물명·장소·용어·호칭을 등록하면 다음 번역부터 적용됩니다.',
   '현재 회차는 이 탭에 불러온 번역 이미지만 처리합니다. 작품 전체는 기존 방식대로 같은 작품·번역 언어의 확장 캐시에 남은 다른 회차까지 처리합니다. 전체 선택 체크박스와는 별개이며, 아직 번역하지 않은 이미지는 처리하지 않습니다. 명칭 되돌림에도 같은 범위를 적용합니다.']],
@@ -215,7 +215,7 @@ async function refreshParallel(){
  let capacity;try{capacity=await rpc({type:'parallelCapacity'});}catch{}
  parallelAvailable=capacity?.available||0;
  option.disabled=running||parallelAvailable<2;
- option.title=parallelAvailable<2?'64GB급 CUDA 서버와 두 페이지 이상의 여유 슬롯이 필요합니다.':'페이지 병렬 번역';
+ option.title=parallelAvailable<2?'64GB급 CUDA 서버와 두 페이지 이상의 여유 슬롯이 필요합니다.':'기본 번역과 문맥 재번역에 적용합니다.';
  $('parallel-count').disabled=option.disabled||!option.checked;
 }
 async function checkTorso(){
@@ -294,7 +294,9 @@ function display(s,coverVersionAtRequest){
  displaySummary.textContent='표시 옵션 · '+(s.lightweightDisplay?'경량':(s.displayMode==='white'?'흰 배경':'기본')+' / '+({tooltip:'툴팁',white:'흰 배경',restore:'복원'}[s.outsideTextMode]||'툴팁'));
  if($('context-check')){$('context-check').hidden=!s.contextCount;$('context-check').textContent='교정 검토 ('+(s.contextCount||0)+')';}
  namesSummary.textContent='명칭 도구'+(s.nameBusy?' · 적용 중':'');namesSummary.title=s.nameMessage||'';
+ const wasRunning=running;
  running=!!s.running||!!s.editing;
+ if(wasRunning&&!running)void refreshParallel();
  displayBusy=!!s.displayBusy;
  hasCoverImage=!!s.hasCoverImage;
  syncCoverAppearance(s,coverVersionAtRequest);

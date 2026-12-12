@@ -8,7 +8,8 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.resolve(__dirname,'
   window.chrome={runtime:{onMessage:{addListener:fn=>listeners.push(fn)},sendMessage:async m=>{
    if(m.type==='settings')return {ok:true,value:{selector:''}};
    if(m.type==='submit')return {ok:true,value:{id:'job-'+(++submissions)}};
-   if(m.type==='status')return {ok:true,value:m.id==='job-3'?{status:'error',error:'test failure'}:pending?{status:'queued'}:{status:'done',result:{width:400,height:600,regions:[{id:1,bbox:[20,20,60,60],mode:'tooltip',translation:'?',text:'?'},{id:2,bbox:[80,20,140,60],mode:'original',translation:'숨긴 번역',text:'hidden'}],displayVersion:2}}};
+   if(m.type==='remember')return {ok:true,value:true};
+   if(m.type==='status')return {ok:true,value:m.id==='job-3'?{status:'error',error:'test failure'}:pending?{status:'queued'}:{status:'done',result:{width:400,height:600,regions:[{id:1,bbox:[20,20,60,60],mode:'tooltip',translation:'뭐야?',text:'何？'},{id:2,bbox:[80,20,140,60],mode:'original',translation:'숨긴 번역',text:'hidden'},{id:3,bbox:[160,20,200,60],mode:'tooltip',translation:'?',text:'?'}],displayVersion:2}}};
    if(m.type==='asset'){assets.push(m.id+'/'+m.name);return {ok:true,value:image(m.id==='job-1'?'red':m.id==='job-2'?'blue':'green')}};
    throw Error(m.type);
   }}};
@@ -21,6 +22,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.resolve(__dirname,'
  async function run(){await p.evaluate(key=>call({action:'run',keys:[key]}),key);return idle();}
  assert.match((await run()).message,/1장 완료/);
  assert.equal(await p.locator('[data-tip]').count(),2);
+ assert.equal(await p.locator('[data-tip]').evaluateAll(nodes=>nodes.filter(node=>node.title.includes('뭐야?')).length),1);
  assert.deepEqual(await p.locator('[data-tip]').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).cursor)),['help','help']);
  assert.match((await run()).message,/1장 완료/);assert.equal(await p.evaluate(()=>submissions),2);
  assert.deepEqual((await p.evaluate(()=>assets)).slice(-2).sort(),['job-2/cleaned.png','job-2/original.png']);
