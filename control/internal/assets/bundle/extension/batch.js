@@ -436,7 +436,7 @@ async function processChapter(job, worker) {
     let keys, context;
     if (action === 'translate') {
       keys = job.completedKeys || [];
-      options = {parallel:queue.parallel || 1,overwrite:queue.overwrite,skipKeys:keys,resumeJobs:job.pendingJobs,serverRun:job.serverRun,afterContext:queue.afterContext};
+      options = {parallel:queue.parallel || 1,overwrite:queue.overwrite,skipKeys:keys,resumeJobs:job.pendingJobs,serverRun:job.serverRun,afterContext:queue.afterContext,afterZip:queue.afterZip};
       if (queue.afterContext) context = job.contextCounts || {applied:0,pending:0};
     } else if (action === 'context') {
       keys = job.reviewedKeys || (queue.mode === 'context' ? job.completedKeys : null) || [];

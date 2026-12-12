@@ -1,11 +1,11 @@
 const defaults = {server:'http://127.0.0.1:8793',token:'',managementServer:'',target:'Korean',selector:'',captureFallback:true,displayMode:'auto',outsideTextMode:'tooltip',lightweightDisplay:false,forceTooltipRestoration:false,soundEffectRestoration:true,nameCorrectionScope:'chapter',fontPolicy:{}};
 importScripts('server-addresses.js','fonts.js','panel_scope.js','readers.js','names.js','glossary-search.js','work-font-settings.js','job_cache.js','library.js','chapter-runs.js','editor-session.js');
 async function settings(){return {...defaults,...await chrome.storage.local.get(Object.keys(defaults))};}
-async function api(path, options={}) {
-  const s=await settings();
+async function api(path, options={},connection) {
+  const s=connection||await settings();
   if(!s.token) throw Error('관리 앱의 크롬 확장에서 ‘확장 연결하기’를 먼저 누르세요. 토큰은 자동으로 전달됩니다.');
   const timeout=options.timeout||25000;delete options.timeout;
-  const response=await fetch(s.server.replace(/\/$/,'')+path,{...options,headers:{...options.headers,Authorization:`Bearer ${s.token}`},signal:AbortSignal.timeout(timeout)});
+  const response=await fetch(s.server.replace(/\/$/,'')+path,{...options,headers:{...options.headers,Authorization:`Bearer ${s.token}`},signal:options.signal||AbortSignal.timeout(timeout)});
   if(!response.ok) {
     const message=(await response.text()).slice(0,1000);
     if(path.includes('/restoration')&&(message.includes('Manga LaMa model is missing')||message.includes('이미지 복원 모델이 없습니다')))
@@ -632,7 +632,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       }
       case 'asset':{
         if(!['original.png','cleaned.png','mask.png','result.json','restored-v1.png','restored-sfx-v1.png'].includes(msg.name)&&!/^manual-[0-9a-f]{32}\.png$/.test(msg.name))throw Error('Invalid asset');
-        let response;try{response=await MangaLibrary.request('/assets/'+msg.id+'/'+msg.name);}catch{response=await api(`/api/jobs/${msg.id}/${msg.name}`);}return encoded(await response.blob());
+        return encoded(await MangaLibrary.asset(msg.id,msg.name));
       }
       case 'edit':return MangaEditorSessions.open(msg,sender);
       case 'loadEdit':return MangaEditorSessions.load(msg.id,sender);

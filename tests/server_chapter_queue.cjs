@@ -20,13 +20,21 @@ async function installServer({count, reconnect}) {
 
   let listener, run;
   const jobs = images.map(() => crypto.randomUUID());
-  window.log = {starts: [], attachments: [], uploads: [], previews: [], results: [], saved: {}, events: [], unexpected: []};
+  window.log = {starts: [], attachments: [], uploads: [], previews: [], results: [], assets: [], saved: {}, events: [], unexpected: []};
   const chapters = [];
+  const incomplete = reconnect === 'missing' || reconnect === 'reordered';
   if (reconnect) {
     run = {id: crypto.randomUUID(), mode: 'translate', state: 'running', parallel: 2,
       pages: jobs.map((job, i) => ({job, page: i + 1, stage: 'queued'}))};
-    chapters.push({id: run.id, mode: run.mode, pages: [1, 2]});
-    if (reconnect === 'lateImage') {
+    chapters.push({id: run.id, mode: run.mode, pages: run.pages.map(p => p.page)});
+    if (incomplete) {
+      run.state = 'done';
+      for (const p of run.pages) p.stage = 'done';
+      const imgs = document.querySelectorAll('main img');
+      imgs[1].remove();
+      imgs[3].remove();
+      if (reconnect === 'reordered') imgs[0].before(imgs[2]);
+    } else if (reconnect === 'lateImage') {
       chapters.unshift({id: crypto.randomUUID(), mode: 'context', pages: [1, 2]});
       const last = document.querySelector('main img:last-child');
       last.remove();
@@ -71,10 +79,18 @@ async function installServer({count, reconnect}) {
     switch (m.type) {
       case 'settings': return ok({selector: 'main img', target: 'Korean', outsideTextMode: 'restore',
         serverQueue: 1, chapters: m.chapters ? chapters : []});
-      case 'restore': return ok([]);
+      case 'restore': return ok(incomplete ? images.map((sourceURL, i) => ({
+        sourceURL, key: jobs[i], id: jobs[i], result: {...size, target: 'Korean', regions: []}
+      })) : []);
       case 'parallelCapacity': return ok({limit: 10, available: 10, serverQueue: 1});
       case 'chapterStart': {
         const {mode, parallel} = m;
+        if (incomplete) {
+          if (m.resumeID !== run.id || m.pages.length !== count ||
+              m.pages.some((p,i) => p.page!==i+1 || p.sourceURL!==images[i]))
+            return unexpected('Incomplete or shifted page selection');
+          return ok(run);
+        }
         const pages = m.pages.map(({page, sourceURL, job, previousPage}) => {
           if (sourceURL !== images[page - 1]) unexpected('Wrong source for ' + page);
           if (mode === 'translate' && job) unexpected('Stale reserved job for ' + page);
@@ -133,6 +149,7 @@ async function installServer({count, reconnect}) {
       }
       case 'asset':
         if (!jobs.includes(m.id)) return unexpected('Unknown asset job');
+        log.assets.push([jobs.indexOf(m.id)+1,m.name]);
         return ok(images[jobs.indexOf(m.id)]);
       case 'remember':
         if (!jobs.includes(m.id)) return unexpected('Unknown save job');
@@ -174,7 +191,7 @@ async function setup(browser, batch, count, reconnect) {
     await until(s => s.batch.phase === 'ready');
   }
   const {items} = await command('status', {}, 'control');
-  assert.equal(items.length, reconnect === 'lateImage' ? count - 1 : count);
+  assert.equal(items.length, ['missing', 'reordered'].includes(reconnect) ? count - 2 : reconnect === 'lateImage' ? count - 1 : count);
   const run = (pages, context = false) => {
     const keys = pages.map(n => items[n - 1].key).reverse();
     const skipKeys = items.filter(i => !keys.includes(i.key)).map(i => JSON.stringify([i.sourceURL, i.index]));
@@ -308,6 +325,34 @@ async function changeSelection(browser) {
   await t.page.close();
 }
 
+async function recoverIncompleteBatch(browser) {
+  for (const mode of ['missing', 'reordered']) {
+    const t = await setup(browser, true, 4, mode);
+    await t.page.evaluate(() => { document.querySelector('main').style.marginTop = '3000px'; });
+    await t.command('translate', {parallel:10,afterContext:true});
+    const s = await t.idle();
+    assert.deepEqual(s.log.uploads, []);
+    if (mode === 'missing') {
+      assert.equal(s.batch.phase, 'done', s.batch.message);
+      assert.equal(s.batch.completed, 4);
+      assert.equal(s.batch.total, 4);
+      assert.deepEqual(s.log.results.slice().sort(), [1, 2, 3, 4]);
+      assert.equal(s.log.assets.length,4);
+      assert(s.log.assets.every(([, name]) => name === 'original.png'), 'Offscreen pages must not fetch extra rasters');
+      await t.page.bringToFront();
+      await t.page.evaluate(() => document.querySelector('main').scrollIntoView());
+      const seen = await t.until(state => state.overlays === 2);
+      assert(seen.log.assets.some(([page, name]) => page === 3 && name === 'cleaned.png'));
+    } else {
+      assert.equal(s.batch.phase,'error');
+      assert.deepEqual(s.log.results,[]);
+      assert.deepEqual(s.log.saved,{});
+      assert.deepEqual(s.log.events,[]);
+    }
+    await t.page.close();
+  }
+}
+
 async function reconnect(browser) {
   const late = await setup(browser, false, 2, 'lateImage');
   await late.page.evaluate(() => loadLast());
@@ -336,6 +381,7 @@ async function reconnect(browser) {
     await resume(browser);
     await changeSelection(browser);
     await reconnect(browser);
+    await recoverIncompleteBatch(browser);
     console.log('PASS server chapter queue, ordered uploads, preview, context, retry, selection and reload');
   } finally {
     await browser.close();
