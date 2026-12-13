@@ -1102,7 +1102,7 @@ struct NativePipeline{
     const bool fixesRegister=decision=="corrects_register"&&(explicitCorrection||(shifted&&groundedShift));
     const bool fixesMeaning=decision=="corrects_error"&&!context_translation::ending_only(before,after)&&
      (!shifted||groundedShift);
-    changes.push_back({{"id",std::stoi(key)},{"text",text},{"before",before},{"translation",after},{"apply",fixesRegister||fixesMeaning}});
+    changes.push_back({{"id",std::stoi(key)},{"text",text},{"before",before},{"translation",after},{"apply",(fixesRegister||fixesMeaning)&&!context_translation::ambiguous_possessive(text,before,after)}});
    }pending=json::array();
   };
   const auto first_dialogue=std::find_if(source.begin(),source.end(),[](const json& r){return !translation_output::effect(r);});

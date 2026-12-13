@@ -40,8 +40,37 @@ inline UsageRules load_usage(const fs::path& path,const json& config){
  }
  return parse_usage(config.value("default_usage_notes",json::array()));
 }
+// A pause within a sentence is not a cut-off ending. Skip bare reactions
+// and require Japanese text before the terminal omission mark.
+inline std::string interrupted_usage(const std::string& text){
+ auto chars=codepoints(text);
+ while(!chars.empty()&&(chars.back()<=32||chars.back()==0x3000||chars.back()==0x300d||chars.back()==0x300f))chars.pop_back();
+ size_t dots=0;
+ while(!chars.empty()){
+  auto c=chars.back();
+  if(c==0x2026||c==0x2025||c==0x2014||c==0x2015)dots+=2;
+  else if(c=='.'||c==0xff0e||c==0x30fb)++dots;
+  else if(c>32&&c!=0x3000)break;
+  chars.pop_back();
+ }
+ if(dots<2||chars.size()<3||std::none_of(chars.begin(),chars.end(),[](auto c){return c>=0x3041&&c<=0x30ff;}))return {};
+ std::string hint="말끝이 흐려지거나 끊긴 일본어다. 보이는 어간과 활용으로 원래 구문을 먼저 판단하되 생략된 내용은 번역에 보충하지 마라. 다른 화자의 행동·요청을 끌어오지 말고 말끝의 생략을 유지한다.";
+ const std::vector<uint32_t> stem=codepoints("どうかしまし");
+ if(chars.size()>=stem.size()&&std::equal(stem.rbegin(),stem.rend(),chars.rbegin()))
+  hint+=" ‘どうかしましたか’가 중간에 끊긴 안부·상황 질문이다. ‘どうか’는 간청이 아니다. ‘무슨 일이시…’처럼 질문을 하다 멈춘 말투로 옮긴다.";
+ if(text.find("自分の")!=std::string::npos)
+  hint+=" 自分の는 동작 주체 자신을 가리킨다. 주체가 명시되지 않은 단편은 ‘자신의’로 유지하고 화자·청자로 단정하지 않는다.";
+ return hint;
+}
+// When a fragment has no explicit subject, changing a neutral reflexive
+// to a first-person possessive needs a human reading of the panel.
+inline bool ambiguous_possessive(const std::string& text,const std::string& before,const std::string& after){
+ if(text.find("自分の")==std::string::npos||interrupted_usage(text).empty())return false;
+ const auto neutral=[](const std::string& s){return s.find("자신의")!=std::string::npos||s.find("자기")!=std::string::npos;};
+ return neutral(before)&&!neutral(after);
+}
 inline std::string usage_note(const UsageRules& rules,const std::string& text){
- std::string notes;
+ std::string notes=interrupted_usage(text);
  for(const auto& rule:rules){
   if(std::none_of(rule.forms.begin(),rule.forms.end(),[&](const auto& form){return text.find(form)!=std::string::npos;}))continue;
   if(!notes.empty())notes+=' ';

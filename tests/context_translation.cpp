@@ -15,7 +15,17 @@ int main() {
  const auto defaults=read_json(fs::path(__FILE__).parent_path()/"../control/internal/control/ja-ko-usage.json");
  const auto rules=parse_usage(defaults);
  const auto reproach=usage_note(rules,"言わんこっちゃない");
- assert(!reproach.empty()&&usage_note(rules,"ほら、言わんこっちゃ...")==reproach);
+ assert(!reproach.empty()&&usage_note(rules,"ほら、言わんこっちゃ...").find(reproach)!=std::string::npos);
+ assert(interrupted_usage("どうかしまし...").find("どうかしましたか")!=std::string::npos);
+ assert(interrupted_usage("どうかしまし…」")==interrupted_usage("どうかしまし..."));
+ assert(interrupted_usage("どうか助けてください…").find("どうかしましたか")==std::string::npos);
+ assert(interrupted_usage("どうか…助けてください！").empty());
+ assert(interrupted_usage("…").empty());
+ assert(interrupted_usage("What...").empty());
+ assert(ambiguous_possessive("自分の首をー...","자신의 목을—","내 목을—"));
+ assert(!ambiguous_possessive("自分の首をー...","자신의 목을—","자기 목을—"));
+ assert(!ambiguous_possessive("私は自分の部屋に戻った。","자신의 방에 돌아갔다.","내 방에 돌아갔다."));
+ assert(!interrupted_usage("何をして——").empty());
  assert(usage_note(rules,"いわんこっちゃないよ")==reproach);
  assert(usage_note(rules,"ほら、何も言わんといて").empty());
  assert(!usage_note(rules,"うちが言いよることわかる?").empty());
@@ -61,7 +71,8 @@ int main() {
  assert(explicit_register("このお店の名前は「ありがとうございます」").empty());
  assert(!usage_note(rules,"あんな剣幕の大人、私でも太刀打ちできないのに。").empty());
  assert(usage_note(rules,"剣術を学んだ大人").empty());
- const auto flag_idiom=usage_note(rules,"旗色悪すぎじゃん...");
+ const auto flag_idiom=usage_note(rules,"旗色悪すぎじゃん");
+ assert(usage_note(rules,"旗色悪すぎじゃん...").find(flag_idiom)!=std::string::npos);
  assert(!flag_idiom.empty());
  assert(usage_note(rules,"最初は旗色が悪く、")==flag_idiom);
  assert(usage_note(rules,"交渉の旗色はわるくない。")==flag_idiom);
