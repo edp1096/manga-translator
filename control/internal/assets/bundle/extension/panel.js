@@ -9,6 +9,8 @@ const helpTopics={
  lightweight:['경량 처리',['표시용 추가 말풍선 분석·흰 배경·이미지 복원·정밀 배치와 작품별 글꼴 분석을 생략합니다. OCR·중복 제거·툴팁 겹침 방지와 개별 편집은 유지합니다.','선택해 둔 표시 방식은 보존됩니다. 끄면 재번역 없이 해당 방식을 다시 적용합니다. 이미 실행 중인 서버 요청은 완료될 때까지 시간이 필요할 수 있습니다.']],
  sound:['효과음 이미지 복원',['대사·독백이 이미지 복원으로 설정되어 있고 효과음 글자 분리 모델이 설치되어 있으면 효과음도 자동으로 복원합니다. 끄면 효과음 원본과 번역 툴팁이 표시됩니다.','재번역 없이 전환하며, 대사·독백과 직접 편집한 효과음은 유지됩니다.']],
  reader:['패널 사용',[
+  '상단에서 뷰어를 선택하면 이 사이트의 페이지를 다시 찾고 일괄 작업에도 같은 선택을 사용합니다. 자동 감지를 선택하면 저장한 선택이 해제됩니다.',
+  '자동 감지는 사이트 전용 뷰어를 먼저 사용합니다. 미지원 사이트에서는 Comici, GigaViewer, SpeedBinb를 확인한 뒤 일반 스크롤 이미지를 찾습니다.',
   '뒤쪽 이미지가 목록에 없으면 새로고침을 누르세요. 스크롤하거나 지원 뷰어의 페이지를 넘겨 본문을 불러옵니다.',
   '새로고침이나 번역이 끝나도 시작 위치로 돌아가지 않습니다. 토나리노 영점프처럼 화면을 읽는 뷰어는 만화 탭을 활성 상태로 유지하세요.',
   '전체 선택과 체크박스로 번역·저장할 페이지를 고릅니다. 이동은 해당 이미지를 보여주고, 편집에서는 번역문과 배치를 개별 수정할 수 있습니다.',
@@ -247,8 +249,10 @@ function syncCoverAppearance(state,version){
  showCoverAppearance(coverPage);
 }
 const coverImageKey='chapter-cover-image';
+let changingReader=false;
 function selectionState(){
- $('run').disabled=running||saving||displayBusy;$('preload').disabled=running||saving||displayBusy;
+ $('viewer-mode').disabled=changingReader||running||saving||displayBusy||changingDisplay;
+ $('run').disabled=changingReader||running||saving||displayBusy;$('preload').disabled=changingReader||running||saving||displayBusy;
  $('import-cover-pages').disabled=running||saving||displayBusy||!saveReady||!hasCoverSelection();
  $('cover-selection-note').hidden=hasCoverSelection();
  const groups=syncSaveOptions();$('zip').disabled=running||saving||displayBusy||!selected.size||!saveReady;$('save-options-toggle').disabled=saving;$('zip').textContent=`선택 저장 (${groups.length<selected.size?selected.size+'→'+groups.length:selected.size})`;
@@ -294,6 +298,11 @@ function display(s,coverVersionAtRequest){
  displaySummary.textContent='표시 옵션 · '+(s.lightweightDisplay?'경량':(s.displayMode==='white'?'흰 배경':'기본')+' / '+({tooltip:'툴팁',white:'흰 배경',restore:'복원'}[s.outsideTextMode]||'툴팁'));
  if($('context-check')){$('context-check').hidden=!s.contextCount;$('context-check').textContent='교정 검토 ('+(s.contextCount||0)+')';}
  namesSummary.textContent='명칭 도구'+(s.nameBusy?' · 적용 중':'');namesSummary.title=s.nameMessage||'';
+ if(!changingReader)$('viewer-mode').value=s.readerMode||'auto';
+ const engine=s.readerEngine||s.reader||'일반 스크롤';
+ const autoLabel=(!s.readerMode||s.readerMode==='auto')?'자동 · '+(s.readerError?'인식 실패':engine):'자동 감지';
+ if($('viewer-mode').options[0].textContent!==autoLabel)$('viewer-mode').options[0].textContent=autoLabel;
+ $('viewer-mode').title=(s.readerError||engine)+' · 사이트별 저장 및 일괄 작업 적용 · 자동 감지 선택 시 초기화';
  const wasRunning=running;
  running=!!s.running||!!s.editing;
  if(wasRunning&&!running)void refreshParallel();
@@ -371,6 +380,12 @@ async function control(action,extra={}){
   if(tabId===target){display(state,version);return state;}
  }catch(e){noticeUntil=Date.now()+6000;$('status').textContent=e.message;}
 }
+$('viewer-mode').onchange=async()=>{
+ const mode=$('viewer-mode').value;
+ changingReader=true;selectionState();$('status').textContent='뷰어로 페이지를 다시 찾는 중…';
+ try{await control('readerMode',{mode});}
+ finally{changingReader=false;selectionState();await control('status');}
+};
 $('preload').onclick=()=>control('preload');
 $('batch-link').onclick=()=>rpc({type:'openBatch'}).catch(error=>{noticeUntil=Date.now()+6000;$('status').textContent=error.message;});
 $('cover-mode').onchange=async()=>{if($('cover-mode').value==='torso')void checkTorso();changingDisplay=true;try{await control('coverMode',{mode:$('cover-mode').value});}finally{changingDisplay=false;await control('status');}};
@@ -516,7 +531,7 @@ $('all').querySelector('input').onchange=e=>{
  selectionState();
 };
 (async()=>{try{await connect();}catch(e){$('status').textContent=e.message;}})();
-setInterval(async()=>{if(busy||!Number.isInteger(tabId)||embeddedPanel&&(!embeddedPanel.isOpen()||document.hidden))return;busy=true;try{await control('status');}finally{busy=false;}},1500);
+setInterval(async()=>{if(changingReader||busy||!Number.isInteger(tabId)||embeddedPanel&&(!embeddedPanel.isOpen()||document.hidden))return;busy=true;try{await control('status');}finally{busy=false;}},1500);
 // The default side panel can open before Chrome supplies a tab-specific path.
 chrome.tabs?.onActivated?.addListener(()=>{
  if(new URLSearchParams(location.search).has('tab'))return;

@@ -17,7 +17,8 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
  await page.evaluate(()=>history.replaceState(null,'','/comics/124'));assert.match(await page.evaluate(()=>testReader.read(testReader.pages()[0]).then(()=>'',e=>e.message)),/다른 회차/);
  await page.goto('https://pocket.shonenmagazine.com/title/0123/episode/45');await page.evaluate(()=>{document.body.innerHTML='<div class="c-viewer"><div class="c-viewer__pages-wrap"><div class="c-viewer__pages-item">ad</div><div class="c-viewer__pages-item"><div class="c-viewer__comic-item-image"></div></div><div class="c-viewer__pages-item"><div class="c-viewer__comic-item-image"></div></div><div class="c-viewer__pages-item">recommendations</div></div></div>';});await page.addScriptTag({path:path.resolve(__dirname,'../extension/readers.js')});const pocket=await page.evaluate(async()=>{const r=MangaReaders.create();await r.prepare();return r.pages()});assert.deepEqual(pocket.map(r=>r.slot),[1,2],'index must contain unloaded artwork and exclude ads');
  await page.goto('https://www.manga-up.com/titles/123/chapters/45');await page.evaluate(()=>{document.body.innerHTML='<div class="swiper"><div class="swiper-slide"><img alt="マンガページ0ページ目"></div><div class="swiper-slide">promo</div><div class="swiper-slide"><img alt="マンガページ1ページ目"></div></div>';window.calls=[];document.querySelector('.swiper').swiper={slideTo:(...args)=>calls.push(args)};});await page.addScriptTag({path:path.resolve(__dirname,'../extension/readers.js')});const up=await page.evaluate(async()=>{const meta=await MangaReaders.metadata();await MangaReaders.metadata({action:'locate',slot:1});await MangaReaders.metadata({action:'locate',slot:2});return {meta,calls};});assert.deepEqual(up.meta.slots,[0,2]);assert.deepEqual(up.calls,[[2,0]],'navigation must only accept public artwork slots');
- await page.goto('https://younganimal.com/episodes/example');
+ for(const host of ['younganimal.com','bigcomics.jp']){
+ await page.goto(host==='bigcomics.jp'?'https://bigcomics.jp/episodes/f47faf65f02c6/?page=2#3':'https://younganimal.com/episodes/example');
  await page.evaluate(()=>{
   const ad='<div class="-cv-page mode-pr"></div>';
   const art='<div class="-cv-page"><div class="-cv-page-content"><div class="-cv-page-canvas"></div></div></div>';
@@ -35,11 +36,16 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
   seek.addEventListener('input',paint);paint();
  });
  await page.addScriptTag({path:path.resolve(__dirname,'../extension/readers.js')});
+ if(host==='bigcomics.jp'){
+  assert.equal(await page.evaluate(()=>MangaReaders.create().identity),'https://bigcomics.jp/episodes/f47faf65f02c6');
+  assert.equal(await page.evaluate(()=>MangaReaders.create().kind),'bigcomics');
+ }
  const young=await page.evaluate(async()=>{
   const reader=MangaReaders.create();await reader.prepare();const pages=reader.pages();
   const before=reader.element(pages[2]);const record=await reader.read(pages[2]);
   return {keys:pages.map(p=>p.sourceURL.split('#')[1]),unloaded:before===null,seek:document.querySelector('#xCVSeekBar').value,width:record.width,current:reader.currentIndex()};
  });
  assert.deepEqual(young,{keys:['manga-page=1','manga-page=2','manga-page=3'],unloaded:true,seek:'3',width:100,current:1});
- console.log('PASS shared GigaViewer lazy navigation/leading blanks/ad exclusion, Palcy complete metadata before images load, Pocket lazy artwork indexing, MangaUP scoped public navigation, chapter guard');
+ }
+ console.log('PASS Comici, shared GigaViewer lazy navigation/leading blanks/ad exclusion, Palcy complete metadata before images load, Pocket lazy artwork indexing, MangaUP scoped public navigation, chapter guard');
 }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

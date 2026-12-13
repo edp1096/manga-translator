@@ -6,8 +6,8 @@ const {chromium} = require(process.env.MANGA_PLAYWRIGHT || 'playwright');
 (async () => {
  const browser = await chromium.launch({headless:true, channel:process.env.MANGA_BROWSER_CHANNEL || 'chromium'});
  try {
+  for(const url of ['https://younganimal.com/episodes/test','https://bigcomics.jp/episodes/f47faf65f02c6']){
   const page = await browser.newPage();
-  const url = 'https://younganimal.com/episodes/test';
   await page.route(url, r => r.fulfill({contentType:'text/html', body:
    '<div id="comici-viewer"><div id="xCVPages"><div class="-cv-page"><div class="-cv-page-content"><div class="-cv-page-canvas" style="width:200px;height:250px"></div></div></div></div></div>'}));
   await page.goto(url);
@@ -41,6 +41,8 @@ const {chromium} = require(process.env.MANGA_PLAYWRIGHT || 'playwright');
    });
    await page.locator('.-cv-page-canvas > [data-manga-translator-overlay]').waitFor({state:'visible',timeout:3000});
    assert.deepEqual(await overlay.boundingBox(),await page.locator('.-cv-page-canvas > canvas').boundingBox());
+  }
+  await page.close();
   }
   console.log('PASS cached translation follows lazy canvas creation and replacement without locate');
  } finally { await browser.close(); }

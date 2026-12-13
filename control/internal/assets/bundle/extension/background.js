@@ -362,6 +362,15 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         return MangaWorkFonts.save(msg.key,msg.profile);
       }
       case 'readerMetadata':{
+        // On other hosts expose only page indices and navigation for the open SpeedBinb viewer.
+        if(msg.command?.reader==='speedbinb'&&Number.isInteger(sender.tab?.id)&&sender.frameId===0&&/^https?:\/\//.test(sender.url||'')){
+          const command={reader:'speedbinb'};
+          if(msg.command.action==='locate'&&Number.isInteger(msg.command.slot)){
+            command.action='locate';command.slot=msg.command.slot;
+          }
+          const result=await chrome.scripting.executeScript({target:{tabId:sender.tab.id,frameIds:[0]},world:'MAIN',func:MangaReaders.metadata,args:[command]});
+          return result[0]?.result||null;
+        }
         if(!Number.isInteger(sender.tab?.id)||sender.frameId!==0||!/^https:\/\/(?:manga-one\.com\/manga\/\d+\/chapter\/\d+|manga-mee\.jp\/detail\/\d+|soraraw\.com\/manga\/[^/?#]+\/ch-[^/?#]+|palcy\.jp\/comics\/\d+|www\.manga-up\.com\/titles\/\d+\/chapters\/\d+|www\.pixiv\.net\/(?:[a-z]{2}\/)?artworks\/\d+|ynjn\.jp\/viewer\/\d+\/\d+|yanmaga\.jp\/viewer\/comics\/[^/?#]+\/[^/?#]+)(?:[/?#]|$)/.test(sender.url||''))return null;
         const result=await chrome.scripting.executeScript({target:{tabId:sender.tab.id,frameIds:[0]},world:'MAIN',func:MangaReaders.metadata,args:[msg.command?.action==='locate'&&Number.isInteger(msg.command.slot)?{action:'locate',slot:msg.command.slot}:null]});
         return result[0]?.result||null;
