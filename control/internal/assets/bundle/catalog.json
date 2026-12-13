@@ -703,7 +703,7 @@
       ]
     }
   ],
-  "version": "0.7.15",
+  "version": "0.7.16",
   "artifacts": [
     {
       "id": "ort-linux-arm64",
@@ -873,13 +873,13 @@
       "group": "application",
       "platform": "linux-arm64",
       "url": "embedded:engine/linux-arm64.gz",
-      "sha256": "3adc42d1c32b75da6ffa1bd074a1afd8eb3cb77fec0287d76c4d34f18e35c5b7",
+      "sha256": "78607ef23a9ea8594c9aefbb6e4578b759462381037effc484c2bfe32ad01ae9",
       "size": 1929176,
       "format": "gzip",
       "files": [
         {
           "path": "bin/manga-translator-server",
-          "sha256": "5d438ff7d7ab2983640809233cf87f59dfadbd546ec6048dfb25ca281472a389",
+          "sha256": "a9c42ae6e0b574f40256977d59d7b15f0e59e014a3d8df140af970d653a2966b",
           "size": 4237992,
           "executable": true
         }
@@ -5197,13 +5197,13 @@
       "group": "runtime",
       "platform": "linux-arm64",
       "url": "embedded:engine/tensorrt-server-linux-arm64.gz",
-      "sha256": "60cfabc46314af32e2e19f035d80e49ae8089e13c93bc8205a53f029c97bf02b",
-      "size": 1947653,
+      "sha256": "0dcff94c2dc90e2d7ad321d14923a28d3d14d690b03ca7a56fe203e886c0f9bd",
+      "size": 1947654,
       "format": "gzip",
       "files": [
         {
           "path": "runtime/tensorrt/10.14.1/manga-translator-trt",
-          "sha256": "34f744ebb115341b29aef7e655a1d2e62bb8d4f40cc55af4bf10dbad39017c42",
+          "sha256": "d645da7b38abfafff4c857a83ca7c39c5670e324a802fcdbd52d9b8bbf0a0c00",
           "size": 4310584,
           "executable": true
         }
