@@ -336,13 +336,18 @@ function partialEffectBubble(background,members,protectedRegions,result){
  for(const region of members){if(!polygon.validRegionMask(region,result))return null;const before=polygon.overlap(region.hitMask,background,result),inside=polygon.overlap(region.hitMask,clipped,result);if(!before||!inside||!before.intersectionArea||Math.abs(before.intersectionArea-inside.intersectionArea)>.01)return null;}
  return {...clipped,effectIntrusions:intrusions};
 }
-function bubblePresentation(result,mode,geometry){
+function bubblePresentation(result,mode,geometry,retry){
  if(mode!=='white'||!geometry||geometry.width!==result.width||geometry.height!==result.height||!Array.isArray(geometry.bubbles))return result;
  const candidates=geometry.bubbles.filter(background=>{try{return background.confidence>=.65&&validBox(background.bbox,result)&&whiteMask(background).area<=.4;}catch{return false;}}).sort((first,second)=>whiteMask(first).area-whiteMask(second).area);
  const assigned=new Map(),replacements=new Map();
  for(const region of result.regions){
   if(!whiteCandidate(region)||!validBox(region.bbox,result)||!validBox(region.box,result))continue;
-  const background=candidates.find(background=>bubbleSupport(background,result,region));
+  const background=candidates.find(background=>{
+   if(bubbleSupport(background,result,region))return true;
+   if(!retry?.has(region)||background.confidence<.70)return false;
+   const support=supportFor(background,region);
+   return support?.type==='text'&&support.inside>=.98&&support.interior>=.94&&coverage(background,result,region.bbox)>=.8;
+  });
   if(background){const members=assigned.get(background)||[];members.push(region);assigned.set(background,members);}
  }
  for(const [originalBackground,members]of assigned){
@@ -1408,8 +1413,42 @@ function forcedTextBox(result,region,saved,geometry){
  const plan=forcePlan(result,{...region,sourceInkBounds:undefined});
  return plan?.row.box||saved.box;
 }
-function forcePresentation(result,geometry){return {...result,regions:result.regions.map(r=>{
- if(!forceCandidate(r))return r;
+// Recognize small printed number grids, including tilted calendars. Require
+// two parallel runs of three consecutive numbers with a consistent row step.
+function printedNumberGrid(result,geometry){
+ const skipped=new Set(),cells=[];
+ const digits=s=>typeof s==='string'?s.normalize('NFKC').trim():'';
+ const bubbles=geometry?.width===result.width&&geometry.height===result.height?geometry.bubbles||[]:[];
+ for(const r of result.regions){
+  if(r.type!=='text'||r.manual||r.textEdited||r.manualRecognition||r.layoutOverride||r.displayOverride||r.ocrTruncated||r.ocrUnreliable||!validBox(r.bbox,result))continue;
+  const text=digits(r.text);
+  if(!/^\d{1,2}$/.test(text)||text!==digits(r.translation))continue;
+  const [l,t,right,bottom]=r.bbox,h=bottom-t;
+  if(h>Math.min(result.width,result.height)*.04||right-l>h*2||bubbles.some(b=>validBox(b.bbox,result)&&intersection(b.bbox,r.bbox)>0))continue;
+  cells.push({r,n:Number(text),x:(l+right)/2,y:(t+bottom)/2,h});
+ }
+ if(cells.length<6)return skipped;
+ const rows=[];
+ for(const a of cells){
+  const right=cells.filter(b=>b.x>a.x&&b.x-a.x<=a.h*6&&Math.abs(b.y-a.y)<=(b.x-a.x)*.4&&Math.abs(b.h-a.h)<=a.h*.4&&Math.abs(b.n-a.n)===1);
+  for(const b of right){
+   const dx=b.x-a.x,dy=b.y-a.y;
+   const c=cells.find(c=>c.n===2*b.n-a.n&&Math.abs(c.h-a.h)<=a.h*.4&&Math.hypot(c.x-b.x-dx,c.y-b.y-dy)<dx*.3);
+   if(c)rows.push([a,b,c]);
+  }
+ }
+ for(const row of rows)for(const other of rows){
+  const a=row[0],b=other[0],dx=b.x-a.x,dy=b.y-a.y,step=b.n-a.n;
+  if(dy<a.h||dy>a.h*7||Math.abs(dx)>dy*.5||Math.abs(step)<3)continue;
+  if(!row.every((p,i)=>other[i].n-p.n===step&&Math.hypot(other[i].x-p.x-dx,other[i].y-p.y-dy)<a.h*.8))continue;
+  for(const p of [...row,...other])skipped.add(p.r);
+ }
+ return skipped;
+}
+function forcePresentation(result,geometry){
+ const grid=printedNumberGrid(result,geometry);
+ return {...result,regions:result.regions.map(r=>{
+ if(!forceCandidate(r)||grid.has(r))return r;
  const saved=result.forcedRestorations?.[r.id],outlined=saved?.algorithm===outlinedRestoreAlgorithm;
  if(!saved||saved.key!==(outlined?outlinedKey(r,result):forceKey(r,result)))return r;
  const b=outlined?saved.box:forcedTextBox(result,r,saved,geometry);
@@ -1425,10 +1464,11 @@ function forcePresentation(result,geometry){return {...result,regions:result.reg
 async function forceRestore(result,job,request,current,progress,geometry){
  const saved={...(result.forcedRestorations||{})};let failed=0,source;
  if(!current())return null;
- if(result.regions.some(forceCandidate))await globalThis.MangaFonts?.ensure(result);
- for(const r of result.regions){
+ const grid=printedNumberGrid(result,geometry);
+ const candidates=result.regions.filter(r=>forceCandidate(r)&&!grid.has(r));
+ if(candidates.length)await globalThis.MangaFonts?.ensure(result);
+ for(const r of candidates){
   if(!current())return null;
-  if(!forceCandidate(r))continue;
   const existing=saved[r.id],outlined=existing?.algorithm===outlinedRestoreAlgorithm;
   if(existing?.key===(outlined?outlinedKey(r,result):forceKey(r,result))){
    if(outlined?!outlinedCaptionEvidence(r,result):!forcePlan(result,r)){failed++;continue;}
@@ -1844,8 +1884,97 @@ function tinyBalloonPresentation(result,geometry,allowEllipse){
  }
  return shown;
 }
+// Compare the compressed detector masks directly, without allocating page bitmaps.
+function sharedGlyphs(a,b,result){
+ for(const r of [a,b]){
+  const m=r.hitMask;
+  if(m?.kind!=='detector-text-region'||m.version!==1||m.sourceText!==r.text||m.imageWidth!==result.width||m.imageHeight!==result.height||
+     !r.bbox.every((v,i)=>v===m.sourceBox?.[i])||![m.width,m.height].every(n=>Number.isInteger(n)&&n>0&&n<=512)||
+     !Array.isArray(m.runs)||m.runs.length%2||m.runs.length>2*m.width*m.height)return false;
+  let end=0,count=0;
+  for(let i=0;i<m.runs.length;i+=2){
+   const start=m.runs[i],n=m.runs[i+1];
+   if(!Number.isInteger(start)||!Number.isInteger(n)||start<end||n<1||start+n>m.width*m.height)return false;
+   end=start+n;count+=n;
+  }
+  if(count<8||count!==m.pixels)return false;
+ }
+ if(a.hitMask.width!==b.hitMask.width||a.hitMask.height!==b.hitMask.height)return false;
+ const x=a.hitMask.runs,y=b.hitMask.runs;
+ let shared=0;
+ for(let i=0,j=0;i<x.length&&j<y.length;){
+  const xe=x[i]+x[i+1],ye=y[j]+y[j+1];
+  shared+=Math.max(0,Math.min(xe,ye)-Math.max(x[i],y[j]));
+  if(xe<=ye)i+=2;else j+=2;
+ }
+ return shared>=a.hitMask.pixels*.9;
+}
+function nestedDialogue(result,drop){
+ const rows=result.regions.filter(r=>r.type==='text'&&r.mode==='replace'&&r.hitMask&&!r.manual&&!r.textEdited&&!r.manualRecognition&&!r.nameEdit&&
+  !r.layoutOverride&&!r.displayOverride&&!r.ocrTruncated&&!r.ocrUnreliable&&!r.truncated&&r.fontStyle?.role!=='impact'&&validBox(r.bbox,result));
+ const clean=s=>(s||'').normalize('NFKC').replace(/[\s\p{P}]/gu,'');
+ const pairs=[];
+ for(const part of rows)for(const full of rows){
+  const area=boxArea(part.bbox);
+  if(part===full||boxArea(full.bbox)<area*1.2||intersection(part.bbox,full.bbox)<area*.95)continue;
+  const a=clean(part.text),b=clean(full.text);
+  if(a.length<4||a.length>=b.length||b.length>256||!sharedGlyphs(part,full,result))continue;
+  // Allow inserted glyphs from an adjacent column and one misread character.
+  const date=/年.*月.*日/u.test(a)&&/年.*月.*日/u.test(b);
+  const normalize=s=>date?s.replace(/[0-9一二三四五六七八九十〇]/gu,''):s;
+  const short=normalize(a),long=normalize(b);
+  let cursor=0,miss=0;
+  for(const ch of short){
+   const at=long.indexOf(ch,cursor);
+   if(at<0)miss++;else cursor=at+ch.length;
+  }
+  if(short.length>=4&&miss<=Math.floor(short.length/6))pairs.push({part,full,date});
+ }
+ // Keep the saved regions editable. Suppress only a confirmed display duplicate.
+ for(const {part,full,date} of pairs){
+  const a=clean(part.translation),b=clean(full.translation);
+  if(a.length<4||b.length<=a.length||!direct(full))continue;
+  if(b.includes(a)){
+   // A numeric suffix alone must not turn e.g. room 12 into room 312.
+   const at=b.indexOf(a);
+   if(!(/\d/.test(a[0])&&/\d/.test(b[at-1]))&&!(/\d/.test(a.at(-1))&&/\d/.test(b[at+a.length])))drop.add(part.id);
+   continue;
+  }
+  if(date&&[a,b].every(s=>/[0-9]+년[0-9]+월[0-9]+일/u.test(s))){
+   const normalize=s=>s.replace(/[0-9]+년[0-9]+월[0-9]+일/u,'');
+   if(normalize(a).length>=5&&normalize(b).includes(normalize(a)))drop.add(part.id);
+  }
+ }
+}
+
+// Retry only undersized automatic dialogue. Keep the original erasure mask;
+// use the validated bubble interior exclusively for lettering.
+function retrySmallDialogue(source,shown,geometry){
+ if(!geometry?.bubbles?.length||geometry.width!==source.width||geometry.height!==source.height)return shown;
+ const threshold=Math.round(source.width*14/720);
+ const retry=new Set();
+ for(let i=0;i<shown.regions.length;i++){
+  const r=shown.regions[i],s=source.regions[i];
+  if(!s||r.id!==s.id||s.type!=='text'||s.manual||s.textEdited||s.manualRecognition||s.layoutOverride||s.displayOverride||
+     s.fontStyle?.role==='impact'||!whiteCandidate(s)||!['white','restore','replace'].includes(r.mode)||!(textLayout(r)?.fontSize<threshold))continue;
+  retry.add(s);
+ }
+ if(!retry.size)return shown;
+ const candidates=bubblePresentation(source,'white',geometry,retry);
+ const regions=shown.regions.slice();
+ for(let i=0;i<regions.length;i++){
+  const r=regions[i],next=candidates.regions[i];
+  if(!retry.has(source.regions[i])||next.whiteBackground?.kind!=='bubble'||!direct(next))continue;
+  const improved={...r,box:next.box,fontSize:next.fontSize,automaticFontMaximum:next.automaticFontMaximum,automaticLayout:true};
+  if(!(textLayout(improved)?.fontSize>textLayout(r).fontSize))continue;
+  if(regions.some((peer,j)=>i!==j&&validBox(peer.box,shown)&&intersection(peer.box,next.box)>0))continue;
+  regions[i]=improved;
+ }
+ return {...shown,regions};
+}
 function resolvedDialogueDuplicates(result){
  const rows=result.regions,drop=new Set(),unions=new Map(),norm=s=>typeof s==='string'?s.normalize('NFKC').replace(/\s+/gu,''):'';
+ nestedDialogue(result,drop);
  for(const e of rows){if(e.type!=='effect'||e.manual||e.displayOverride||!(e.detectorConfidence<.35))continue;
   const text=norm(e.text);if([...text].length<3)continue;
   for(const r of rows){if(r.type!=='text'||r.manual||r.displayOverride||r.ocrTruncated||r.truncated||norm(r.text)!==text||!(r.detectorConfidence>=.4&&r.detectorConfidence>e.detectorConfidence+.1)||!['dialogue','narration','shout'].includes(r.fontStyle?.role))continue;
@@ -1872,6 +2001,7 @@ function presentation(result,mode,geometry,outsideMode='tooltip',restoration,lig
  if(force&&!lightweight)displayed=forcePresentation(displayed,geometry);
  displayed={...displayed,regions:displayed.regions.map((r,i)=>({...r,_sourceColor:result.regions[i]?._sourceColor||result.regions[i]?.color}))};
  const hasSounds=displayed.regions.some(r=>r.restorationScope==='sound-effect');
+ if(!lightweight)displayed=retrySmallDialogue(result,displayed,geometry);
  if(hasSounds&&globalThis.MangaFonts)displayed=MangaFonts.decorate(displayed,lightweight);
  if(globalThis.MangaRotation)displayed=MangaRotation.apply(displayed,textLayout,lightweight);
  const restoreSmallBalloons=!lightweight&&(outsideMode==='restore'||mode==='white');
