@@ -30,21 +30,21 @@
    else active--;
   }
  }
- async function asset(id,name){
+ async function asset(id,name,delta=false){
   const s=await settings();
-  const key=JSON.stringify([s.managementServer,s.server,s.token,id,name]);
+  const key=JSON.stringify([s.managementServer,s.server,s.token,id,name,delta]);
   if(!transfers.has(key)){
-   transfers.set(key,transfer(()=>download(s,id,name)).finally(()=>transfers.delete(key)));
+   transfers.set(key,transfer(()=>download(s,id,name,delta)).finally(()=>transfers.delete(key)));
   }
   return transfers.get(key);
  }
- async function download(s,id,name){
+ async function download(s,id,name,delta){
   // Only immutable native page assets can be assembled from separate reads.
   // Bounded ranges also work with older controllers' fixed write deadline.
   const ranged=['original.png','cleaned.png','mask.png'].includes(name);
   const parts=[];
   let offset=0,total,modified,native=false,failures=0;
-  const path='/assets/'+encodeURIComponent(id)+'/'+name;
+  const path='/assets/'+encodeURIComponent(id)+'/'+name+(delta&&name==='cleaned.png'?'?delta=1':'');
   for(;;){
    const controller=new AbortController();
    let timer,received=false;

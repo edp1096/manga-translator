@@ -132,13 +132,14 @@ const MangaChapterRuns=(()=>{
   const path='/pages/'+msg.page;
   if(msg.type==='chapterResult')return request(id,path);
   if(msg.type==='chapterUpload'){
-   if(msg.error)await request(id,path+'?failed=1',{method:'POST',body:msg.error.slice(0,900)});
-   else{
-    if(!msg.data?.startsWith('data:image/'))throw Error('원본 이미지를 읽을 수 없습니다.');
-    const blob=await (await fetch(msg.data)).blob();
-    await request(id,path,{method:'POST',body:blob});
+   if(msg.error){
+    await request(id,path+'?failed=1',{method:'POST',body:msg.error.slice(0,900)});
+    return false;
    }
-   return true;
+   if(!msg.data?.startsWith('data:image/'))throw Error('원본 이미지를 읽을 수 없습니다.');
+   const blob=await (await fetch(msg.data)).blob();
+   const response=await request(id,path,{method:'POST',body:blob});
+   return response?.accepted===true;
   }
   throw Error('지원하지 않는 회차 작업입니다.');
  }

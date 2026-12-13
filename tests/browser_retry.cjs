@@ -25,7 +25,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||path.resolve(__dirname,'
  assert.equal(await p.locator('[data-tip]').evaluateAll(nodes=>nodes.filter(node=>node.title.includes('뭐야?')).length),1);
  assert.deepEqual(await p.locator('[data-tip]').evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).cursor)),['help','help']);
  assert.match((await run()).message,/1장 완료/);assert.equal(await p.evaluate(()=>submissions),2);
- assert.deepEqual((await p.evaluate(()=>assets)).slice(-2).sort(),['job-2/cleaned.png','job-2/original.png']);
+ assert.deepEqual((await p.evaluate(()=>assets)).filter(a=>a.startsWith('job-2/')),['job-2/original.png']);
  await p.evaluate(key=>new Promise(resolve=>listeners[0]({type:'applyEdited',key,result:{width:400,height:600,regions:[]}},null,resolve)),key);
  assert.equal((await p.evaluate(key=>call({action:'export',key}),key)).kind,'original','empty dialogue export must use original');
  await p.evaluate(key=>new Promise(resolve=>listeners[0]({type:'applyEdited',key,result:{width:400,height:600,regions:[{id:'manual-1',manual:true,bbox:[20,20,160,80],box:[20,20,160,80],text:'',translation:'LATEST',fontSize:24,mode:'replace'}]}},null,resolve)),key);

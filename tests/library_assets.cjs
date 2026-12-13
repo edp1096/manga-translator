@@ -83,5 +83,13 @@ const bytes = async blob => Buffer.from(await blob.arrayBuffer());
     }
   })),native,90);
   assert.equal((await slow.asset('job','restored-v1.png')).size,10,'a progressing response must outlive the idle timeout');
+  const negotiated=library(async url=>{
+    const compact=new URL(url).searchParams.get('delta')==='1';
+    return new Response(compact?'MCD1':'png',{headers:{'Content-Type':compact?'application/vnd.manga.cleaned-delta':'image/png'}});
+  },native);
+  const [delta,png]=await Promise.all([negotiated.asset('job','cleaned.png',true),negotiated.asset('job','cleaned.png')]);
+  assert.equal(delta.type,'application/vnd.manga.cleaned-delta');
+  assert.equal(await delta.text(),'MCD1');
+  assert.equal(await png.text(),'png');
   console.log('PASS asset queue, range recovery, changed files, native fallback, progress and idle timeout');
 })().catch(error=>{console.error(error);process.exitCode=1;});

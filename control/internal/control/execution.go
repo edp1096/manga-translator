@@ -24,8 +24,26 @@ type ExecutionProfile struct {
 	Settings          Settings `json:"settings"`
 }
 
+func externalProvider(s Settings) bool {
+	switch s.Provider {
+	case "openai", "opencode-go", "gemini":
+		return true
+	default:
+		return false
+	}
+}
+
+// Mask the inactive backend on a copy so switching back restores local settings.
+func activeExecution(s Settings) Settings {
+	if externalProvider(s) {
+		s.LLMExecution = "cpu"
+	}
+	return s
+}
+
 func (m *Manager) validateExecution(s Settings) error {
-	if s.PageOCR != "" && (s.PageOCR != "tensorrt" || (s.OCR != "hayai-supernova-fp32" && s.OCR != "hayai-onnx-fp32-kv") || execution(s.OCRExecution) == "cpu" || s.LLMExecution != "cuda" || m.runtimeByID("tensorrt") == nil) {
+	s = activeExecution(s)
+	if s.PageOCR != "" && (s.PageOCR != "tensorrt" || (s.OCR != "hayai-supernova-fp32" && s.OCR != "hayai-onnx-fp32-kv") || execution(s.OCRExecution) == "cpu" || (!externalProvider(s) && s.LLMExecution != "cuda") || m.runtimeByID("tensorrt") == nil) {
 		return fmt.Errorf("선택한 구성은 TensorRT 페이지 OCR을 지원하지 않습니다")
 	}
 	if s.RestorationBackend != "" && s.RestorationBackend != "onnx" && s.RestorationBackend != "libtorch" {
@@ -80,7 +98,11 @@ func (m *Manager) executionProfiles() []ExecutionProfile {
 }
 
 func (m *Manager) executionProfilesFor(hardware HardwareInfo) []ExecutionProfile {
-	base := Settings{RestorationBackend: "onnx", Layout: "koharu-768", OCR: "hayai-int8", Model: "plamo-08b", ThreadsAuto: true, Threads: detectedCPU().RecommendedThreads, LLMExecution: "cpu", LayoutExecution: "cpu", OCRExecution: "cpu", Profile: "cpu"}
+	base := Settings{Provider: m.settings.Provider, RestorationBackend: "onnx", Layout: "koharu-768", OCR: "hayai-int8", Model: "plamo-08b", ThreadsAuto: true, Threads: detectedCPU().RecommendedThreads, LLMExecution: "cpu", LayoutExecution: "cpu", OCRExecution: "cpu", Profile: "cpu"}
+	if externalProvider(base) {
+		base.Model, base.LLMExecution = m.settings.Model, m.settings.LLMExecution
+		return m.visionProfiles(base, hardware)
+	}
 	profiles := []ExecutionProfile{{ID: "cpu", Name: "CPU · 저메모리", Note: "Koharu 768 / Hayai INT8 / PLaMo 0.8B · 성능 코어 기준 자동 스레드", Recommended: true, Settings: base}}
 	if m.runtimeByID("llama-vulkan") != nil {
 		gpu := base
@@ -193,6 +215,32 @@ func (m *Manager) executionProfilesFor(hardware HardwareInfo) []ExecutionProfile
 	return profiles
 }
 
+func (m *Manager) visionProfiles(base Settings, hardware HardwareInfo) []ExecutionProfile {
+	profiles := []ExecutionProfile{{ID: base.Profile, Name: "CPU · 저메모리", Note: "Koharu 768 / Hayai INT8 · 자동 스레드", Settings: base, Available: true, Recommended: true}}
+	for _, backend := range []string{"cuda", "directml"} {
+		if m.runtimeByID("ort-"+backend) == nil {
+			continue
+		}
+		gpu := base
+		gpu.Profile, gpu.OCR = "gpu-balanced", "hayai-onnx-fp32-kv"
+		gpu.LayoutExecution, gpu.OCRExecution = backend, backend
+		g, err := selectedGPU(gpu, hardware.GPUs)
+		if err != nil {
+			continue
+		}
+		gpu.GPU = g.ID
+		note := "Koharu 768 / Hayai FP32"
+		if m.runtimeByID("tensorrt") != nil && measuredTensorRTOCR(m.platform, gpu.OCR, g) {
+			gpu.PageOCR = "tensorrt"
+			note += " · 페이지 OCR TensorRT FP32"
+		}
+		profiles[0].Recommended = g.Vendor == "13b5"
+		profiles = append(profiles, ExecutionProfile{ID: gpu.Profile, Name: "GPU · 탐지·OCR", Note: note, Settings: gpu, Available: true, Recommended: !profiles[0].Recommended})
+		break
+	}
+	return profiles
+}
+
 func profileMemoryFits(g GPUInfo, gib uint64, availableRAM int64) bool {
 	if gib == 0 {
 		return true
@@ -207,6 +255,7 @@ func profileMemoryFits(g GPUInfo, gib uint64, availableRAM int64) bool {
 }
 
 func usesGPU(s Settings) bool {
+	s = activeExecution(s)
 	return s.RestorationBackend == "libtorch" || execution(s.LLMExecution) != "cpu" || execution(s.LayoutExecution) != "cpu" || execution(s.OCRExecution) != "cpu"
 }
 
@@ -237,6 +286,7 @@ func selectedGPU(s Settings, gpus []GPUInfo) (GPUInfo, error) {
 	if !usesGPU(s) {
 		return GPUInfo{}, nil
 	}
+	s = activeExecution(s)
 	compatible := func(g GPUInfo) bool {
 		if (s.LLMExecution == "cuda" || s.RestorationBackend == "libtorch") && !llmCUDASupported(g) {
 			return false

@@ -186,7 +186,32 @@ chrome.storage?.onChanged?.addListener((changes,area)=>{
  }
  if(area==='local'&&result&&(changes.fontPolicy||changes.workFontPolicies))updateEditorFonts().then(changed=>{if(changed)draw();}).catch(()=>{});
 });
-(async()=>{try{let saved;try{saved=await rpc({type:'loadEdit',id:job});}catch(error){saved=(await chrome.storage.local.get('edit:'+job))['edit:'+job];if(!saved)throw error;}if(!saved)throw Error('페이지의 편집 버튼으로 열어주세요.');fontScope={pageURL:saved.pageURL,tabId:saved.tabId};await updateEditorFonts().catch(()=>{});coverMode=saved.coverMode||'off';await loadCoverAppearance(saved);soundEffectRestoration=saved.soundEffectRestoration!==false;forceTooltipRestoration=saved.forceTooltipRestoration===true;lightweightDisplay=saved.lightweightDisplay===true;result=MangaRender.prepare(saved.result);baseResult=saved.baseResult;displayGeometry=saved.geometry;displayMode=saved.displayMode;outsideTextMode=saved.outsideTextMode;restoration=saved.restoration;[original,cleaned]=await Promise.all(['original.png','cleaned.png'].map(name=>rpc({type:'asset',id:job,name})));if(restoration?.version===1)restored=await rpc({type:'asset',id:job,name:restoration.asset||'restored-v1.png'});refreshRegions();await draw();tell(`${result.regions.length}개 영역`);}catch(e){tell(e.message);}})();
+async function loadEditorAssets(saved){
+ const {tabId,key}=saved;
+ // Release the snapshot before retaining the deferred loader.
+ saved=null;
+ async function load(name){
+  if(Number.isInteger(tabId)&&tabId>=0&&key&&chrome.tabs?.sendMessage){
+   try{
+    const reply=await chrome.tabs.sendMessage(tabId,{type:'getEditAsset',id:job,key,name});
+    if(typeof reply?.data==='string'&&reply.data)return reply.data;
+   }catch{} // The original tab may have navigated or closed.
+  }
+  return rpc({type:'asset',id:job,name});
+ }
+ let cleanedPromise;
+ function loadCleaned(){
+  return cleanedPromise??=load('cleaned.png').then(data=>
+   data?.startsWith?.('data:application/vnd.manga.cleaned-delta;')?
+    {delta:data,fallback:()=>rpc({type:'asset',id:job,name:'cleaned.png',full:true})}:data
+  ).catch(error=>{
+   cleanedPromise=undefined;
+   throw error;
+  });
+ }
+ return [await load('original.png'),loadCleaned];
+}
+(async()=>{try{let saved;try{saved=await rpc({type:'loadEdit',id:job});}catch(error){saved=(await chrome.storage.local.get('edit:'+job))['edit:'+job];if(!saved)throw error;}if(!saved)throw Error('페이지의 편집 버튼으로 열어주세요.');fontScope={pageURL:saved.pageURL,tabId:saved.tabId};const [assets]=await Promise.all([loadEditorAssets(saved),updateEditorFonts().catch(()=>{})]);[original,cleaned]=assets;coverMode=saved.coverMode||'off';await loadCoverAppearance(saved);soundEffectRestoration=saved.soundEffectRestoration!==false;forceTooltipRestoration=saved.forceTooltipRestoration===true;lightweightDisplay=saved.lightweightDisplay===true;result=MangaRender.prepare(saved.result);baseResult=saved.baseResult;displayGeometry=saved.geometry;displayMode=saved.displayMode;outsideTextMode=saved.outsideTextMode;restoration=saved.restoration;if(restoration?.version===1)restored=await rpc({type:'asset',id:job,name:restoration.asset||'restored-v1.png'});refreshRegions();await draw();tell(`${result.regions.length}개 영역`);}catch(e){tell(e.message);}})();
 
 setupCoverEditor();
 setupManualMask();

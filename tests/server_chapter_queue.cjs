@@ -348,7 +348,7 @@ async function recoverIncompleteBatch(browser) {
       await t.page.bringToFront();
       await t.page.evaluate(() => document.querySelector('main').scrollIntoView());
       const seen = await t.until(state => state.overlays === 2);
-      assert(seen.log.assets.some(([page, name]) => page === 3 && name === 'cleaned.png'));
+      assert(!seen.log.assets.some(([, name]) => name === 'cleaned.png'), 'Tooltip overlays need no cleaned raster');
     } else {
       assert.equal(s.batch.phase,'error');
       assert.deepEqual(s.log.results,[]);

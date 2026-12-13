@@ -232,6 +232,7 @@ func uploadChapterPage(w http.ResponseWriter, r *http.Request, q *chapterQueue, 
 		return
 	}
 	p := &run.Pages[i]
+	accepted := false
 	if p.Stage == "upload" {
 		if failed {
 			p.Stage = "error"
@@ -241,6 +242,7 @@ func uploadChapterPage(w http.ResponseWriter, r *http.Request, q *chapterQueue, 
 				action(w, err)
 				return
 			}
+			accepted = true
 			p.Stage = "queued"
 		}
 		if err := q.checkpoint(run); err != nil {
@@ -249,7 +251,7 @@ func uploadChapterPage(w http.ResponseWriter, r *http.Request, q *chapterQueue, 
 		}
 		q.dispatch()
 	}
-	respond(w, map[string]bool{"ok": true}, 200)
+	respond(w, map[string]bool{"ok": true, "accepted": accepted}, 200)
 }
 
 func chapterPageResult(w http.ResponseWriter, r *http.Request, q *chapterQueue, owner string) {

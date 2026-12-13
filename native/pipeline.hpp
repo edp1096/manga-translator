@@ -3,6 +3,14 @@
 #include "font_style.hpp"
 #include <functional>
 #include "image_ops.hpp"
+#include "clean_delta.hpp"
+inline PageImage cleaned_page(const fs::path& folder,const PageImage& original){
+ if(fs::is_regular_file(folder/"cleaned.png"))return load_page(folder/"cleaned.png");
+ if(!fs::is_regular_file(folder/"cleaned.delta"))return {};
+ PageImage page=original;
+ clean_delta::apply(folder,page.width,page.height,page.rgb);
+ return page;
+}
 #include "bubble_geometry.hpp"
 #include "display_detection_cache.hpp"
 #include "hit_geometry.hpp"
@@ -219,7 +227,7 @@ struct NativePipeline{
    if(hayai_kv_backend(config.value("ocr_backend",std::string{}))&&config.contains("ocr_verifier_dir")){
     for(const auto& item:isolated.masks)already.insert(item.first);std::unique_ptr<BaberuEngine> verifier;
     auto verifyComponents=[&](const PageImage& page,Box bounds,int scale,bool inverse){check_cancel();if(!verifier)verifier=std::make_unique<BaberuEngine>(root/config.at("ocr_verifier_dir").get<std::string>(),"int4",config.value("threads",4),OrtExecution{"cpu",0});auto crop=name_crop(page,bounds,scale,12);if(inverse)for(auto& pixel:crop.rgb)pixel=255-pixel;const auto scratch=folder/"crops"/"component-verifier.ppm";crop_ppm(scratch,crop,{0,0,crop.width,crop.height});const auto value=verifier->run(scratch,64);return value.stopped?verifier->tokenizer.decode(value.ids):std::string{};};
-    smallText=restoration_small_text(image,fs::is_regular_file(folder/"cleaned.png")?load_page(folder/"cleaned.png"):PageImage{},found,result.at("regions"),raw,check_cancel,readRestorationImage,verifyComponents,already);
+    smallText=restoration_small_text(image,cleaned_page(folder,image),found,result.at("regions"),raw,check_cancel,readRestorationImage,verifyComponents,already);
     auto cross=restoration_cross_ocr(image,found,result.at("regions"),raw,check_cancel,readRestorationImage,verifyComponents,already);
     for(auto& item:cross.masks)isolated.masks.emplace(item.first,std::move(item.second));for(auto it=cross.evidence.begin();it!=cross.evidence.end();++it)isolated.evidence[it.key()]=it.value();
    }
@@ -540,12 +548,12 @@ struct NativePipeline{
    const json input=references.is_array()?json{{"rowsToTranslate",wire.rows},{"contextOnly",references}}:wire.rows;
    json payload={{"model",config.at("llm_model")},{"temperature",0},{"max_tokens",translation_target.empty()?2048:translation_retry::budget(batch)+(styles?int(batch.size())*32:0)},{"stream",false},{"messages",json::array({{{"role","system"},{"content",system+columnGuide+(styles?font_style::instruction:std::string{})}},{{"role","user"},{"content",input.dump(-1,' ',false)}}})},{"response_format",{{"type","json_schema"},{"json_schema",{{"name","manga_translation"},{"strict",true},{"schema",{{"type","object"},{"properties",properties},{"required",wire.required},{"additionalProperties",false}}}}}}}};
    httplib::Client client(config.at("llm_host").get<std::string>(),config.at("llm_port").get<int>());client.set_connection_timeout(5);client.set_read_timeout(300);client.set_write_timeout(30);
-   const auto requestStart=Clock::now();auto response=client.Post("/v1/chat/completions",{{"Authorization","Bearer "+key}},payload.dump(),"application/json");require(bool(response),"Local Gemma API connection failed");json reply;
+   const auto requestStart=Clock::now();auto response=client.Post("/v1/chat/completions",{{"Authorization","Bearer "+key}},payload.dump(),"application/json");require(bool(response),"Translation API connection failed");json reply;
    if(response->status==200)reply=json::parse(response->body);
    else{
     const auto failure=json::parse(response->body,nullptr,false);
     const auto detail=failure.is_object()&&failure.contains("error")&&failure.at("error").is_object()?failure.at("error").value("message",std::string{}):std::string{};
-    require(response->status==500&&detail.find("does not match the expected peg-")!=std::string::npos,"Local Gemma API returned HTTP "+std::to_string(response->status));
+    require(response->status==500&&detail.find("does not match the expected peg-")!=std::string::npos,"Translation API returned HTTP "+std::to_string(response->status));
     // llama.cpp can reject the chat wrapper even after generating tokens. Reuse
     // its own registered template and enforce the original schema from token 1.
     const httplib::Headers headers={{"Authorization","Bearer "+key}};
@@ -1349,7 +1357,10 @@ struct NativePipeline{
  for(auto&r:regions){std::string id=std::to_string(r.at("id").get<int>());r["translation"]=translations.value(id,std::string{});if(rejected.count(id))r["translationVerificationFailed"]=true;if(reviewed.count(id))r["duplicateReview"]={{"source",r.at("text")},{"translation",r.at("translation")}};if(fontStyles.contains(id)&&!r.at("translation").get<std::string>().empty())r["fontStyle"]={{"version",1},{"role",fontStyles.at(id)},{"source","translation"}};if(!nonblank(r.at("text"))||!nonblank(r.at("translation"))||r.value("ocrTruncated",false)||ocr_punctuation::matches(r,w,h)){auto roi=expand_box(r.at("bbox").get<Box>(),3,w,h);for(int y=roi[1];y<roi[3];++y)for(int x=roi[0];x<roi[2];++x)removal[size_t(y)*w+x]=0;r["mode"]="tooltip";r["safe"]=false;}}
  ocr_punctuation_duplicate::retain_paint(removal,punctuationDuplicates,regions,w,h);
  ocr_punctuation_duplicate::retain_paint(removal,watermarkRows,regions,w,h);
- for(size_t i=0;i<removal.size();++i){if(!removal[i])for(int c=0;c<3;++c)paint[i*3+c]=im.rgb[i*3+c];removal[i]*=255;}write_png(folder/"cleaned.png",w,h,3,paint.data());write_png(folder/"mask.png",w,h,1,removal.data());timings["total_ms"]=ms(whole);
- return {{"width",w},{"height",h},{"nameWarnings",name_warnings},{"ocrWarnings",ocr_warnings},{"translationOrder",reading.evidence},{"regions",regions},{"target",target},{"displayVersion",2},{"layoutInputSize",layout_side},{"layoutMaskSize",mask_side},{"suppressedDetectionCount",suppressed},{"suppressedOcrCount",ocr_suppressed},{"darkRetry",retried},{"timings",timings},{"models",{{"layout",config.at("layout_model")},{"ocr",config.at("ocr_dir")},{"translation",config.at("llm_model")}}},{"runtime",{{"native",true},{"python",false},{"layout","ONNX Runtime"},{"ocr",config.value("ocr_backend",std::string("litert"))!="litert"?"ONNX Runtime":"LiteRT"},{"translation","local llama.cpp"},{"layoutExecution",config.value("layout_execution",std::string("cpu"))},{"pageOcrEngine",config.value("page_ocr_engine",std::string("default"))},{"ocrExecution",config.value("ocr_execution",std::string("cpu"))},{"ocrBackend",config.value("ocr_backend",std::string("litert"))},{"ocrEncoderExecution",config.value("ocr_execution",std::string("cpu"))},{"ocrDecoderExecution",config.value("ocr_backend",std::string("litert")).rfind("baberu-",0)==0?"cpu":config.value("ocr_execution",std::string("cpu"))},{"translationExecution",config.value("llm_execution",std::string("cpu"))}}}};
+ for(size_t i=0;i<removal.size();++i){if(!removal[i])for(int c=0;c<3;++c)paint[i*3+c]=im.rgb[i*3+c];removal[i]*=255;}
+ if(fs::exists(folder/"cleaned.png")||!clean_delta::save(folder,w,h,im.rgb,paint))
+  write_png(folder/"cleaned.png",w,h,3,paint.data());
+ write_png(folder/"mask.png",w,h,1,removal.data());timings["total_ms"]=ms(whole);
+ return {{"width",w},{"height",h},{"nameWarnings",name_warnings},{"ocrWarnings",ocr_warnings},{"translationOrder",reading.evidence},{"regions",regions},{"target",target},{"displayVersion",2},{"layoutInputSize",layout_side},{"layoutMaskSize",mask_side},{"suppressedDetectionCount",suppressed},{"suppressedOcrCount",ocr_suppressed},{"darkRetry",retried},{"timings",timings},{"models",{{"layout",config.at("layout_model")},{"ocr",config.at("ocr_dir")},{"translation",config.at("llm_model")}}},{"runtime",{{"native",true},{"python",false},{"layout","ONNX Runtime"},{"ocr",config.value("ocr_backend",std::string("litert"))!="litert"?"ONNX Runtime":"LiteRT"},{"translation",config.value("translation_provider",std::string("local llama.cpp"))},{"layoutExecution",config.value("layout_execution",std::string("cpu"))},{"pageOcrEngine",config.value("page_ocr_engine",std::string("default"))},{"ocrExecution",config.value("ocr_execution",std::string("cpu"))},{"ocrBackend",config.value("ocr_backend",std::string("litert"))},{"ocrEncoderExecution",config.value("ocr_execution",std::string("cpu"))},{"ocrDecoderExecution",config.value("ocr_backend",std::string("litert")).rfind("baberu-",0)==0?"cpu":config.value("ocr_execution",std::string("cpu"))},{"translationExecution",config.value("llm_execution",std::string("cpu"))}}}};
  }
 };

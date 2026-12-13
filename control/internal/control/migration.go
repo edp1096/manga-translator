@@ -17,7 +17,7 @@ import (
 
 // Only persistent user assets move between releases. Executables, extension
 // code, caches, process locks and logs always belong to the new installation.
-var migrationPaths = []string{"data/control-access-token", "data/library-groups.json", "config", "models", "runtime", "data/api-key", "data/native_api", "data/cover-jobs", "data/install-state.json", "data/downloads", AddedFontsPath}
+var migrationPaths = []string{"data/control-access-token", "data/library-groups.json", "config", "models", "runtime", "data/api-key", "data/translation-keys.json", "data/translation-usage.json", "data/native_api", "data/cover-jobs", "data/install-state.json", "data/downloads", AddedFontsPath}
 
 const migrationDir = ".data-import"
 

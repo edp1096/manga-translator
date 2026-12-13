@@ -451,12 +451,13 @@ func (m *Manager) libraryRoutes(mux *http.ServeMux) {
 			respond(w, map[string]string{"error": "잘못된 회차 주소"}, 400)
 			return
 		}
-		jobs, e := m.libraryJobs()
+		target := r.URL.Query().Get("target")
+		jobs, e := m.scanLibraryJobs(false, page, target)
 		if e != nil {
 			action(w, e)
 			return
 		}
-		v, e := m.savedJobs(jobs, page, r.URL.Query().Get("target"))
+		v, e := m.savedJobs(jobs, page, target)
 		if e != nil {
 			action(w, e)
 			return
@@ -482,6 +483,23 @@ func (m *Manager) libraryRoutes(mux *http.ServeMux) {
 		}
 		if e != nil {
 			http.NotFound(w, r)
+			return
+		}
+		if name == "cleaned.png" && absent(p) {
+			folder := filepath.Dir(p)
+			const mime = "application/vnd.manga.cleaned-delta"
+			if r.URL.Query().Get("delta") == "1" {
+				f, err := openCleanInput(folder, "cleaned.delta")
+				if err != nil {
+					http.NotFound(w, r)
+					return
+				}
+				defer f.Close()
+				w.Header().Set("Content-Type", mime)
+				http.ServeContent(w, r, "cleaned.delta", time.Time{}, f)
+				return
+			}
+			serveCleanDelta(w, r, folder)
 			return
 		}
 		http.ServeFile(w, r, p)

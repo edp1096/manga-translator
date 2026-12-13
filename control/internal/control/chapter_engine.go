@@ -192,7 +192,7 @@ func (t *chapterTask) submit() error {
 		"reservedID": t.job, "target": s.Target, "parallel": "true", "pageURL": s.PageURL,
 		"title": s.Title, "sourceURL": p.SourceURL, "page": strconv.Itoa(p.Page),
 		"contextFonts": strconv.FormatBool(!s.Lightweight), "contextReview": strconv.FormatBool(!s.Lightweight),
-		"displayGeometry": strconv.FormatBool(!s.Lightweight),
+		"displayGeometry": strconv.FormatBool(!s.Lightweight), "lightweightDisplay": strconv.FormatBool(s.Lightweight),
 	}
 	if string(s.Dictionary) != "{}" {
 		fields["dictionary"] = string(s.Dictionary)

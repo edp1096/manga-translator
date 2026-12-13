@@ -25,6 +25,7 @@ import (
 )
 
 type Settings struct {
+	Provider           string `json:"provider,omitempty"`
 	PageOCR            string `json:"pageOCR,omitempty"`
 	RestorationBackend string `json:"restorationBackend,omitempty"`
 	GPU                string `json:"gpu,omitempty"`
@@ -67,7 +68,8 @@ type ServiceState struct {
 	RSS     float64 `json:"rssMiB,omitempty"`
 }
 type Snapshot struct {
-	Profiles []ExecutionProfile `json:"profiles"`
+	Translation TranslationView    `json:"translation"`
+	Profiles    []ExecutionProfile `json:"profiles"`
 
 	Runtimes        []RuntimeState `json:"runtimes"`
 	Models          []ModelState   `json:"models"`
@@ -98,6 +100,8 @@ type managedProcess struct {
 	resource processResource
 }
 type Manager struct {
+	providerMu    sync.Mutex
+	relay         *translationRelay
 	chapters      *chapterQueue
 	coverOnce     sync.Once
 	covers        *coverWorkspace
@@ -344,6 +348,19 @@ func (m *Manager) artifactReady(a Artifact) bool {
 	return true
 }
 func (m *Manager) allReady() bool {
+	m.providerMu.Lock()
+	defer m.providerMu.Unlock()
+	return m.readyForStart()
+}
+func (m *Manager) readyForStart() bool {
+	m.mu.Lock()
+	s := m.settings
+	m.mu.Unlock()
+	if externalProvider(s) {
+		if _, _, err := m.providerCredentialsLocked(s.Provider); err != nil {
+			return false
+		}
+	}
 	if !supportedPlatform(m.platform) || !m.hasSelection() {
 		return false
 	}
@@ -632,6 +649,16 @@ func (m *Manager) writeNativeConfig() error {
 	cfg["ja_ko_sound_effects"] = json.RawMessage(defaultSoundEffects)
 	cfg["default_usage_notes"] = json.RawMessage(defaultUsageNotes)
 	cfg["llm_execution"] = execution(settings.LLMExecution)
+	if externalProvider(settings) {
+		_, model, err := m.providerCredentials(settings.Provider)
+		if err != nil {
+			return err
+		}
+		delete(cfg, "llm_protocol")
+		cfg["llm_model"] = settings.Provider + "/" + model
+		cfg["llm_execution"] = "api"
+		cfg["translation_provider"] = settings.Provider
+	}
 	cfg["layout_execution"] = execution(settings.LayoutExecution)
 	cfg["ocr_execution"] = execution(settings.OCRExecution)
 	if ort := m.runtimeForSettings("ort", settings); ort != nil && ort.Library != "" {
@@ -701,6 +728,9 @@ func (m *Manager) configureRestoration(cfg map[string]any, settings Settings, gp
 	return nil
 }
 func (m *Manager) UpdateSettings(settings Settings) error {
+	m.mu.Lock()
+	settings.Provider = m.settings.Provider
+	m.mu.Unlock()
 	if settings.Profile == torsoProfileID {
 		if _, reason := m.torsoDevice(settings, HardwareReport()); reason != "" {
 			return errors.New(reason)
@@ -736,6 +766,9 @@ func (m *Manager) UpdateSettings(settings Settings) error {
 		return fmt.Errorf("API를 중지한 뒤 설정을 바꾸세요")
 	}
 	defer m.mu.Unlock()
+	if settings.Provider != m.settings.Provider {
+		return fmt.Errorf("번역 서비스가 변경됐습니다. 다시 시도하세요")
+	}
 	if err := writeJSON(filepath.Join(m.root, "config", "control.json"), settings); err != nil {
 		return err
 	}
@@ -748,7 +781,9 @@ func (m *Manager) Start() error {
 	if err := m.ctx.Err(); err != nil {
 		return err
 	}
-	if !m.allReady() {
+	m.providerMu.Lock()
+	defer m.providerMu.Unlock()
+	if !m.readyForStart() {
 		return fmt.Errorf("먼저 필요한 파일을 준비하세요")
 	}
 	m.mu.Lock()
@@ -840,35 +875,7 @@ func (m *Manager) start(ctx context.Context) error {
 	settings := m.settings
 	modelID := settings.Model
 	m.mu.Unlock()
-	model := m.modelForGroup(modelID, "translation")
-	if model == nil {
-		return fmt.Errorf("번역 모델을 선택하세요")
-	}
-	args := []string{"-m", filepath.Join(m.root, filepath.FromSlash(model.Path)), "--device", "none", "--gpu-layers", "0", "--no-op-offload", "--threads", fmt.Sprint(threads), "--threads-batch", fmt.Sprint(threads), "--ctx-size", "4096", "--parallel", "1", "--batch-size", "512", "--ubatch-size", "512", "--flash-attn", "off", "--cache-ram", "0", "--host", "127.0.0.1", "--port", fmt.Sprint(LLMPort), "--alias", modelID, "--api-key-file", filepath.Join(m.root, "data", "api-key"), "--jinja", "--reasoning", "off", "--reasoning-budget", "0", "--n-predict", "2048"}
-	if slots, _ := parallelSlots(settings, HardwareReport()); slots > 1 {
-		for i := 0; i+1 < len(args); i++ {
-			switch args[i] {
-			case "--parallel":
-				args[i+1] = fmt.Sprint(slots)
-			case "--ctx-size":
-				args[i+1] = fmt.Sprint(slots * 4096)
-			}
-		}
-	}
-	args = llmExecutionArgs(args, settings.LLMExecution)
-	args = llmMemoryArgs(args, settings.LLMExecution, m.platform)
-	args, modelArgsError := m.llmModelArgs(args, *model, settings.LLMExecution)
-	if modelArgsError != nil {
-		return modelArgsError
-	}
-	r := m.runtimeForSettings("llama", settings)
-	if r == nil {
-		return fmt.Errorf("번역 런타임을 찾을 수 없습니다")
-	}
-	binary, err := safeDestination(m.root, r.Executable)
-	if err != nil {
-		return err
-	}
+	var err error
 	visionBinary := filepath.Join(m.root, "bin", "manga-translator-server"+ext)
 	if settings.PageOCR == "tensorrt" {
 		visionBinary, err = m.runtimeExecutable("tensorrt")
@@ -879,11 +886,46 @@ func (m *Manager) start(ctx context.Context) error {
 			return err
 		}
 	}
-	if e := m.launch("llm", binary, args); e != nil {
-		return e
-	}
-	if e := m.waitHealthy(ctx, "llm", LLMPort, 3*time.Minute); e != nil {
-		return e
+	if externalProvider(settings) {
+		if err = m.startTranslationRelay(settings); err != nil {
+			return err
+		}
+	} else {
+		model := m.modelForGroup(modelID, "translation")
+		if model == nil {
+			return fmt.Errorf("번역 모델을 선택하세요")
+		}
+		args := []string{"-m", filepath.Join(m.root, filepath.FromSlash(model.Path)), "--device", "none", "--gpu-layers", "0", "--no-op-offload", "--threads", fmt.Sprint(threads), "--threads-batch", fmt.Sprint(threads), "--ctx-size", "4096", "--parallel", "1", "--batch-size", "512", "--ubatch-size", "512", "--flash-attn", "off", "--cache-ram", "0", "--host", "127.0.0.1", "--port", fmt.Sprint(LLMPort), "--alias", modelID, "--api-key-file", filepath.Join(m.root, "data", "api-key"), "--jinja", "--reasoning", "off", "--reasoning-budget", "0", "--n-predict", "2048"}
+		if slots, _ := parallelSlots(settings, HardwareReport()); slots > 1 {
+			for i := 0; i+1 < len(args); i++ {
+				switch args[i] {
+				case "--parallel":
+					args[i+1] = fmt.Sprint(slots)
+				case "--ctx-size":
+					args[i+1] = fmt.Sprint(slots * 4096)
+				}
+			}
+		}
+		args = llmExecutionArgs(args, settings.LLMExecution)
+		args = llmMemoryArgs(args, settings.LLMExecution, m.platform)
+		args, modelArgsError := m.llmModelArgs(args, *model, settings.LLMExecution)
+		if modelArgsError != nil {
+			return modelArgsError
+		}
+		r := m.runtimeForSettings("llama", settings)
+		if r == nil {
+			return fmt.Errorf("번역 런타임을 찾을 수 없습니다")
+		}
+		binary, err := safeDestination(m.root, r.Executable)
+		if err != nil {
+			return err
+		}
+		if e := m.launch("llm", binary, args); e != nil {
+			return e
+		}
+		if e := m.waitHealthy(ctx, "llm", LLMPort, 3*time.Minute); e != nil {
+			return e
+		}
 	}
 	if e := m.checkVisionStartupMemory(systemInfo(m.root)); e != nil {
 		return e
@@ -1036,6 +1078,7 @@ func (m *Manager) Stop() error {
 	return nil
 }
 func (m *Manager) stopProcesses() {
+	defer m.stopTranslationRelay()
 	for _, name := range []string{"vision", "llm"} {
 		m.mu.Lock()
 		p := m.processes[name]
@@ -1099,6 +1142,10 @@ func (m *Manager) monitor() {
 				s.Managed = true
 				s.PID = p.cmd.Process.Pid
 			}
+			if name == "llm" && externalProvider(m.settings) && s.Ready && (m.phase == "running" || m.phase == "starting") {
+				s.Managed = true
+				s.URL = ""
+			}
 			m.services[name] = s
 			phase := m.phase
 			m.mu.Unlock()
@@ -1144,6 +1191,13 @@ func (m *Manager) Snapshot() Snapshot {
 			ready = false
 		}
 	}
+	translation := m.translationView(snapshotSettings)
+	if externalProvider(snapshotSettings) {
+		profile := translation.Profiles[snapshotSettings.Provider]
+		configured := profile.HasKey && validTranslationModel.MatchString(profile.Model)
+		groups["translation"] = &Component{ID: "translation", Name: "대사 번역", Ready: configured}
+		ready = ready && configured
+	}
 	components := []Component{}
 	for _, id := range order {
 		if g := groups[id]; g != nil {
@@ -1163,7 +1217,7 @@ func (m *Manager) Snapshot() Snapshot {
 		services = append(services, s)
 	}
 	hardware := hardwareSnapshot()
-	return Snapshot{TensorRTOCRGPUs: m.tensorRTOCRGPUs(snapshotSettings.OCR, hardware.GPUs), Profiles: m.executionProfilesFor(hardware), Runtimes: runtimes, Models: models, Version: Version, Platform: m.platform, Supported: supportedPlatform(m.platform), Root: m.root, Ready: ready, Busy: m.busy, Phase: m.phase, Error: m.lastError, Progress: m.progress, Components: components, Services: services, Settings: snapshotSettings, ExtensionID: m.extensionID, ExtensionPath: filepath.Join(m.root, "extension"), Licenses: m.catalog.Licenses, System: systemInfo(m.root), Hardware: hardware}
+	return Snapshot{Translation: translation, TensorRTOCRGPUs: m.tensorRTOCRGPUs(snapshotSettings.OCR, hardware.GPUs), Profiles: m.executionProfilesFor(hardware), Runtimes: runtimes, Models: models, Version: Version, Platform: m.platform, Supported: supportedPlatform(m.platform), Root: m.root, Ready: ready, Busy: m.busy, Phase: m.phase, Error: m.lastError, Progress: m.progress, Components: components, Services: services, Settings: snapshotSettings, ExtensionID: m.extensionID, ExtensionPath: filepath.Join(m.root, "extension"), Licenses: m.catalog.Licenses, System: systemInfo(m.root), Hardware: hardware}
 }
 func (m *Manager) ReadLog(name string) (string, error) {
 	if name != "control" && name != "llm" && name != "vision" {

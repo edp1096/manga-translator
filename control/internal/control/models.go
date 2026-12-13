@@ -59,7 +59,7 @@ func (m *Manager) hasSelection() bool {
 	return m.hasSelectionForSettings(s)
 }
 func (m *Manager) hasSelectionForSettings(s Settings) bool {
-	return len(m.catalog.Models) == 0 || (m.modelForGroup(s.Model, "translation") != nil && m.modelForGroup(s.Layout, "layout") != nil && m.modelForGroup(s.OCR, "ocr") != nil)
+	return len(m.catalog.Models) == 0 || ((externalProvider(s) || m.modelForGroup(s.Model, "translation") != nil) && m.modelForGroup(s.Layout, "layout") != nil && m.modelForGroup(s.OCR, "ocr") != nil)
 }
 func (m *Manager) selectedArtifacts() []Artifact {
 	m.mu.Lock()
@@ -71,7 +71,10 @@ func (m *Manager) selectedArtifactsForSettings(s Settings) []Artifact {
 	if len(m.catalog.Models) == 0 {
 		return m.catalog.Artifacts
 	}
-	ids := []string{s.Layout, s.OCR, s.Model}
+	ids := []string{s.Layout, s.OCR}
+	if !externalProvider(s) {
+		ids = append(ids, s.Model)
+	}
 	if s.Profile == torsoProfileID {
 		ids = append(ids, torsoModelID)
 	}
@@ -108,6 +111,9 @@ func (m *Manager) artifactsForSettings(ids []string, application bool, settings 
 			dependencySettings.LLMExecution = "cpu"
 		}
 		for _, dependency := range model.Dependencies {
+			if dependency == "llama" && externalProvider(settings) {
+				continue
+			}
 			if r := m.runtimeForSettings(dependency, dependencySettings); r != nil {
 				for _, artifactID := range r.artifactIDs() {
 					wanted[artifactID] = true

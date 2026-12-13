@@ -142,16 +142,24 @@ func TestChapterTranslateDurableAdmission(t *testing.T) {
 	})
 
 	// Supply the original images out of order, then leave the client idle.
-	for _, n := range []int{3, 2, 1} {
+	upload := func(n int, wantAccepted bool) {
 		uri := fmt.Sprintf("http://spark.test:8794/api/library/chapters/%s/pages/%d", run.ID, n)
 		r := httptest.NewRequest("POST", uri, strings.NewReader(fmt.Sprintf("original-%d", n)))
 		r.Header.Set("Authorization", f.auth)
 		w := httptest.NewRecorder()
 		f.handler.ServeHTTP(w, r)
-		if w.Code != 200 {
+		var reply map[string]bool
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || !reply["ok"] {
 			t.Fatalf("upload %d: %s", n, w.Body)
 		}
+		if got, present := reply["accepted"]; !present || got != wantAccepted {
+			t.Fatalf("upload %d: want accepted=%t, got %s", n, wantAccepted, w.Body)
+		}
 	}
+	upload(3, true)
+	upload(3, false)
+	upload(2, true)
+	upload(1, true)
 	first, second := f.next(), f.next()
 	if first.page == 2 {
 		first, second = second, first

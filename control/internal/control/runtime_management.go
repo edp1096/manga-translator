@@ -24,6 +24,9 @@ type RuntimeState struct {
 }
 
 func (m *Manager) requiredRuntimeIDs(settings Settings) map[string]bool {
+	if externalProvider(settings) {
+		settings.Model = ""
+	}
 	result := map[string]bool{}
 	if settings.PageOCR == "tensorrt" {
 		result["tensorrt"] = true
@@ -69,6 +72,9 @@ func (m *Manager) runtimeFilesExist(r Runtime) bool {
 }
 
 func (m *Manager) protectedRuntimeFiles(id string, settings Settings) map[string]bool {
+	if externalProvider(settings) {
+		settings.Model = ""
+	}
 	protected := map[string]bool{}
 	ids := []string{settings.Layout, settings.OCR, settings.Model}
 	if settings.RestorationBackend == "libtorch" {

@@ -530,7 +530,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
           form.append('parallel','true');
           if(!options.lightweightDisplay)form.append('displayGeometry','true');
         }
-        form.append('contextFonts',String(target==='Korean'&&!options.lightweightDisplay));form.append('contextReview',String(target==='Korean'&&!options.lightweightDisplay));form.append('image',blob,'page.png');form.append('target',target);form.append('pageURL',(sender.tab?.url||'').slice(0,8192));form.append('title',(sender.tab?.title||'').slice(0,1024));if(typeof msg.sourceURL==='string'&&msg.sourceURL.length<=8192)form.append('sourceURL',msg.sourceURL);if(Number.isInteger(msg.page)&&msg.page>0)form.append('page',String(msg.page));
+        form.append('lightweightDisplay',String(!!options.lightweightDisplay));form.append('contextFonts',String(target==='Korean'&&!options.lightweightDisplay));form.append('contextReview',String(target==='Korean'&&!options.lightweightDisplay));form.append('image',blob,'page.png');form.append('target',target);form.append('pageURL',(sender.tab?.url||'').slice(0,8192));form.append('title',(sender.tab?.title||'').slice(0,1024));if(typeof msg.sourceURL==='string'&&msg.sourceURL.length<=8192)form.append('sourceURL',msg.sourceURL);if(Number.isInteger(msg.page)&&msg.page>0)form.append('page',String(msg.page));
         if(msg.type==='createDraft')form.append('draft','true');
         if(dictionary?.entries.length||dictionary?.interjections?.length||dictionary?.dialects)form.append('dictionary',JSON.stringify(dictionary));
         return (await api('/api/jobs',{method:'POST',body:form})).json();
@@ -641,7 +641,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
       }
       case 'asset':{
         if(!['original.png','cleaned.png','mask.png','result.json','restored-v1.png','restored-sfx-v1.png'].includes(msg.name)&&!/^manual-[0-9a-f]{32}\.png$/.test(msg.name))throw Error('Invalid asset');
-        return encoded(await MangaLibrary.asset(msg.id,msg.name));
+        return encoded(await MangaLibrary.asset(msg.id,msg.name,msg.name==="cleaned.png"&&!msg.full));
       }
       case 'edit':return MangaEditorSessions.open(msg,sender);
       case 'loadEdit':return MangaEditorSessions.load(msg.id,sender);

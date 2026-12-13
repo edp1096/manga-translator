@@ -2426,6 +2426,61 @@ function paintExposure(ctx,result,mode,appearance,coverImage){
   ctx.restore();
  }
 }
+function applyCleanDelta(ctx,width,height,bytes){
+ if(!(bytes instanceof Uint8Array)||bytes.length<16||bytes.length>8*1024*1024)return false;
+ const pixels=width*height,end=bytes.length-4;
+ const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.length);
+ if(view.getUint32(0)!==0x4d434431||view.getUint32(4,true)!==width||view.getUint32(8,true)!==height||
+    !width||!height||pixels>40000000)return false;
+ let hash=2166136261;
+ for(let i=0;i<end;i++)hash=Math.imul(hash^bytes[i],16777619);
+ if((hash>>>0)!==view.getUint32(end,true))return false;
+ // Validate every run before changing any pixels, without storing a run list.
+ let next=0;
+ for(let pos=12;pos<end;){
+  if(end-pos<8)return false;
+  const start=view.getUint32(pos,true),count=view.getUint32(pos+4,true);
+  if(!count||start<next||start+count>pixels)return false;
+  next=start+count;pos+=8+count*3;
+  if(pos>end)return false;
+ }
+ // Only read back strips touched by a run. Avoid an extra full-page
+ // RGBA allocation, especially on long vertical pages.
+ const rows=Math.max(1,Math.floor(131072/width));
+ let strip,first=0,last=0;
+ for(let pos=12;pos<end;){
+  let pixel=view.getUint32(pos,true),left=view.getUint32(pos+4,true);pos+=8;
+  while(left){
+   if(pixel>=last){
+    if(strip)ctx.putImageData(strip,0,first/width);
+    const y=Math.floor(pixel/width);
+    strip=ctx.getImageData(0,y,width,Math.min(rows,height-y));
+    first=y*width;last=first+strip.height*width;
+   }
+   const rgba=strip.data,n=Math.min(left,last-pixel);
+   for(let i=0,dst=(pixel-first)*4;i<n;i++,dst+=4){
+    rgba[dst]=bytes[pos++];rgba[dst+1]=bytes[pos++];rgba[dst+2]=bytes[pos++];
+   }
+   pixel+=n;left-=n;
+  }
+ }
+ if(strip)ctx.putImageData(strip,0,first/width);
+ return true;
+}
+function reconstructClean(canvas,original,width,height,url){
+ if(typeof url!=='string'||!width||!height||width*height>40000000||
+    original.width!==width||original.height!==height)return false;
+ const comma=url.indexOf(',');
+ if(comma<0||!/^data:[^,]*;base64$/i.test(url.slice(0,comma))||url.length-comma-1>4*Math.ceil(8*1024*1024/3))return false;
+ const raw=atob(url.slice(comma+1));
+ if(raw.length<16||raw.length>8*1024*1024)return false;
+ const bytes=new Uint8Array(raw.length);
+ for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+ canvas.width=width;canvas.height=height;
+ const ctx=canvas.getContext('2d',{willReadFrequently:true});
+ ctx.drawImage(original,0,0);
+ return applyCleanDelta(ctx,width,height,bytes);
+}
 async function render(canvas,result,original,cleaned,restored,coverMode='off',unavailable,paintedStyles,appearance,coverImage){
  result=prepare(result);
  if(globalThis.MangaFonts){await MangaFonts.ensure(result);result=MangaFonts.decorate(result);}
@@ -2466,22 +2521,31 @@ async function render(canvas,result,original,cleaned,restored,coverMode='off',un
  }
  const replacing=result.regions.filter(r=>r.mode==='replace'&&!r.manual&&direct(r));
  if(replacing.length){
-  let clean;
+  let clean,temporary;
   try{
    if(!cleaned)throw Error('글자를 지운 페이지 이미지를 불러올 수 없습니다.');
-   clean=await image(cleaned);
+   const source=typeof cleaned==='function'?await cleaned():cleaned;
+   if(source&&typeof source==='object'&&'delta' in source){
+    const temp=document.createElement('canvas');
+    try{
+     if(reconstructClean(temp,originalImage,result.width,result.height,source.delta))clean=temporary=temp;
+    }catch{/* Fall back to the full PNG on decoding or canvas errors. */}
+    if(!clean){temp.width=temp.height=0;clean=await image(await source.fallback());}
+   }else clean=await image(source);
    if(clean.width!==result.width||clean.height!==result.height)throw Error('글자를 지운 페이지의 크기가 다릅니다.');
   }catch(error){
    clean=null;
    for(const region of replacing)locallyUnavailable(region,error);
   }
-  if(clean)for(const region of replacing){
-   protect(!explicitTextEdit(region));
-   const [x1,y1,x2,y2]=region.bbox;
-   const x=Math.max(0,x1-3),y=Math.max(0,y1-3);
-   const w=Math.min(result.width,x2+3)-x,h=Math.min(result.height,y2+3)-y;
-   ctx.drawImage(clean,x,y,w,h,x,y,w,h);
-  }
+  try{
+   if(clean)for(const region of replacing){
+    protect(!explicitTextEdit(region));
+    const [x1,y1,x2,y2]=region.bbox;
+    const x=Math.max(0,x1-3),y=Math.max(0,y1-3);
+    const w=Math.min(result.width,x2+3)-x,h=Math.min(result.height,y2+3)-y;
+    ctx.drawImage(clean,x,y,w,h,x,y,w,h);
+   }
+  }finally{if(temporary)temporary.width=temporary.height=0;}
  }
  for(const region of result.regions)if(region.mode==='white'){
   if(region.whiteBackground?.kind==='tiny-balloon-ink'&&!direct(region)){unavailable?.add(region.id);continue;}

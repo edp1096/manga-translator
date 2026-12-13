@@ -32,6 +32,9 @@ func (m *Manager) runtimeForSettings(family string, settings Settings) *Runtime 
 	id := family
 	switch family {
 	case "llama":
+		if externalProvider(settings) {
+			return nil
+		}
 		if backend := execution(settings.LLMExecution); backend != "cpu" {
 			id = "llama-" + backend
 		}
@@ -189,6 +192,9 @@ func (m *Manager) runtimeLibraryDirs(service string) ([]string, error) {
 	m.mu.Lock()
 	settings := m.settings
 	m.mu.Unlock()
+	if service == "llm" && externalProvider(settings) {
+		return nil, nil
+	}
 	if service == "vision" && settings.PageOCR == "tensorrt" {
 		ids = append(ids, "tensorrt")
 	}
@@ -213,7 +219,7 @@ func (m *Manager) runtimeLibraryDirs(service string) ([]string, error) {
 			}
 		}
 	}
-	if m.platform == "windows-amd64" && execution(settings.LLMExecution) != "cpu" {
+	if m.platform == "windows-amd64" && execution(activeExecution(settings).LLMExecution) != "cpu" {
 		dirs = append(dirs, filepath.Join(m.root, "bin"))
 	}
 	return dirs, nil

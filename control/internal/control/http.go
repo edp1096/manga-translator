@@ -19,6 +19,7 @@ import (
 func (m *Manager) Handler() http.Handler {
 	mux := http.NewServeMux()
 	m.libraryRoutes(mux)
+ m.translationRoutes(mux)
 	m.chapterRoutes(mux)
 	m.usageRoutes(mux)
 	m.dialogueStyleRoutes(mux)
@@ -352,11 +353,15 @@ func (m *Manager) Handler() http.Handler {
 			respond(w, map[string]string{"error": "업데이트 설치가 진행 중입니다"}, 409)
 			return
 		}
-		mux.ServeHTTP(w, r)
+		mux.ServeHTTP(remoteJSONResponse(w, r), r)
 	})
 }
 func respond(w http.ResponseWriter, v any, status int) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if rw, ok := w.(*remoteJSONWriter); ok && status == http.StatusOK {
+		rw.respond(v)
+		return
+	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }

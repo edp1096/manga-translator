@@ -4,6 +4,8 @@
  import DialogueStyles from './DialogueStyles.svelte';
  import UsageNotes from './UsageNotes.svelte';
  import Fonts from './Fonts.svelte';
+ import TranslationProvider from './TranslationProvider.svelte';
+ import {translationProviderNames} from './translationProviders.js';
  import Icon from './Icon.svelte';
  import InfoPopover from './InfoPopover.svelte';
  import Library from './Library.svelte';
@@ -29,7 +31,7 @@
   mobileMenuOpen=false;
   mobileMenuButton?.focus();
  }
- function showView(next){
+ function showView(next){if(next!==view)providerDraft=null;
   if(mobileMenuOpen){
    mobileMenuOpen=false;
    if(view!==next)window.scrollTo(0,0);
@@ -52,7 +54,7 @@
  const incompatible=model=>model.group==='ocr'&&((model.backend==='litert'&&state?.settings.ocrExecution&&state.settings.ocrExecution!=='cpu')||(isBaberu(model)&&state?.settings.ocrExecution==='directml'));
  const engineLabel=model=>model.selected&&model.group==='ocr'&&state?.settings?.pageOCR==='tensorrt'?'TensorRT FP32 · 페이지 및 편집 OCR':model.backend==='libtorch'?'LibTorch · CUDA':isBaberu(model)?`ONNX Runtime · ${model.backend==='baberu-int4'?'INT4':'FP16'} 인코더 / INT8 디코더`:['onnx-v2-kv','onnx-v27-kv'].includes(model.backend)?'ONNX Runtime · FP32 + KV 캐시':'LiteRT · KV 캐시';
  const tensorRTProvider=$derived(state?.runtimes?.some(r=>r.id==='ort-directml')?'directml':'cuda');
- const canUseTensorRT=$derived(draftLLM==='cuda'&&!!state?.tensorRTOCRGPUs?.includes(draftGPU));
+ const canUseTensorRT=$derived((external||draftLLM==='cuda')&&!!state?.tensorRTOCRGPUs?.includes(draftGPU));
  function saveExecution(){
   const pageOCR=draftOCR==='tensorrt'?'tensorrt':'';
   const settings={...state.settings,restorationBackend:draftRestoration,llmExecution:draftLLM,layoutExecution:draftLayout,ocrExecution:pageOCR?tensorRTProvider:draftOCR,pageOCR,gpu:draftGPU,autoStart:draftAuto,threads:Number(draftThreads),threadsAuto:Number(draftThreads)===0};
@@ -60,10 +62,18 @@
   if(executionKeys.some(key=>(settings[key]||'')!==(state.settings[key]||(key==='restorationBackend'?'onnx':''))))settings.profile='custom';
   return act('settings',settings);
  }
- const chosen=()=>Boolean(state?.settings.layout&&state?.settings.ocr&&state?.settings.model);
+ let providerDraft=$state(null);
+ const provider=$derived(state?.translation?.provider||'local');
+ const external=$derived(provider!=='local'&&Object.hasOwn(translationProviderNames,provider));
+ const profileUsage=$derived(state?.translation?.profiles?.[provider]);
+ const providerName=$derived(translationProviderNames[provider]);
+ const count=value=>(value??0).toLocaleString('ko-KR');
+ const usage=$derived(`요청 ${count(profileUsage?.requests)}회 · 입력 ${count(profileUsage?.inputTokens)} / 출력 ${count(profileUsage?.outputTokens)} 토큰`);
+ const chosen=()=>Boolean(state?.settings.layout&&state?.settings.ocr&&(external?profileUsage?.model:state.settings.model));
  const dataLocked=()=>acting||state?.busy||quitting||['starting','stopping'].includes(state?.phase);
  const locked=()=>acting||state?.busy||running()||quitting;
- const selectedName=group=>group==='exposure'?(state?.models?.some(m=>m.group===group&&m.installed)?'설치됨':'선택 다운로드'):group==='restoration'?(state?.settings?.restorationBackend==='libtorch'?'LibTorch CUDA · API 시작 시 상주 로딩':state?.models?.some(m=>m.id==='manga-lama'&&m.installed)?'설치됨 · 복원 사용 가능':'선택 기능 · 복원하려면 다운로드하세요'):state?.models?.find(m=>m.group===group&&m.selected)?.name||'모델을 선택하세요';
+ const selectedName=group=>group==='translation'&&external?`${providerName} · ${profileUsage?.model||'모델 미선택'}`:
+  group==='exposure'?(state?.models?.some(m=>m.group===group&&m.installed)?'설치됨':'선택 다운로드'):group==='restoration'?(state?.settings?.restorationBackend==='libtorch'?'LibTorch CUDA · API 시작 시 상주 로딩':state?.models?.some(m=>m.id==='manga-lama'&&m.installed)?'설치됨 · 복원 사용 가능':'선택 기능 · 복원하려면 다운로드하세요'):state?.models?.find(m=>m.group===group&&m.selected)?.name||'모델을 선택하세요';
  const remoteServer=!['localhost','127.0.0.1','[::1]'].includes(location.hostname);
  const menuGroups=[
   ['개요','blue',[['overview','grid','개요']]],
@@ -94,7 +104,7 @@
  const title=()=>running()?'번역 API 실행 중':state?.phase==='starting'?'번역 API 시작 중':state?.phase==='stopping'?'번역 API 중지 중':state?.phase==='preparing'?'번역 환경 준비 중':state?.phase==='paused'?'다운로드 일시 정지':state?.ready?'번역 API 실행 대기':chosen()?'번역에 필요한 파일 준비':'번역 환경 설정 필요';
  async function request(path,body,timeout=12000){const options=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Manga-Control':'1'},body:JSON.stringify(body)};const response=await fetch('/api/'+path,{...options,signal:AbortSignal.timeout(timeout)});const value=await response.json();if(!response.ok)throw Error(value.error||'요청을 처리하지 못했습니다.');return value;}
  async function refresh(){if(quitting)return;try{const priorPhase=state?.phase;const next=await request('state');if(state?.version&&next.version!==state.version){location.reload();return;}state=next;offline=false;if(priorPhase!==next.phase&&['importing','imported'].includes(next.phase))migrationOpen=true;const u=await request('update/state');appUpdate=u.update;updateResult=u.result||null;if(['downloading','restarting'].includes(appUpdate?.status))restartExpected=true;else restartExpected=false;if(state.phase==='imported'&&priorPhase!=='imported')draftLoaded=false;const saved=JSON.stringify(state.settings);if(!draftLoaded||saved!==lastSettings){lastSettings=saved;draftThreads=state.settings.threadsAuto?0:state.settings.threads;draftAuto=state.settings.autoStart;draftRestoration=state.settings.restorationBackend||'onnx';draftLLM=state.settings.llmExecution||'cpu';draftLayout=state.settings.layoutExecution||'cpu';draftOCR=state.settings.pageOCR||state.settings.ocrExecution||'cpu';draftGPU=state.settings.gpu||'';draftLoaded=true;}}catch(e){offline=true;}}
- async function applyProfile(profile){draftLoaded=false;await act('settings',{...profile.settings,restorationBackend:profile.settings.restorationBackend||'onnx',autoStart:state.settings.autoStart});}
+ async function applyProfile(profile){draftLoaded=false;await act('settings',{...profile.settings,provider:state.settings.provider,restorationBackend:profile.settings.restorationBackend||'onnx',autoStart:state.settings.autoStart});}
  async function act(path,body={}){if(acting)return;acting=true;error='';notice='';try{await request(path,body);if(['settings','models/select','models/clear'].includes(path))draftLoaded=false;await refresh();}catch(e){error=e.message;}finally{acting=false;}}
  function extensionMessage(message){return new Promise((resolve,reject)=>{if(!globalThis.chrome?.runtime?.sendMessage||!state?.extensionId){reject(Error('확장을 설치한 뒤 이 화면을 새로고침하세요.'));return;}chrome.runtime.sendMessage(state.extensionId,message,response=>{if(chrome.runtime.lastError){reject(Error('확장이 아직 연결되지 않았습니다. 설치 후 이 화면을 새로고침하세요.'));return;}if(!response?.ok){reject(Error(response?.error||'확장 응답을 받지 못했습니다.'));return;}resolve(response.value);});});}
  async function probe(){if(probing)return;probing=true;try{extension=await extensionMessage({type:'control-status'});}catch{extension={installed:false,connected:false};}finally{probing=false;}}
@@ -125,7 +135,7 @@
   if(state.phase==='paused')return '다운로드가 일시 정지됐습니다.';
   if(state.phase==='importing')return '이전 버전 데이터를 가져오고 있습니다.';
   if(state.ready)return '필수 구성 준비 완료';
-  return chosen()?'다운로드 또는 확인이 필요한 구성이 있습니다.':'프리셋을 적용하거나 필수 모델 3종을 선택하세요.';
+  return chosen()?'다운로드 또는 확인이 필요한 구성이 있습니다.':'프리셋을 적용하거나 영역 탐지·글자 인식 모델과 번역 방식을 선택하세요.';
  });
  let migrationPanel=$state(),migrationOpen=$state(false),setupOptions=$state();
  function setSetupSectionsOpen(open){
@@ -203,7 +213,8 @@
      <div class="api-overview-header">
       <div>
        <h2 id="api-overview-title">{state ? title() : '번역 상태 확인 중'}</h2>
-       {#if state}<p>준비된 구성 <strong>{state.components.filter(component=>component.ready).length} / 5</strong></p>{/if}
+       {#if state}<p>준비된 구성 <strong>{state.components.filter(component=>component.ready).length} / {state.components.length}</strong></p>{/if}
+       {#if external}<p class="translation-overview"><strong>{selectedName('translation')}</strong><br/>{usage}</p>{/if}
       </div>
       <div class="overview-actions">
        {#if state?.phase==='preparing'}
@@ -262,7 +273,7 @@
     {@render appUpdatePanel()}
    {:else if view==='setup'}
     <div class="page-heading setup-heading">
-     <div class="heading-title"><h1>모델 선택과 설치</h1><InfoPopover title="설치 관리"><p>영역 탐지·글자 인식·대사 번역 모델을 선택한 뒤 다운로드하세요. 선택한 모델에 필요한 런타임을 함께 받습니다.</p></InfoPopover></div>
+     <div class="heading-title"><h1>모델 선택과 설치</h1><InfoPopover title="설치 관리"><p>세부 구성의 대사 번역에서 로컬 모델이나 외부 API를 선택하세요. 외부 API를 사용해도 영역 탐지와 글자 인식은 이 기기에서 처리합니다.</p></InfoPopover></div>
     </div>
     <section class="card setup-plan" aria-labelledby="setup-plan-title">
      <div class="setup-plan-header">
@@ -271,7 +282,7 @@
      </div>
      <dl class="setup-selection">
       {#each [['layout','영역 탐지','blue'],['ocr','글자 인식','violet'],['translation','대사 번역','teal']] as [group,label,accent]}
-       <div data-accent={accent}><dt>{label}</dt><dd>{selectedName(group)}</dd></div>
+       <div data-accent={accent}><dt>{label}</dt><dd>{selectedName(group)}{#if group==='translation'&&external}<small>{usage}</small>{/if}</dd></div>
       {/each}
       {#if state?.settings?.profile==='cuda-12b-qat-torso'}<div data-accent="teal"><dt>노출 가림</dt><dd>기본 검출 + 몸통 가림 · SAM 2.1 Tiny</dd></div>{/if}
      </dl>
@@ -314,6 +325,12 @@
     {#each modelGroups as [group,label]}
      <details class="card setup-disclosure setup-model-group" data-group={group}>
       {@render setupSummary(label,selectedName(group))}
+      {#if group==='translation'&&state?.translation}
+       <div class="setup-disclosure-body">
+        <TranslationProvider onselect={value=>providerDraft=value} translation={state.translation} locked={locked()} request={async(path,body)=>request(path.replace(/^\/?api\//,''),body,60000)} {refresh}/>
+       </div>
+      {/if}
+      {#if group!=='translation'||(!external&&(!providerDraft||providerDraft==='local'))}
       <div class="model-grid setup-disclosure-body">{#each state?.models?.filter(m=>m.group===group)||[] as model}
        <article class="card model-card" class:selected={model.selected} class:incompatible={incompatible(model)}>
         <div class="setup-inline-heading"><h3>{model.name}</h3><InfoPopover title={model.name}><p>모델 {bytes(model.size)}</p>
@@ -328,12 +345,13 @@
  <button class="button destructive" disabled={locked()} onclick={async()=>{await act('models/delete',{id:model.id});deleteID='';}}>삭제 확인</button></div></ActionDialog>{/if}
        </article>
       {/each}</div>
+      {/if}
      </details>
     {/each}
 
      <details class="card setup-disclosure">
       {@render setupSummary('실행 설정')}
-      <div class="settings-card setup-disclosure-body"><div class="settings-fields"><label class="toggle-label"><input type="checkbox" bind:checked={draftAuto} disabled={running()||state?.busy}/><span>설치가 완료된 선택 모델로 API 자동 실행</span></label><label class="threads-label"><span>사용할 CPU 스레드</span><select bind:value={draftThreads} disabled={!state||running()||state?.busy}><option value={0}>자동 · {state?.hardware?.cpu?.recommendedThreads||'—'}개 권장</option>{#each Array.from({length:state?.system.cpus||1},(_,i)=>i+1) as count}<option value={count}>{count}개</option>{/each}</select></label><label class="threads-label"><span>대사 번역</span><select bind:value={draftLLM} disabled={locked()||state?.models?.find(m=>m.selected&&m.group==='translation')?.llm?.cpuOnly}><option value="cpu">CPU</option>{#if state?.runtimes?.some(r=>r.id==='llama-vulkan')}<option value="vulkan">GPU · Vulkan</option>{/if}{#if state?.runtimes?.some(r=>r.id==='llama-cuda')}<option value="cuda">GPU · CUDA (NVIDIA)</option>{/if}</select></label>
+      <div class="settings-card setup-disclosure-body"><div class="settings-fields"><label class="toggle-label"><input type="checkbox" bind:checked={draftAuto} disabled={running()||state?.busy}/><span>설치가 완료된 선택 모델로 API 자동 실행</span></label><label class="threads-label"><span>사용할 CPU 스레드</span><select bind:value={draftThreads} disabled={!state||running()||state?.busy}><option value={0}>자동 · {state?.hardware?.cpu?.recommendedThreads||'—'}개 권장</option>{#each Array.from({length:state?.system.cpus||1},(_,i)=>i+1) as count}<option value={count}>{count}개</option>{/each}</select></label>{#if !external}<label class="threads-label"><span>대사 번역</span><select bind:value={draftLLM} disabled={locked()||state?.models?.find(m=>m.selected&&m.group==='translation')?.llm?.cpuOnly}><option value="cpu">CPU</option>{#if state?.runtimes?.some(r=>r.id==='llama-vulkan')}<option value="vulkan">GPU · Vulkan</option>{/if}{#if state?.runtimes?.some(r=>r.id==='llama-cuda')}<option value="cuda">GPU · CUDA (NVIDIA)</option>{/if}</select></label>{/if}
 <label class="threads-label"><span>영역 탐지</span><select bind:value={draftLayout} disabled={locked()}><option value="cpu">CPU</option>{#if state?.runtimes?.some(r=>r.id==='ort-cuda')}<option value="cuda">GPU · CUDA</option>{/if}{#if state?.runtimes?.some(r=>r.id==='ort-directml')}<option value="directml">GPU · DirectML</option>{/if}</select></label>
 <div class="threads-label">
  <div class="setting-heading"><label for="execution-page-ocr">글자 인식</label>{#if draftOCR==='tensorrt'}<InfoPopover title="글자 인식"><p>페이지의 글자와 편집에서 직접 지정한 범위의 글자를 모두 TensorRT로 읽습니다.</p></InfoPopover>{/if}</div>
@@ -468,6 +486,8 @@
  .setup-selection{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:8px;margin:14px 0 0}
  .setup-selection>div{padding:9px 11px;min-width:0;border:1px solid var(--border);border-radius:7px;overflow-wrap:anywhere;background:var(--panel-inset)}
  .setup-selection dt{font-size:11px;color:var(--accent-ink)}
+ .translation-overview,.setup-selection dd{overflow-wrap:anywhere}
+ .setup-selection dd small{display:block;margin-top:4px;color:var(--setup-muted);font-size:11px;font-weight:400}
  .setup-selection dd{margin:4px 0 0;font-size:13px;font-weight:650}
  .setup-import-link{margin-top:12px}
  .setup-transfer{margin:12px 0 0;padding:12px}

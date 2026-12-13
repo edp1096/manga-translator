@@ -20,6 +20,16 @@ static void request_stop(int){stop_requested=1;}
 #ifdef _WIN32
 static BOOL WINAPI console_stop(DWORD){stop_requested=1;return TRUE;}
 #endif
+// Only discard temporary OCR inputs for newly submitted lightweight jobs.
+static void discard_light_crops(const fs::path& folder,const json& request){
+ if(!request.value("lightweightDisplay",false))return;
+ std::error_code ec;
+ const auto dir=folder/"crops";
+ if(!fs::is_directory(fs::symlink_status(dir,ec)))return;
+ for(fs::directory_iterator it(dir,ec),end;!ec&&it!=end;it.increment(ec)){
+  if(it->path().extension()==".ppm"&&fs::is_regular_file(it->symlink_status(ec)))fs::remove(it->path(),ec);
+ }
+}
 static bool valid_id(const std::string&s){static const std::regex pattern("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");return std::regex_match(s,pattern);}
 static std::string random_hex(size_t bytes){auto data=secure_bytes(bytes);std::ostringstream out;out<<std::hex<<std::setfill('0');for(auto v:data)out<<std::setw(2)<<int(v);return out.str();}
 static std::string job_id(){auto s=random_hex(16);s[12]='4';s[16]="89ab"[std::stoi(s.substr(16,1),nullptr,16)%4];return s.substr(0,8)+"-"+s.substr(8,4)+"-"+s.substr(12,4)+"-"+s.substr(16,4)+"-"+s.substr(20);}
@@ -91,6 +101,7 @@ if(page_worker){
   auto result=engine.process(folder,request.at("target").get<std::string>(),progress,dictionary,
                              request.value("contextFonts",false),request.value("contextReview",false),
                              request.value("displayGeometry",false)?&geometry:nullptr);
+  discard_light_crops(folder,request);
   if(!geometry.is_null())result["displayGeometry"]=std::move(geometry);
   if(dictionary.contains("entries")&&result.value("nameWarnings",json::array()).empty())result["nameDictionary"]={{"id",dictionary.value("id",std::string{})},{"revision",dictionary.value("revision",std::string{})}};
   result["maxRssMiB"]=peak_rss_mib();atomic_json(folder/"result.json",result);return 0;
@@ -155,7 +166,7 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
  };
  server.set_pre_routing_handler([&](const httplib::Request&req,httplib::Response&res){auto origin=req.get_header_value("Origin");if(origin.rfind("chrome-extension://",0)==0){res.set_header("Access-Control-Allow-Origin",origin);res.set_header("Access-Control-Allow-Methods","GET,POST,OPTIONS");res.set_header("Access-Control-Allow-Headers","Authorization,Content-Type");res.set_header("Access-Control-Allow-Private-Network","true");res.set_header("Vary","Origin");}if(req.method=="OPTIONS"){res.status=204;return httplib::Server::HandlerResponse::Handled;}if(req.path.rfind("/api/",0)==0&&!token_equal(req.get_header_value("Authorization"),token)&&!device_authorized(req.get_header_value("Authorization"))){reply(res,{{"error","Invalid access token"}},401);return httplib::Server::HandlerResponse::Handled;}return httplib::Server::HandlerResponse::Unhandled;});
  server.set_exception_handler([&](const httplib::Request&,httplib::Response&res,std::exception_ptr ep){try{std::rethrow_exception(ep);}catch(const std::exception&e){reply(res,{{"error",std::string(e.what()).substr(0,1000)}},500);}catch(...){reply(res,{{"error","Internal error"}},500);}});
- server.Get("/health",[&](const httplib::Request&,httplib::Response&res){std::lock_guard<std::mutex> lock(mutex);reply(res,{{"ok",true},{"version","0.7.16-native"},{"native",true},{"pageOcrEngine",config.value("page_ocr_engine",std::string("default"))},{"jobLocksVersion",1},{"jobStore",jobs.u8string()},{"restorationBackend",config.value("inpaint_backend",std::string("onnx"))},{"restorationReady",bool(pipeline.resident_restorer)},{"active",active.size()+manual_active.load()},{"maxRssMiB",peak_rss_mib()},{"models",{{"layout",config.at("layout_model")},{"ocr",config.at("ocr_dir")},{"ocrBackend",config.value("ocr_backend",std::string("litert"))},{"translation",config.at("llm_model")}}}});});
+ server.Get("/health",[&](const httplib::Request&,httplib::Response&res){std::lock_guard<std::mutex> lock(mutex);reply(res,{{"ok",true},{"version","0.7.17-native"},{"native",true},{"pageOcrEngine",config.value("page_ocr_engine",std::string("default"))},{"jobLocksVersion",1},{"jobStore",jobs.u8string()},{"restorationBackend",config.value("inpaint_backend",std::string("onnx"))},{"restorationReady",bool(pipeline.resident_restorer)},{"active",active.size()+manual_active.load()},{"maxRssMiB",peak_rss_mib()},{"models",{{"layout",config.at("layout_model")},{"ocr",config.at("ocr_dir")},{"ocrBackend",config.value("ocr_backend",std::string("litert"))},{"translation",config.at("llm_model")}}}});});
  const int slots=std::clamp(config.value("parallel_pages",0),0,10);
 #if defined(__linux__) && defined(__aarch64__)
  const bool server_queue=slots>1;
@@ -241,6 +252,7 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
    write_png(folder/"original.png",im.width,im.height,3,im.rgb.data());
    json metadata={{"target",target},{"backend","native-local"},{"dictionary",dictionary},{"contextFonts",target=="Korean"&&req.has_file("contextFonts")&&req.get_file_value("contextFonts").content=="true"}};
    if(draft)metadata["draft"]=true;
+   if(req.has_file("lightweightDisplay")&&req.get_file_value("lightweightDisplay").content=="true")metadata["lightweightDisplay"]=true;
    if(reserved)metadata["reservedID"]=id;
    if(parallel&&req.has_file("displayGeometry")&&req.get_file_value("displayGeometry").content=="true")metadata["displayGeometry"]=true;
    if(target=="Korean"&&req.has_file("contextReview")&&req.get_file_value("contextReview").content=="true")metadata["contextReview"]=true;
@@ -251,7 +263,7 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
    atomic_json(folder/"request.json",metadata);
    if(draft){
     // A manual editing page has source assets but no detector/OCR/LLM work.
-    fs::copy_file(folder/"original.png",folder/"cleaned.png");
+    if(!clean_delta::save(folder,im.width,im.height,im.rgb,im.rgb))fs::copy_file(folder/"original.png",folder/"cleaned.png");
     const std::vector<uint8_t> mask(size_t(im.width)*im.height,0);write_png(folder/"mask.png",im.width,im.height,1,mask.data());
     const json result={{"width",im.width},{"height",im.height},{"target",target},{"regions",json::array()},{"displayVersion",2},{"manualDraft",true}};
     atomic_json(folder/"result.json",result);atomic_json(folder/"status.json",{{"status","done"}});
@@ -282,7 +294,21 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
   cv.notify_all();reply(res,{{"id",id}});
  });
  server.Get(R"(/api/jobs/([0-9a-f-]+))",[&](const httplib::Request&req,httplib::Response&res){std::string id=req.matches[1];if(!valid_id(id)||!fs::is_directory(jobs/id)){reply(res,{{"error","Not found"}},404);return;}JobLease job_lease(jobs,id);if(!job_lease){reply(res,{{"error","Job is being deleted; retry later"}},409);return;}if(!valid_id(id)){reply(res,{{"error","Not found"}},404);return;}{std::lock_guard<std::mutex> lock(mutex);const auto failure=terminal_errors.find(id);if(failure!=terminal_errors.end()){reply(res,{{"status","error"},{"error",failure->second}});return;}}auto s=read_job_snapshot(jobs/id);if(s.is_null()){reply(res,{{"error","Not found"}},404);return;}reply(res,s);});
- server.Get(R"(/api/jobs/([0-9a-f-]+)/([^/]+))",[&](const httplib::Request&req,httplib::Response&res){std::string id=req.matches[1],name=req.matches[2];if(!valid_id(id)||!fs::is_directory(jobs/id)){reply(res,{{"error","Not found"}},404);return;}JobLease job_lease(jobs,id);if(!job_lease){reply(res,{{"error","Job is being deleted; retry later"}},409);return;}if(!valid_id(id)||(name!="original.png"&&name!="cleaned.png"&&name!="mask.png"&&name!="result.json"&&name!="restored-v1.png"&&name!="restored-sfx-v1.png"&&!std::regex_match(name,std::regex("manual-[0-9a-f]{32}\\.png")))||!fs::is_regular_file(jobs/id/name)){reply(res,{{"error","Not found"}},404);return;}res.set_content(read_text(jobs/id/name),name=="result.json"?"application/json":"image/png");res.set_header("Cache-Control","no-store");});
+ server.Get(R"(/api/jobs/([0-9a-f-]+)/([^/]+))",[&](const httplib::Request&req,httplib::Response&res){std::string id=req.matches[1],name=req.matches[2];if(!valid_id(id)||!fs::is_directory(jobs/id)){reply(res,{{"error","Not found"}},404);return;}JobLease job_lease(jobs,id);if(!job_lease){reply(res,{{"error","Job is being deleted; retry later"}},409);return;}if(name=="cleaned.png"&&!fs::exists(jobs/id/name)&&fs::is_regular_file(jobs/id/"cleaned.delta")){
+  try{
+   // Legacy readers need a full PNG. Serialize this memory-heavy path only.
+   static std::mutex legacy_png;
+   std::lock_guard<std::mutex> guard(legacy_png);
+   auto page=load_page(jobs/id/"original.png");
+   clean_delta::apply(jobs/id,page.width,page.height,page.rgb);
+   std::string png;
+   auto emit=[](void* dest,void* buf,int n){static_cast<std::string*>(dest)->append(static_cast<char*>(buf),n);};
+   require(stbi_write_png_to_func(emit,&png,page.width,page.height,3,page.rgb.data(),page.width*3)!=0,"PNG encoding failed");
+   res.set_content(std::move(png),"image/png");res.set_header("Cache-Control","no-store");
+  }catch(const std::exception&){reply(res,{{"error","Cannot restore cleaned page"}},500);}
+  return;
+ }
+ if(!valid_id(id)||(name!="original.png"&&name!="cleaned.png"&&name!="mask.png"&&name!="result.json"&&name!="restored-v1.png"&&name!="restored-sfx-v1.png"&&!std::regex_match(name,std::regex("manual-[0-9a-f]{32}\\.png")))||!fs::is_regular_file(jobs/id/name)){reply(res,{{"error","Not found"}},404);return;}res.set_content(read_text(jobs/id/name),name=="result.json"?"application/json":"image/png");res.set_header("Cache-Control","no-store");});
  // A display slot owns its pipeline until the request finishes. Even legacy
  // requests reserve the job here, since they write the same caches and crops.
  struct DisplaySlot {std::string job;std::unique_ptr<NativePipeline> engine;};
@@ -528,7 +554,7 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
    outcome["result"]=view.at("result");reply(res,outcome);
   }catch(const std::exception& error){reply(res,{{"error",error.what()}},400);}
  });
- server.Get("/api/ping",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true},{"version","0.7.16-native"},{"manualDraftVersion",1},{"dialectMapping",!pipeline.uses_plamo()},{"automaticDialect",!pipeline.uses_plamo()},{"contextReview",!pipeline.uses_plamo()}});});
+ server.Get("/api/ping",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true},{"version","0.7.17-native"},{"manualDraftVersion",1},{"dialectMapping",!pipeline.uses_plamo()},{"automaticDialect",!pipeline.uses_plamo()},{"contextReview",!pipeline.uses_plamo()}});});
  server.Post("/api/shutdown",[&](const httplib::Request&,httplib::Response&res){reply(res,{{"ok",true}});stop_requested=1;});
  std::signal(SIGINT,request_stop);std::signal(SIGTERM,request_stop);
 #ifdef _WIN32
@@ -545,7 +571,11 @@ const std::string listen_host=config.at("host");require(listen_host=="127.0.0.1"
   catch(const std::exception& save_error){std::cerr<<id<<" status save failed "<<save_error.what()<<std::endl;}
   std::cerr<<id<<" error "<<message<<std::endl;
  };
- std::thread worker([&](){for(;;){std::pair<std::string,std::string> next;{std::unique_lock<std::mutex> lock(mutex);cv.wait(lock,[&]{return stopping||!queue.empty();});if(stopping&&queue.empty())break;next=queue.front();queue.pop_front();}auto folder=jobs/next.first;try{require(!stopping,"Server stopping; retry this page");require(available_kib()>=3*1024*1024,"Insufficient available memory; retry later");auto progress=[&](std::string phase){require(!stopping,"Server stopping; retry this page");atomic_json(folder/"status.json",{{"status",phase}});std::cerr<<next.first<<' '<<phase<<std::endl;};json result;{std::lock_guard<std::mutex> inference_lock(inference_mutex);const auto dictionary=checked_dictionary(read_json(folder/"request.json").value("dictionary",json::object()),next.second);result=pipeline.process(folder,next.second,progress,dictionary,read_json(folder/"request.json").value("contextFonts",false),read_json(folder/"request.json").value("contextReview",false));if(dictionary.contains("entries")&&result.value("nameWarnings",json::array()).empty())result["nameDictionary"]={{"id",dictionary.value("id",std::string{})},{"revision",dictionary.value("revision",std::string{})}};}result["maxRssMiB"]=peak_rss_mib();atomic_json(folder/"result.json",result);atomic_json(folder/"status.json",{{"status","done"}});std::cerr<<next.first<<" done "<<result["timings"]<<std::endl;}catch(const std::exception&e){job_failed(next.first,e);}release_heap();{std::lock_guard<std::mutex> lock(mutex);active.erase(next.first);job_leases.erase(next.first);}cleanup();}});
+ std::thread worker([&](){for(;;){std::pair<std::string,std::string> next;{std::unique_lock<std::mutex> lock(mutex);cv.wait(lock,[&]{return stopping||!queue.empty();});if(stopping&&queue.empty())break;next=queue.front();queue.pop_front();}auto folder=jobs/next.first;try{require(!stopping,"Server stopping; retry this page");require(available_kib()>=3*1024*1024,"Insufficient available memory; retry later");auto progress=[&](std::string phase){require(!stopping,"Server stopping; retry this page");atomic_json(folder/"status.json",{{"status",phase}});std::cerr<<next.first<<' '<<phase<<std::endl;};json result;{std::lock_guard<std::mutex> inference_lock(inference_mutex);const auto request=read_json(folder/"request.json");
+ const auto dictionary=checked_dictionary(request.value("dictionary",json::object()),next.second);
+ result=pipeline.process(folder,next.second,progress,dictionary,request.value("contextFonts",false),request.value("contextReview",false));
+ discard_light_crops(folder,request);
+ if(dictionary.contains("entries")&&result.value("nameWarnings",json::array()).empty())result["nameDictionary"]={{"id",dictionary.value("id",std::string{})},{"revision",dictionary.value("revision",std::string{})}};}result["maxRssMiB"]=peak_rss_mib();atomic_json(folder/"result.json",result);atomic_json(folder/"status.json",{{"status","done"}});std::cerr<<next.first<<" done "<<result["timings"]<<std::endl;}catch(const std::exception&e){job_failed(next.first,e);}release_heap();{std::lock_guard<std::mutex> lock(mutex);active.erase(next.first);job_leases.erase(next.first);}cleanup();}});
  std::vector<std::thread> page_workers;
 #ifdef __linux__
  for(int i=0;i<slots;++i)page_workers.emplace_back([&](){

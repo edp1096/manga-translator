@@ -42,6 +42,22 @@ let forceTooltipRestoration=false,soundEffectRestoration=true;
 let lightweightDisplay=false,displayMode='auto',outsideTextMode='tooltip',displayRevision=0,displayBusy=false,displayMessage='',displayPaused=false,displayTask=null,displayTimer=0,exporting=false,pendingDisplayMode;
 let nameMessage='',nameBusy=false;
 const tinyBalloonSources=new WeakMap();
+// A cleaned raster is required only for native replacement rows. Keep one
+// in-flight request per entry and expose the successful result to its editor.
+function deferredCleaned(id){
+ let pending;
+ function load(){
+  return pending??=rpc({type:'asset',id,name:'cleaned.png'}).then(data=>{
+   load.cached=data;
+   return data?.startsWith?.('data:application/vnd.manga.cleaned-delta;')?
+    {delta:data,fallback:()=>rpc({type:'asset',id,name:'cleaned.png',full:true})}:data;
+  }).catch(error=>{
+   pending=undefined;
+   throw error;
+  });
+ }
+ return load;
+}
 const hasPageImages=entry=>!!entry.original&&entry.cleaned!==undefined;
 const hasSavedSharedRestoration=row=>row.mode==='restore'&&!row.manualRestoration&&!!row.translation?.trim();
 function matchesSavedMask(restoration,row){
@@ -359,20 +375,48 @@ async function preloadReader(){
 }
 // Cached pages used to restore simultaneously, delivering all layout/image
 // work in one burst. Serialize them and let input/paint run between pages.
-let cachedRestoreQueue=Promise.resolve();
+const restoreTasks=new Map();
+let drainingRestores=false;
 function restoreVisibleEntry(e){
  if(!chapterBatch&&!e.reconnecting&&e.cachedRestore&&!e.restoring&&Date.now()>=(e.restoreRetryAt||0))restoreEntry(e);
 }
-function restoreEntry(e){
- if(e.restoring)return;
- const saved=e.cachedRestore;e.restoring=true;
- const task=cachedRestoreQueue.then(async()=>{
+function restoreEntry(e,urgent=false){
+ const existing=restoreTasks.get(e);
+ if(existing){if(urgent)existing.urgent=true;return existing.promise;}
+ if(!e.cachedRestore||e.pendingJob)return;
+ let finish;
+ const promise=new Promise(resolve=>{finish=resolve;});
+ restoreTasks.set(e,{saved:e.cachedRestore,identity:scannedURL,urgent,promise,finish});
+ e.restoring=true;
+ if(!drainingRestores)drainRestores();
+ return promise;
+}
+async function drainRestores(){
+ drainingRestores=true;
+ while(restoreTasks.size){
   await sleep(0);
-  if(!entries.includes(e)||e.cachedRestore!==saved||e.pendingJob){e.restoring=false;return;}
-  await restoreEntryNow(e,saved);
- });
- cachedRestoreQueue=task.catch(()=>{e.restoring=false;});
- return task;
+  // Recheck the viewport after yielding; Map order breaks ties.
+  let e=restoreTasks.keys().next().value;
+  let urgent;
+  for(const [entry,task] of restoreTasks)if(task.urgent){urgent=entry;break;}
+  if(urgent)e=urgent;
+  else try{
+   const visible=currentPageKey(),center=entries.findIndex(entry=>entry.key===visible);
+   if(center>=0){
+    // The active spread may have two pages. Prefer the next page on ties.
+    for(const i of [center,center+1,center-1]){
+     if(restoreTasks.has(entries[i])){e=entries[i];break;}
+    }
+   }
+  }catch{} // A detached reader can lose its viewport during navigation.
+  const {saved,identity,finish}=restoreTasks.get(e);
+  const current=()=>identity===scannedURL&&identity===pageIdentity()&&entries.includes(e)&&e.cachedRestore===saved&&e.job===saved.id&&!e.pendingJob;
+  try{
+   if(current())await restoreEntryNow(e,saved,current);
+  }catch(error){console.warn(error);}
+  finally{restoreTasks.delete(e);e.restoring=false;finish();}
+ }
+ drainingRestores=false;
 }
 function suspectDialogue(result){
  const groups=new Map(),suspects=new Set();
@@ -485,17 +529,15 @@ async function loadSavedBackground(job,result,current,withDialogue=false){
  }
  return best;
 }
-async function restoreEntryNow(e,saved){
+async function restoreEntryNow(e,saved,isActive){
  let loadedPageImages=false;
  try{
-  const [original,cleaned]=await Promise.all([
-   rpc({type:'asset',id:saved.id,name:'original.png'}),
-   rpc({type:'asset',id:saved.id,name:'cleaned.png'}).catch(()=>null)
-  ]);
-  if(e.job!==saved.id||e.pendingJob||e.result!==saved.result)return;
+  const original=await rpc({type:'asset',id:saved.id,name:'original.png'});
+  const cleaned=deferredCleaned(saved.id);
+  if(!isActive()||e.result!==saved.result)return;
   await repairDialogue(e);
-  if(e.job!==saved.id||e.pendingJob||!entries.includes(e))return;
-  const base=e.result,current=()=>e.job===saved.id&&e.result===base&&!e.pendingJob&&entries.includes(e);
+  if(!isActive())return;
+  const base=e.result,current=()=>isActive()&&e.result===base;
   const background=await loadSavedBackground(saved.id,base,current);
   if(!current())return;
   const edited=base.regions.filter(hasSavedSharedRestoration);
@@ -509,12 +551,12 @@ async function restoreEntryNow(e,saved){
   const unavailable=e.unavailableRegions?.size||0;
   e.completionState=e.result.manualDraft?draftState(e.result):pendingTranslationState(e.result)||(e.result.ocrWarnings?.length?`원문 확인 필요 ${e.result.ocrWarnings.length}곳 · 이전 결과 복원`:e.result.nameWarnings?.length?'명칭 확인 필요 · 이전 결과 복원':e.result.regions.length?unavailable?'완료 · 복원·배경 표시 보류 '+unavailable+'곳, 툴팁 표시':'완료 · 이전 결과 복원':'글자 없음 · 원본 유지');e.state=e.displayRevision===displayRevision&&e.displayResult===e.result?e.completionState:'이전 결과 표시 준비';if(e.state===e.completionState)delete e.completionState;
  }catch(error){
-  if(e.job===saved.id&&!e.pendingJob&&e.cachedRestore===saved){
-   if(/서버 404:/.test(error.message||'')){e.result=null;e.job=null;e.state='지난 결과 만료 · 다시 번역';}
+  if(isActive()){
+   if(/서버 404:/.test(error.message||'')){e.cachedRestore=null;e.result=null;e.job=null;e.state='지난 결과 만료 · 다시 번역';}
    else if(loadedPageImages)e.state='저장 결과 표시 실패 · '+error.message;
    else{e.state='API 연결 후 결과 복원';e.restoreRetryAt=Date.now()+5000;}
   }
- }finally{if(e.state!=='API 연결 후 결과 복원')e.cachedRestore=null;e.restoring=false;queueDisplay();}
+ }finally{if(isActive()&&e.state!=='API 연결 후 결과 복원')e.cachedRestore=null;e.restoring=false;queueDisplay();}
 }
 async function remember(e,requirePersist=false,cacheOnly=false,version){
  const saved={sourceURL:e.sourceURL||urlOf(e.img),key:e.key,id:e.job,result:e.result,...(e.bubbles?{bubbles:e.bubbles}:{}),updated:Date.now()};
@@ -536,7 +578,8 @@ async function createPageDraft(e,identity){
    if(identity!==pageIdentity()||!entries.includes(e))throw Error('페이지가 바뀌었습니다. 목록을 새로고침하세요.');
    const draft=await rpc({type:'createDraft',data,sourceURL:e.sourceURL||urlOf(e.img),page:e.index+1});
    if(!draft.id||!draft.result?.manualDraft||!Array.isArray(draft.result.regions)||draft.result.regions.length)throw Error('빈 편집 작업 응답이 올바르지 않습니다. 관리 앱을 최신 빌드로 실행하세요.');
-   const [original,cleaned]=await Promise.all(['original.png','cleaned.png'].map(name=>rpc({type:'asset',id:draft.id,name})));
+   // Drafts are created by copying the canonical original to cleaned.png.
+   const original=await rpc({type:'asset',id:draft.id,name:'original.png'}),cleaned=original;
    if(identity!==pageIdentity()||!entries.includes(e))throw Error('페이지가 바뀌었습니다. 목록을 새로고침하세요.');
    Object.assign(e,{job:draft.id,result:draft.result,original,cleaned,savedRestorationChecked:false,error:null,bubbles:undefined,restoration:undefined,restored:undefined,savedSoundPreview:false});
    e.state=draftState(e.result);await remember(e);
@@ -580,8 +623,8 @@ async function inspectChapter(batch){
   for(const e of pages){
    if(stopped||identity!==pageIdentity()||!entries.includes(e))break;
    status('노출 가림 검사 · '+(done+1)+'/'+pages.length+'장');
-   if(!batch){if(e.restoring)await cachedRestoreQueue;else if(e.cachedRestore)await restoreEntry(e);}
-   if(stopped||identity!==pageIdentity())break;
+   if(!batch&&(e.restoring||e.cachedRestore))await restoreEntry(e,true);
+   if(stopped||identity!==pageIdentity()||identity!==scannedURL||!entries.includes(e))break;
    if(!e.result)await createPageDraft(e,identity);
    if(stopped||identity!==pageIdentity())break;
    const job=e.job,result=e.result;
@@ -649,17 +692,22 @@ async function openEditor(key){
  if(running||exporting||nameBusy)throw Error('진행 중인 작업이 끝난 뒤 편집하세요.');
  const e=entries.find(entry=>entry.key===key);
  if(!e)throw Error('해당 페이지를 찾지 못했습니다. 목록을 새로고침하세요.');
- if(e.restoring||e.cachedRestore||e.pendingJob)throw Error('페이지 작업이 끝난 뒤 편집하세요.');
- editOpening=true;const identity=pageIdentity(),priorState=e.state;
+ const identity=pageIdentity(),current=()=>identity===scannedURL&&identity===pageIdentity()&&entries.includes(e);
+ if(!current()||e.pendingJob||e.reconnecting)throw Error('페이지 작업이 끝난 뒤 편집하세요.');
+ editOpening=true;let priorState=e.state;
  try{
+  if(e.restoring||e.cachedRestore)await restoreEntry(e,true);
+  if(!current())throw Error('원본 페이지가 바뀌었습니다. 편집기를 다시 여세요.');
+  priorState=e.state;
+  if(e.restoring||e.cachedRestore||e.pendingJob)throw Error('페이지 작업이 끝난 뒤 편집하세요.');
   if(!e.result){
    e.state='편집용 원본 준비';status(`${e.index+1}번 ${e.state}`);
    await createPageDraft(e,identity);
   }
   if(e.original)await prepareTinyBalloons(e,e.original);
-  if(identity!==pageIdentity())throw Error('원본 페이지가 바뀌었습니다. 편집기를 다시 여세요.');
+  if(!current())throw Error('원본 페이지가 바뀌었습니다. 편집기를 다시 여세요.');
   await rpc({type:'edit',id:e.job,key:e.key,coverMode,coverIdentity:identity,displayMode:lightweightDisplay?'auto':displayMode,outsideTextMode:lightweightDisplay?'tooltip':outsideTextMode,forceTooltipRestoration,lightweightDisplay,soundEffectRestoration});
- }catch(error){if(!e.result)e.state=priorState;throw error;}
+ }catch(error){if(current()&&!e.result)e.state=priorState;throw error;}
  finally{editOpening=false;queueDisplay();}
 }
 let rebindTimer=0,rebindPending=false;
@@ -690,14 +738,50 @@ new MutationObserver(changes=>{
 }).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['no','src','width','height','class','style','data-will-load']});
 
 
-async function readImage(e,allowCapture=true){
+// Keep references to at most three pending canvas exports. Never retain a bitmap,
+// a second copy of the string, or bytes from a different chapter run.
+function uploadWindow(){
+ const pages=new Map(),limit=8*1024*1024;
+ let used=0;
+ return {
+  available:()=>pages.size<3&&used<limit,
+  put(id,data,info){
+   if(!id||pages.has(id)||pages.size>=3||!info.opaque||!data.startsWith('data:image/png;base64,')||data.length>limit-used)return;
+   pages.set(id,{data,width:info.width,height:info.height});used+=data.length;
+  },
+  take(id,result){
+   const item=pages.get(id);
+   if(!item)return;
+   pages.delete(id);used-=item.data.length;
+   if(result&&item.width===result.width&&item.height===result.height)return item.data;
+  }
+ };
+}
+// The server drops alpha. Only opaque, browser-generated sRGB PNGs can
+// substitute for the native RGB PNG. Limit readback to small strips.
+function inspectUpload(canvas,info){
+ const {width,height}=canvas;
+ if(!info||width*height>4000000||width>16384)return;
+ try{
+  const ctx=canvas.getContext('2d'),rows=Math.max(1,Math.floor(65536/width));
+  for(let y=0;y<height;y+=rows){
+   const pixels=ctx.getImageData(0,y,width,Math.min(rows,height-y)).data;
+   for(let i=3;i<pixels.length;i+=4)if(pixels[i]!==255)return;
+  }
+  Object.assign(info,{width,height,opaque:true});
+ }catch{} // Unsupported readback is a normal cache miss.
+}
+async function readImage(e,allowCapture=true,info){
  if(e.readerPage){const record=await reader.read(e.readerPage);e.readerPreview=record.preview;e.readerWidth=record.width;e.readerHeight=record.height;e.img=reader.element(e.readerPage);return record.data;}
  const img=e.img;
  if(e.sourceURL&&urlOf(img)!==e.sourceURL)return rpc({type:'fetchImage',url:e.sourceURL});
  img.loading='eager';
  if(!img.currentSrc && img.dataset.src)img.src=img.dataset.src;
  if(!img.complete||!img.naturalWidth){await Promise.race([new Promise((resolve,reject)=>{img.addEventListener('load',resolve,{once:true});img.addEventListener('error',()=>reject(Error('이미지 로드 실패')),{once:true});}),sleep(15000)]);}
- try{const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;if(!c.width)throw Error();c.getContext('2d').drawImage(img,0,0);return c.toDataURL('image/png');}catch{}
+ try{const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;if(!c.width)throw Error();c.getContext('2d',{willReadFrequently:!!info}).drawImage(img,0,0);
+  const data=c.toDataURL('image/png');
+  if(data.length<=8*1024*1024)inspectUpload(c,info);
+  c.width=c.height=0;return data;}catch{}
  try{const response=await fetch(urlOf(img),{credentials:'include',signal:AbortSignal.timeout(15000)});if(response.ok){const blob=await response.blob();if(blob.type.startsWith('image/'))return await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(blob);});}}catch{}
  try{return await rpc({type:'fetchImage',url:urlOf(img)});}catch(error){
   if(!allowCapture||!(await rpc({type:'settings'})).captureFallback)throw error;
@@ -747,7 +831,7 @@ async function overlay(e){
   if(!unavailable)throw Error('저장된 복원 이미지를 다시 불러온 뒤 편집을 적용하세요.');
   unavailable.add(row.id);
  }
- const cleaned=e.cleaned===undefined?await rpc({type:'asset',id:job,name:'cleaned.png'}):e.cleaned;
+ const cleaned=e.cleaned===undefined?deferredCleaned(job):e.cleaned;
  if(e.renderEpoch!==epoch||e.job!==job||e.result!==result||displayRevision!==revision)return;
  const canvas=document.createElement('canvas'),appearance=coverAppearance,coverImage=await currentCoverImage();
  try{if(showOriginal&&hasCover(e)){canvas.width=result.width;canvas.height=result.height;const ctx=canvas.getContext('2d');ctx.drawImage(await MangaRender.image(original),0,0);MangaRender.paintExposure(ctx,result,coverMode,appearance,coverImage);}
@@ -915,6 +999,7 @@ async function serverChapter(mode,selected,parallel,batch,active,callbacks){
   callbacks.reuse(entry,prior);
   finished.add(page);
  }
+ const windowed=callbacks.remoteUpload?uploadWindow():null;
  let uploadError,readFailures=0;
  const open=()=>active()&&!uploadError;
  async function upload(){
@@ -924,14 +1009,16 @@ async function serverChapter(mode,selected,parallel,batch,active,callbacks){
    if(!e||p.stage!=='upload')continue;
    e.state='이미지 읽기';
    let data;
-   try{data=await readImage(e);}
+   const info=windowed?.available()&&!hasMaskEdits(e.result)?{}:null;
+   try{data=await readImage(e,true,info);}
    catch(error){
     if(open())await run.send('chapterUpload',{page:p.page,error:error.message});
     continue;
    }
    if(!open())return;
    e.state='원본 전송 중';
-   await run.send('chapterUpload',{page:p.page,data});
+   const accepted=await run.send('chapterUpload',{page:p.page,data});
+   if(info&&accepted===true&&open())windowed.put(p.job,data,info);
    if(open()&&e.state==='원본 전송 중')e.state='서버 대기열';
   }
  }
@@ -940,7 +1027,7 @@ async function serverChapter(mode,selected,parallel,batch,active,callbacks){
    try{
     if(preview){
      previews.add(p.page);
-     await callbacks.preview(e,p.job);
+     await callbacks.preview(e,p.job,windowed);
      return;
     }
     if(p.stage==='error'){
@@ -950,7 +1037,7 @@ async function serverChapter(mode,selected,parallel,batch,active,callbacks){
     const data=await run.send('chapterResult',{page:p.page});
     if(!open())return;
     if(!data?.result||data.job!==p.job)throw Error('페이지 작업 결과가 일치하지 않습니다.');
-    await callbacks.complete(e,data);
+    await callbacks.complete(e,data,windowed);
     if(open()){
      const {job,applied,conflicts,suggestions}=data;
      receipt.consumed.set(p.page,{job,applied,conflicts,suggestions});
@@ -962,7 +1049,7 @@ async function serverChapter(mode,selected,parallel,batch,active,callbacks){
     }
    }
   })().finally(()=>{
-   if(!preview)finished.add(p.page);
+   if(!preview){finished.add(p.page);windowed?.take(p.job);}
    drawing.delete(p.page);
    run.wake?.();
   });
@@ -1156,8 +1243,11 @@ async function correctNames(undo=false,scope='chapter'){
   nameMessage=`${stopped?'중지됨':interrupted?'명칭 교정 대기':undo?'되돌림 완료':'명칭 통일 완료'} · ${changed}곳 변경 · ${failed}곳 확인 필요${interrupted?' · '+interrupted:''}`;status(nameMessage);
  }finally{running=false;nameBusy=false;queueDisplay();}
 }
-async function receivePage(e,id,result,active,batch){
- const [original,cleaned]=await Promise.all(['original.png','cleaned.png'].map(name=>rpc({type:'asset',id,name})));
+const hasMaskEdits=result=>!!(result?.torsoMask||result?.exposure||result?.coverEdits);
+async function receivePage(e,id,result,active,batch,windowed){
+ const uploaded=!hasMaskEdits(e.result)&&windowed?.take(id,result);
+ const original=uploaded||await rpc({type:'asset',id,name:'original.png'});
+ const cleaned=deferredCleaned(id);
  if(!active())return;
  // Only load the old image when the selected page has edits to retain.
  let previousOriginal=e.original;
@@ -1168,6 +1258,12 @@ async function receivePage(e,id,result,active,batch){
   });
   if(!active())return;
  }
+ // Mask carry-over compares canonical PNG bytes, never the browser encoding.
+ if(e.uploadSource===e.job&&e.job&&hasMaskEdits(e.result)&&previousOriginal===e.original&&previousOriginal){
+  previousOriginal=await rpc({type:'asset',id:e.job,name:'original.png'});
+  if(!active())return;
+ }
+ e.uploadSource=uploaded?id:null;
  if(previousOriginal===original&&e.result){
   if(e.result.exposure)result.exposure=e.result.exposure;
   if(e.result.coverEdits)result.coverEdits=e.result.coverEdits;
@@ -1322,16 +1418,16 @@ async function run(keys,batch,parallel=1,attachment=null){
    return !polling;
   }
  }
- async function preview(e,id){
+ async function preview(e,id,windowed){
   if(e.job===id&&hasPageImages(e))return;
   const response=await rpc({type:'status',id});
   if(!active()||response.status!=='done')return;
-  await receivePage(e,id,response.result,active,batch);
+  await receivePage(e,id,response.result,active,batch,windowed);
   if(!active())return;
   delete e.pendingReview;
   await overlay(e);
  }
- async function complete(e,data){
+ async function complete(e,data,windowed){
   if(data.reviewOnly&&batch){
    e.result=data.result;
    if(e.cachedRestore)e.cachedRestore.result=data.result;
@@ -1347,14 +1443,16 @@ async function run(keys,batch,parallel=1,attachment=null){
   // extra masks. Load the other pixels on demand for preview or ZIP export.
   const prepareOnly=!!batch&&!batchPreviewVisible(e);
   if(prepareOnly){
+   const uploaded=!hasMaskEdits(e.result)&&windowed?.take(data.job,data.result);
    const original=lightweightDisplay||!data.result.regions.length?undefined:
-    await rpc({type:'asset',id:data.job,name:'original.png'});
+    uploaded||await rpc({type:'asset',id:data.job,name:'original.png'});
    if(!active())return;
+   e.uploadSource=uploaded&&original?data.job:null;
    Object.assign(e,{job:data.job,result:data.result,original,cleaned:undefined,cachedRestore:null,
     presentationBase:null,savedRestorationChecked:false,bubbles:data.bubbles,restoration:undefined,
     restored:undefined,savedSoundPreview:false});
   }else if(e.job!==data.job||!hasPageImages(e)){
-   await receivePage(e,data.job,data.result,active,batch);
+   await receivePage(e,data.job,data.result,active,batch,windowed);
    if(!active())return;
   }else{
    e.result=data.result;
@@ -1390,6 +1488,7 @@ async function run(keys,batch,parallel=1,attachment=null){
   if(active()&&(attachment||capacity?.serverQueue===1)){
    for(const e of selected)e.error=null;
    await serverChapter('translate',selected,parallel,batch,active,{
+    remoteUpload:!!preferences?.server&&!/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(preferences.server),
     snapshot:attachment,requested,progress,summary,fail,complete,preview:batch?null:preview,
     reuse(e){done++;completed.add(e.key);batch?.completed(e);}
    });
@@ -1755,7 +1854,7 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
     if(exportCover.coverMode==='torso'&&(!e.result||!MangaRender.validTorsoMask(e.result.torsoMask,e.result)||e.result.torsoMask.review))warning='몸통 가림 확인 필요';
     const hasText=e.result?.regions.some(row=>!batchExport||row.translation?.trim());
     if(e.result&&(!e.error&&hasText||hasExportCover)){try{
-     const cleaned=e.cleaned||await rpc({type:'asset',id:e.job,name:'cleaned.png'});
+     const cleaned=e.cleaned||deferredCleaned(e.job);
      if(batchExport&&!e.restored){
       const current=()=>originalExport()&&!chapterBatch.stop&&entries.includes(entry)&&entry.result===e.result;
       const background=await loadSavedBackground(e.job,e.result,current,!lightweightDisplay&&needsDialogueRestoration(e));
@@ -1777,6 +1876,16 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
    if(m.action==='status'&&m.followPage===true)state.currentPageKey=currentPageKey();
    return state;
   })().then(reply,e=>reply({error:e.message}));return true;
+ }
+ if(m.type==='getEditAsset'){
+  // Only immutable inputs from this exact live page. Restoration can change under the same job ID.
+  const e=entries.find(entry=>entry.key===m.key&&entry.job===m.id);
+  const data=m.name==='original.png'?e?.original:m.name==='cleaned.png'?(e?.cleaned?.cached??e?.cleaned):null;
+  if(e?.result&&!e.applyingEdit&&!e.pendingJob&&pageIdentity()===scannedURL&&
+     typeof data==='string'&&data.length<=12*1024*1024&&(data.startsWith('data:image/png;base64,')||
+      m.name==='cleaned.png'&&data.startsWith('data:application/vnd.manga.cleaned-delta;base64,')))reply({data});
+  else reply(null);
+  return;
  }
  if(m.type==='getEditState'){
   const e=entries.find(e=>e.key===m.key&&e.job===m.id);
