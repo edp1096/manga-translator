@@ -98,10 +98,21 @@
  const descriptions={application:'페이지 분석부터 번역 결과까지 처리합니다.',runtime:'이 기기에 맞는 네이티브 실행 환경입니다.',layout:'Koharu 768 · 말풍선과 글자 영역을 찾습니다.',ocr:'Hayai v2 INT8 · 원문을 읽습니다.',translation:'선택한 언어모델로 대사를 옮깁니다.'};
  const stages={verifying:'파일 확인 중',downloading:'다운로드 중',installing:'설치 중',prerequisites:'실행 환경 확인',done:'준비 완료',paused:'일시 정지',error:'준비 실패'};
  const bytes=n=>n>=1024**3?(n/1024**3).toFixed(1)+' GiB':n>=1024**2?(n/1024**2).toFixed(0)+' MiB':(n/1024).toFixed(0)+' KiB';
+ let confirmForceStop=$state(false);
+ const canForceStop=$derived(!!state&&!quitting&&!offline&&(state.phase==='stopping'||(!state.busy&&!['starting','running'].includes(state.phase))));
+ async function forceStopModels(){
+  if(acting||!canForceStop)return;
+  acting=true;error='';notice='';
+  try{
+   const result=await request('models/force-stop',{});
+   notice=result.stopped?('모델 프로세스 '+result.stopped+'개 종료를 확인했습니다.'):'이 관리 앱이 실행한 모델 프로세스가 남아 있지 않습니다.';
+  }catch(e){error=e.message;}
+  finally{confirmForceStop=false;acting=false;await refresh();}
+ }
  const running=()=>state?.phase==='running';
  const platform=()=>state?.platform==='windows-amd64'?'Windows x64':state?.platform==='linux-arm64'?'Linux ARM64':state?.platform||'환경 확인 중';
  const percent=()=>Math.min(100,Math.round((state?.progress.bytes||0)/Math.max(1,state?.progress.total||1)*100));
- const title=()=>running()?'번역 API 실행 중':state?.phase==='starting'?'번역 API 시작 중':state?.phase==='stopping'?'번역 API 중지 중':state?.phase==='preparing'?'번역 환경 준비 중':state?.phase==='paused'?'다운로드 일시 정지':state?.ready?'번역 API 실행 대기':chosen()?'번역에 필요한 파일 준비':'번역 환경 설정 필요';
+ const title=()=>state?.remainingModels&&state.phase!=='stopping'?'모델 종료 확인 필요':running()?'번역 API 실행 중':state?.phase==='starting'?'번역 API 시작 중':state?.phase==='stopping'?'번역 API 중지 중':state?.phase==='preparing'?'번역 환경 준비 중':state?.phase==='paused'?'다운로드 일시 정지':state?.ready?'번역 API 실행 대기':chosen()?'번역에 필요한 파일 준비':'번역 환경 설정 필요';
  async function request(path,body,timeout=12000){const options=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Manga-Control':'1'},body:JSON.stringify(body)};const response=await fetch('/api/'+path,{...options,signal:AbortSignal.timeout(timeout)});const value=await response.json();if(!response.ok)throw Error(value.error||'요청을 처리하지 못했습니다.');return value;}
  async function refresh(){if(quitting)return;try{const priorPhase=state?.phase;const next=await request('state');if(state?.version&&next.version!==state.version){location.reload();return;}state=next;offline=false;if(priorPhase!==next.phase&&['importing','imported'].includes(next.phase))migrationOpen=true;const u=await request('update/state');appUpdate=u.update;updateResult=u.result||null;if(['downloading','restarting'].includes(appUpdate?.status))restartExpected=true;else restartExpected=false;if(state.phase==='imported'&&priorPhase!=='imported')draftLoaded=false;const saved=JSON.stringify(state.settings);if(!draftLoaded||saved!==lastSettings){lastSettings=saved;draftThreads=state.settings.threadsAuto?0:state.settings.threads;draftAuto=state.settings.autoStart;draftRestoration=state.settings.restorationBackend||'onnx';draftLLM=state.settings.llmExecution||'cpu';draftLayout=state.settings.layoutExecution||'cpu';draftOCR=state.settings.pageOCR||state.settings.ocrExecution||'cpu';draftGPU=state.settings.gpu||'';draftLoaded=true;}}catch(e){offline=true;}}
  async function applyProfile(profile){draftLoaded=false;await act('settings',{...profile.settings,provider:state.settings.provider,restorationBackend:profile.settings.restorationBackend||'onnx',autoStart:state.settings.autoStart});}
@@ -223,13 +234,25 @@
         <button class="button secondary interrupt" onclick={()=>act('stop')} disabled={acting||quitting}><Icon name="stop" size={16}/>API 중지</button>
         {#if running()&&!extension.connected}<button class="button primary" onclick={()=>showView('extension')}>확장 연결 확인<Icon name="arrow" size={16}/></button>{/if}
        {:else if state?.ready&&state.phase!=='paused'&&state.phase!=='stopping'}
-        <button class="button primary" onclick={()=>act('start')} disabled={acting||state.busy||quitting}><Icon name="play" size={16}/>API 시작</button>
+        <button class="button primary" onclick={()=>act('start')} disabled={acting||state.busy||quitting||!!state.remainingModels}><Icon name="play" size={16}/>API 시작</button>
        {:else if state&&state.phase!=='stopping'}
         {#if chosen()}
          <button class="button primary" onclick={()=>act('setup')} disabled={locked()}><Icon name="download" size={17}/>{state.phase==='paused'?'선택한 조합 이어받기':'선택한 조합 다운로드·복구'}</button>
         {:else}
          <button class="button primary" onclick={()=>showView('setup')} disabled={quitting}><Icon name="download" size={17}/>모델 선택</button>
         {/if}
+       {/if}
+       {#if canForceStop}
+        <button class="button destructive" disabled={acting} onclick={()=>confirmForceStop=true}><Icon name="stop" size={16}/>모델 강제 종료</button>
+       {/if}
+       {#if confirmForceStop}
+        <ActionDialog title="모델 강제 종료" busy={acting} oncancel={()=>confirmForceStop=false}>
+         <p>이 관리 앱이 실행한 번역·이미지 API의 남은 프로세스를 종료합니다. 진행 중인 작업은 중단되며 모델 파일과 저장된 번역은 유지됩니다.</p>
+         <div class="dialog-actions">
+          <button data-initial-focus class="button secondary" disabled={acting} onclick={()=>confirmForceStop=false}>취소</button>
+          <button class="button destructive" disabled={acting||!canForceStop} onclick={forceStopModels}>{acting?'종료 확인 중…':'강제 종료'}</button>
+         </div>
+        </ActionDialog>
        {/if}
       </div>
      </div>

@@ -61,7 +61,7 @@ func TestFiveProfilesFollowMemoryAndBackend(t *testing.T) {
 		if tc.fifthReady && (p.Settings.LLMExecution != tc.backend || p.Settings.GPU != g.ID) {
 			t.Fatal(tc.name, p)
 		}
-		if tc.fifthReady && (strings.Contains(p.Note, "MTP4") != (tc.backend == "cuda")) {
+		if tc.fifthReady && !strings.Contains(p.Note, "MTP4") {
 			t.Fatal("draft acceleration mislabeled", tc.name, p)
 		}
 		if !tc.fifthReady && !strings.Contains(p.UnavailableReason, "12GB") {

@@ -48,17 +48,15 @@ func releaseProcess(r processResource) {
 		windows.CloseHandle(r.job)
 	}
 }
-func stopProcess(cmd *exec.Cmd, r processResource, done <-chan struct{}) {
+func stopProcess(cmd *exec.Cmd, _ processResource, done <-chan struct{}) {
 	select {
 	case <-done:
 		return
 	case <-time.After(2 * time.Second):
 	}
-	if r.job != 0 {
-		_ = windows.TerminateJobObject(r.job, 0)
-	} else {
-		_ = cmd.Process.Kill()
-	}
+	// Wait closes the kill-on-close job. Do not use its raw handle here:
+	// a simultaneous force stop may already have released it.
+	_ = cmd.Process.Kill()
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):

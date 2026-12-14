@@ -168,7 +168,7 @@ func (m *Manager) executionProfilesFor(hardware HardwareInfo) []ExecutionProfile
 				}
 				profiles[i].Settings = s
 				profiles[i].Note = strings.ReplaceAll(profiles[i].Note, "Vulkan", "CUDA") + " · 번역 CUDA"
-				if model := m.modelByID(s.Model); model != nil && model.LLM != nil && model.LLM.DraftBackend == "cuda" {
+				if model := m.modelByID(s.Model); model != nil && model.LLM.usesDraft(s.LLMExecution) {
 					profiles[i].Note += fmt.Sprintf(" · MTP%d", model.LLM.DraftTokens)
 				}
 				continue
@@ -183,6 +183,9 @@ func (m *Manager) executionProfilesFor(hardware HardwareInfo) []ExecutionProfile
 		}
 		profiles[i].Settings = s
 		profiles[i].Note += " · 번역 Vulkan"
+		if model := m.modelByID(s.Model); model != nil && model.LLM.usesDraft(s.LLMExecution) {
+			profiles[i].Note += fmt.Sprintf(" · MTP%d", model.LLM.DraftTokens)
+		}
 	}
 	best := 0
 	for i := range profiles {

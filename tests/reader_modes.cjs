@@ -49,6 +49,23 @@ const {chromium}=require(process.env.MANGA_PLAYWRIGHT||'playwright');
    return [giga.name,count,speed.name,speed.pages().length,MangaReaders.create({mode:'scroll'})];
   });
   assert.deepEqual(engines,['GigaViewer',1,'SpeedBinb',1,null]);
+  const offset=await page.evaluate(async()=>{
+   const moves=[],viewer={content:{page:[10,-1,11,12].map(index=>({index}))},recommendPageIndex:3,
+    moveTo(position){
+     moves.push(position);
+     document.getElementById('content').innerHTML='<div id="content-p'+(position+1)+'"><div class="pt-img"><div><img width="40" height="40"></div></div></div>';
+     const canvas=document.createElement('canvas');canvas.width=canvas.height=40;
+     document.querySelector('.pt-img img').src=canvas.toDataURL();
+    }};
+   window.SpeedBinb.getInstance=()=>viewer;
+   document.getElementById('content_base').style.cssText='width:100px;height:100px';
+   document.getElementById('content').style.cssText='width:40px;line-height:0';
+   const reader=MangaReaders.create({metadata:MangaReaders.metadata});await reader.prepare();
+   const rows=reader.pages(),record=await reader.read(rows[1]);
+   await reader.locate(rows[0]);
+   return [rows.map(r=>r.sourceURL.split('#')[1]),moves,record.width,reader.currentIndex()];
+  });
+  assert.deepEqual(offset,[['manga-page=10','manga-page=11'],[2,0],40,0]);
   console.log('PASS viewer detection, selection, rescan, reset, host isolation and batch reuse');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

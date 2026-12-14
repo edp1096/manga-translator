@@ -68,8 +68,9 @@ type ServiceState struct {
 	RSS     float64 `json:"rssMiB,omitempty"`
 }
 type Snapshot struct {
-	Translation TranslationView    `json:"translation"`
-	Profiles    []ExecutionProfile `json:"profiles"`
+	RemainingModels int                `json:"remainingModels,omitempty"`
+	Translation     TranslationView    `json:"translation"`
+	Profiles        []ExecutionProfile `json:"profiles"`
 
 	Runtimes        []RuntimeState `json:"runtimes"`
 	Models          []ModelState   `json:"models"`
@@ -98,6 +99,7 @@ type managedProcess struct {
 	err      error
 	log      *os.File
 	resource processResource
+	stopping bool
 }
 type Manager struct {
 	providerMu    sync.Mutex
@@ -1006,8 +1008,11 @@ func (m *Manager) launch(name, binary string, args []string) error {
 		releaseProcess(resource)
 		m.mu.Lock()
 		p.err = e
-		m.mu.Unlock()
 		close(p.done)
+		if p.stopping && m.processes[name] == p {
+			delete(m.processes, name)
+		}
+		m.mu.Unlock()
 	}()
 	m.logf("%s API 시작 (PID %d)", name, cmd.Process.Pid)
 	return nil
@@ -1072,8 +1077,13 @@ func (m *Manager) Stop() error {
 		m.busy = false
 		m.cancel = nil
 		m.phase = "ready"
+		remaining := len(m.processes)
 		m.mu.Unlock()
-		m.logf("API 중지 완료")
+		if remaining > 0 {
+			m.logf("모델 프로세스 %d개 종료 대기 시간 초과", remaining)
+		} else {
+			m.logf("API 중지 완료")
+		}
 	}()
 	return nil
 }
@@ -1082,6 +1092,9 @@ func (m *Manager) stopProcesses() {
 	for _, name := range []string{"vision", "llm"} {
 		m.mu.Lock()
 		p := m.processes[name]
+		if p != nil {
+			p.stopping = true
+		}
 		m.mu.Unlock()
 		if p == nil {
 			continue
@@ -1096,9 +1109,17 @@ func (m *Manager) stopProcesses() {
 			}
 		}
 		stopProcess(p.cmd, p.resource, p.done)
-		m.mu.Lock()
-		delete(m.processes, name)
-		m.mu.Unlock()
+		// A process may have exited before we marked it for shutdown.
+		select {
+		case <-p.done:
+			m.mu.Lock()
+			if m.processes[name] == p {
+				delete(m.processes, name)
+			}
+			m.mu.Unlock()
+		default:
+			m.logf("%s PID %d 종료 대기 중", name, p.cmd.Process.Pid)
+		}
 	}
 }
 func health(port int) ServiceState {
@@ -1217,7 +1238,11 @@ func (m *Manager) Snapshot() Snapshot {
 		services = append(services, s)
 	}
 	hardware := hardwareSnapshot()
-	return Snapshot{Translation: translation, TensorRTOCRGPUs: m.tensorRTOCRGPUs(snapshotSettings.OCR, hardware.GPUs), Profiles: m.executionProfilesFor(hardware), Runtimes: runtimes, Models: models, Version: Version, Platform: m.platform, Supported: supportedPlatform(m.platform), Root: m.root, Ready: ready, Busy: m.busy, Phase: m.phase, Error: m.lastError, Progress: m.progress, Components: components, Services: services, Settings: snapshotSettings, ExtensionID: m.extensionID, ExtensionPath: filepath.Join(m.root, "extension"), Licenses: m.catalog.Licenses, System: systemInfo(m.root), Hardware: hardware}
+	remaining := 0
+	if m.phase != "running" && m.phase != "starting" {
+		remaining = len(m.processes)
+	}
+	return Snapshot{RemainingModels: remaining, Translation: translation, TensorRTOCRGPUs: m.tensorRTOCRGPUs(snapshotSettings.OCR, hardware.GPUs), Profiles: m.executionProfilesFor(hardware), Runtimes: runtimes, Models: models, Version: Version, Platform: m.platform, Supported: supportedPlatform(m.platform), Root: m.root, Ready: ready, Busy: m.busy, Phase: m.phase, Error: m.lastError, Progress: m.progress, Components: components, Services: services, Settings: snapshotSettings, ExtensionID: m.extensionID, ExtensionPath: filepath.Join(m.root, "extension"), Licenses: m.catalog.Licenses, System: systemInfo(m.root), Hardware: hardware}
 }
 func (m *Manager) ReadLog(name string) (string, error) {
 	if name != "control" && name != "llm" && name != "vision" {

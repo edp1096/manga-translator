@@ -8,51 +8,48 @@ import (
 	"testing"
 )
 
-func TestQATModelOptionsAndArtifacts(t *testing.T) {
+func TestGemmaModelOptionsAndArtifacts(t *testing.T) {
 	for _, platform := range []string{"windows-amd64", "linux-amd64", "linux-arm64"} {
 		c, err := loadCatalog(catalogFS(t, releaseCatalog(t)), platform)
 		if err != nil {
 			t.Fatal(err)
 		}
 		m := &Manager{catalog: c, platform: platform, root: t.TempDir()}
-		model := m.modelByID("gemma-12b-qat")
-		if model == nil || model.LLM == nil {
-			t.Fatal("missing selectable QAT model", platform)
-		}
-		for _, backend := range []string{"cpu", "vulkan", "cuda"} {
-			s := Settings{Model: model.ID, LLMExecution: backend}
-			ids := map[string]bool{}
-			for _, a := range m.artifactsForSettings([]string{model.ID}, false, s) {
-				ids[a.ID] = true
-			}
-			if !ids["gemma-12b-qat"] || !ids["gemma-12b-mtp"] || ids["gemma"] || ids["gemma-e4b"] {
-				t.Fatal(ids)
-			}
-			base := []string{"-m", model.Path, "--flash-attn", "off"}
-			args, err := m.llmModelArgs(base, *model, backend)
-			if err != nil || !reflect.DeepEqual(base, []string{"-m", model.Path, "--flash-attn", "off"}) {
-				t.Fatal(args, err, base)
-			}
-			text := strings.Join(args, " ")
-			mode := map[string]string{"cpu": "off", "vulkan": "auto", "cuda": "on"}[backend]
-			if !strings.Contains(text, "--flash-attn "+mode) {
-				t.Fatal(text)
-			}
-			if backend == "cuda" {
-				for _, required := range []string{"--model-draft " + filepath.Join(m.root, filepath.FromSlash(model.LLM.DraftPath)), "--spec-type draft-mtp", "--spec-draft-n-max 4", "--device-draft CUDA0", "--gpu-layers-draft 999"} {
-					if !strings.Contains(text, required) {
-						t.Fatal(text, required)
+		for id, draft := range map[string]string{"gemma": "gemma-e2b-mtp", "gemma-e4b": "gemma-e4b-mtp", "gemma-12b-qat": "gemma-12b-mtp"} {
+			model := m.modelByID(id)
+			for _, backend := range []string{"cpu", "vulkan", "cuda"} {
+				settings := Settings{Model: id, LLMExecution: backend}
+				ids := map[string]bool{}
+				for _, a := range m.selectedArtifactsForSettings(settings) {
+					ids[a.ID] = true
+				}
+				want := backend != "cpu"
+				device := map[string]string{"cuda": "CUDA0", "vulkan": "Vulkan0"}[backend]
+				if !ids[id] || ids[draft] != want {
+					t.Fatal(platform, backend, ids)
+				}
+				base := []string{"-m", model.Path, "--flash-attn", "off"}
+				args, err := m.llmModelArgs(base, *model, backend)
+				if !reflect.DeepEqual(base, []string{"-m", model.Path, "--flash-attn", "off"}) {
+					t.Fatal("mutated shared arguments", base)
+				}
+				mode := "off"
+				if id == "gemma-12b-qat" && want {
+					mode = map[string]string{"cuda": "on", "vulkan": "auto"}[backend]
+				}
+				settings.Provider = "openai"
+				for _, a := range m.selectedArtifactsForSettings(settings) {
+					if a.Group == "translation" {
+						t.Fatal("external provider requested local weights", a.ID)
 					}
 				}
-			} else if strings.Contains(text, "draft") || strings.Contains(text, "CUDA") {
-				t.Fatal("CUDA draft options leaked to another backend", text)
-			}
-		}
-		for _, id := range []string{"gemma", "gemma-e4b"} {
-			base := []string{"--flash-attn", "off"}
-			args, err := m.llmModelArgs(base, *m.modelByID(id), "cuda")
-			if err != nil || !reflect.DeepEqual(args, base) {
-				t.Fatal("existing model changed", id, args, err)
+				text := strings.Join(args, " ")
+				if err != nil || !strings.Contains(text, "--flash-attn "+mode) || strings.Contains(text, "draft") != want {
+					t.Fatal(platform, backend, text, err)
+				}
+				if want && (!strings.Contains(text, "--model-draft "+filepath.Join(m.root, filepath.FromSlash(model.LLM.DraftPath))) || !strings.Contains(text, "--spec-type draft-mtp --spec-draft-n-max 4 --device-draft "+device+" --gpu-layers-draft 999")) {
+					t.Fatal(text)
+				}
 			}
 		}
 	}

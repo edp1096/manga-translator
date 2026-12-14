@@ -210,6 +210,14 @@ func (m *Manager) Handler() http.Handler {
 	mux.HandleFunc("POST /api/setup", func(w http.ResponseWriter, r *http.Request) { action(w, m.BeginSetup()) })
 	mux.HandleFunc("POST /api/pause", func(w http.ResponseWriter, r *http.Request) { m.Pause(); action(w, nil) })
 	mux.HandleFunc("POST /api/start", func(w http.ResponseWriter, r *http.Request) { action(w, m.Start()) })
+	mux.HandleFunc("POST /api/models/force-stop", func(w http.ResponseWriter, r *http.Request) {
+		count, err := m.forceStopModels()
+		if err != nil {
+			action(w, err)
+			return
+		}
+		respond(w, map[string]int{"stopped": count}, http.StatusOK)
+	})
 	mux.HandleFunc("POST /api/stop", func(w http.ResponseWriter, r *http.Request) { action(w, m.Stop()) })
 	mux.HandleFunc("POST /api/quit", func(w http.ResponseWriter, r *http.Request) {
 		action(w, nil)

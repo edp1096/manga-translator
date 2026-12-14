@@ -9,6 +9,19 @@ const assert=require('node:assert/strict'),path=require('node:path'),{chromium}=
    document.getElementById('episode-json').dataset.value=JSON.stringify(data);
    document.querySelector('.js-slider').addEventListener('input',event=>{const slot=Number(event.target.value);if(slot!==1&&slot!==3)return;const area=document.querySelectorAll('.js-page-area')[slot];if(!area.querySelector('canvas')){const c=document.createElement('canvas');c.className='js-page-image';c.width=400;c.height=600;c.getContext('2d').fillRect(0,0,400,600);area.append(c);}});
   });await page.addScriptTag({path:path.resolve(__dirname,'../extension/readers.js')});
+  const preview=await page.evaluate(async()=>{
+   const reader=MangaReaders.create(),slider=document.querySelector('.js-slider');
+   await reader.prepare();
+   let moved=0,scrolled=0;
+   slider.addEventListener('input',()=>moved++);
+   document.querySelector('.js-viewer').scrollIntoView=()=>scrolled++;
+   const last=reader.pages()[1],first=await reader.preview(last);
+   await reader.preview(last);
+   const stats=[first.width,first.height,first.thumb.width,first.thumb.height,moved,scrolled];
+   const full=await reader.read(last);
+   return [...stats,full.width,full.height];
+  });
+  assert.deepEqual(preview,[400,600,113,170,1,0,400,600],'Lazy preview must reuse rendered pages without scrolling or reducing the export');
   const data=await page.evaluate(async()=>{const r=MangaReaders.create();await r.prepare();const rows=r.pages(),last=await r.read(rows[1]);return {rows,last:{width:last.width,height:last.height},value:document.querySelector('.js-slider').value,identity:r.identity};});
   assert.equal(data.rows.length,2);assert.equal(data.rows[1].slot,2);assert.equal(data.value,'3','lazy artwork slot was confused with its missing canvas or leading blank');assert.equal(data.last.width,400);assert(!data.identity.includes('?'));
  }

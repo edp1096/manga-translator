@@ -12,6 +12,7 @@ const helpTopics={
   '상단에서 뷰어를 선택하면 이 사이트의 페이지를 다시 찾고 일괄 작업에도 같은 선택을 사용합니다. 자동 감지를 선택하면 저장한 선택이 해제됩니다.',
   '자동 감지는 사이트 전용 뷰어를 먼저 사용합니다. 미지원 사이트에서는 Comici, GigaViewer, SpeedBinb를 확인한 뒤 일반 스크롤 이미지를 찾습니다.',
   '뒤쪽 이미지가 목록에 없으면 새로고침을 누르세요. 스크롤하거나 지원 뷰어의 페이지를 넘겨 본문을 불러옵니다.',
+  'GigaViewer는 새로고침으로 목록 미리보기를 만듭니다. 번역·편집·저장할 때 선택한 페이지를 원본 크기로 읽습니다.',
   '새로고침이나 번역이 끝나도 시작 위치로 돌아가지 않습니다. 토나리노 영점프처럼 화면을 읽는 뷰어는 만화 탭을 활성 상태로 유지하세요.',
   '전체 선택과 체크박스로 번역·저장할 페이지를 고릅니다. 이동은 해당 이미지를 보여주고, 편집에서는 번역문과 배치를 개별 수정할 수 있습니다.',
   '페이지 병렬은 기본 번역과 문맥 재번역에 함께 적용됩니다. 서버는 원본을 받은 순서대로 처리하고, 한 장의 작업을 마치면 빈자리에 다음 장을 넣습니다.',
@@ -100,7 +101,15 @@ $('panel-header').addEventListener('scroll',positionHelp,{passive:true});
 new MutationObserver(()=>{$('status').title=$('status').textContent;if(helpOpen()&&helpTopic==='status'){helpStatus();positionHelp();}}).observe($('status'),{childList:true,characterData:true,subtree:true});
 const rpc=async msg=>{const r=await chrome.runtime.sendMessage(msg);if(!r?.ok)throw Error(r?.error||'확장 오류');if(r.value?.error)throw Error(r.value.error);return r.value;};
 function thumbnail(record,e){
- if(record.preview===e.preview)return;
+ const local=e.readerPagePreview?globalThis.mangaPanelThumbnail?.(e.key):null;
+ if(record.preview===e.preview&&record.local===local)return;
+ if(record.local&&record.local!==local)record.local.remove();
+ record.local=local;record.thumb.hidden=!!local;
+ if(local){
+  record.observer?.disconnect();record.preview=e.preview;
+  local.style.cssText='width:54px;height:76px;object-fit:contain';local.setAttribute('aria-label',e.title);
+  record.thumb.after(local);return;
+ }
  record.preview=e.preview;record.observer?.disconnect();
  const img=record.thumb;img.alt=e.title||`이미지 ${e.index+1}`;
  img.src=thumbs.get(e.preview)||'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="54" height="76"><rect width="54" height="76" fill="%23e3e9ed"/></svg>';

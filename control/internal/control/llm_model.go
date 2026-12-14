@@ -12,6 +12,14 @@ type LLMModelOptions struct {
 	DraftBackend   string            `json:"draftBackend,omitempty"`
 }
 
+func (o *LLMModelOptions) usesDraft(backend string) bool {
+	if o == nil || o.DraftPath == "" {
+		return false
+	}
+	backend = execution(backend)
+	return o.DraftBackend == backend || (o.DraftBackend == "gpu" && (backend == "cuda" || backend == "vulkan"))
+}
+
 func validateLLMModel(model Model, artifacts []Artifact) error {
 	o := model.LLM
 	if o == nil {
@@ -35,7 +43,7 @@ func validateLLMModel(model Model, artifacts []Artifact) error {
 	if _, err := safeRelative(o.DraftPath); err != nil {
 		return err
 	}
-	if o.DraftPath == model.Path || o.DraftTokens < 1 || o.DraftTokens > 8 || !validBackend(o.DraftBackend) {
+	if o.DraftPath == model.Path || o.DraftTokens < 1 || o.DraftTokens > 8 || (o.DraftBackend != "gpu" && !validBackend(o.DraftBackend)) {
 		return fmt.Errorf("invalid draft model options for %s", model.ID)
 	}
 	for _, id := range model.Artifacts {
@@ -66,7 +74,7 @@ func (m *Manager) llmModelArgs(args []string, model Model, backend string) ([]st
 			}
 		}
 	}
-	if o.DraftPath == "" || o.DraftBackend != execution(backend) {
+	if !o.usesDraft(backend) {
 		return args, nil
 	}
 	path, err := safeDestination(m.root, o.DraftPath)

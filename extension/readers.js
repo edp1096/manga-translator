@@ -74,13 +74,20 @@
    const end=Number.isInteger(viewer.recommendPageIndex)&&viewer.recommendPageIndex>=0?Math.min(viewer.recommendPageIndex,list.length):list.length,slots=[],positions=[],seen=new Set();
    for(let i=0;i<end;i++){const slot=list[i]?.index;if(Number.isInteger(slot)&&slot>=0&&slot<2000&&!seen.has(slot)){seen.add(slot);slots.push(slot);positions.push(i);}}
    if(command?.action==='locate'&&Number.isInteger(command.slot)&&slots.includes(command.slot)){
+    const position=positions[slots.indexOf(command.slot)];
+    // A chapter can start partway through a volume. The viewer addresses
+    // local positions, including blanks, even when artwork IDs are offset.
+    if(command.reader==='speedbinb'&&typeof viewer.moveTo==='function'){
+     viewer.moveTo(position);
+     return {url:location.href,total:list.length,slots,positions};
+    }
     const node=document.getElementById('slider'),slider=window.jQuery?.(node);if(!node||typeof slider?.slider!=='function'){
-     const page=document.getElementById('content-p'+(command.slot+1));
+     const page=document.getElementById('content-p'+(position+1));
      if(command?.reader!=='speedbinb'||!page)throw Error('SpeedBinb 페이지 이동 슬라이더가 없습니다.');
      page.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
      return {url:location.href,total:list.length,slots,positions};
     }
-    const min=slider.slider('option','min'),max=slider.slider('option','max'),position=positions[slots.indexOf(command.slot)],value=slider.slider('option','range')==='max'?max-position:min+position,stop=slider.slider('option','stop');
+    const min=slider.slider('option','min'),max=slider.slider('option','max'),value=slider.slider('option','range')==='max'?max-position:min+position,stop=slider.slider('option','stop');
     if(!Number.isInteger(min)||!Number.isInteger(max)||value<min||value>max||typeof stop!=='function')throw Error('얀마가 페이지 이동 범위가 올바르지 않습니다.');
     slider.slider('value',value);stop.call(node,new Event('slidestop'),{value});
    }
@@ -163,9 +170,9 @@
   const serial=fn=>{const pending=chain.catch(()=>{}).then(fn);chain=pending;return pending;};
   async function prepare(){check();if(rows)return;if(preparing)return preparing;preparing=(async()=>{
    const data=await until(async()=>{const value=await readMetadata?.();return value&&pageIdentity(value.url)===identity&&Number.isInteger(value.total)&&value.total>0&&value.total<=2000&&Array.isArray(value.slots)&&value.slots.length>0&&value.slots.length<=value.total&&Array.isArray(value.positions)&&value.positions.length===value.slots.length&&value.slots.every((slot,i)=>Number.isInteger(slot)&&slot>=0&&slot<2000&&(!i||slot>value.slots[i-1])&&Number.isInteger(value.positions[i])&&value.positions[i]>=0&&value.positions[i]<value.total&&(!i||value.positions[i]>value.positions[i-1]))?value:null;},name+' 본문 목록을 읽지 못했습니다. 읽기 뷰어를 연 뒤 새로고침하세요.');
-   rows=data.slots.map((slot,index)=>({index,slot,sourceURL:identity+'#manga-page='+slot,width:0,height:0}));
+   rows=data.slots.map((slot,index)=>({index,slot,position:data.positions[index],sourceURL:identity+'#manga-page='+slot,width:0,height:0}));
   })().finally(()=>preparing=null);return preparing;}
-  const pages=()=>rows||[],element=page=>page?document.getElementById('content-p'+(page.slot+1))?.querySelector(':scope > .pt-img')||null:null;
+  const pages=()=>rows||[],element=page=>page?document.getElementById('content-p'+((generic?page.position:page.slot)+1))?.querySelector(':scope > .pt-img')||null:null;
   function shown(page){const node=element(page),viewport=document.getElementById('content_base');if(!visible(node)||!viewport)return false;const r=node.getBoundingClientRect(),v=viewport.getBoundingClientRect();return Math.min(r.right,v.right)-Math.max(r.left,v.left)>Math.min(r.width,v.width)*.95&&Math.min(r.bottom,v.bottom)-Math.max(r.top,v.top)>Math.min(r.height,v.height)*.95;}
   function currentIndex(){return Math.max(0,pages().findIndex(shown));}
   function tiles(node){
@@ -604,7 +611,28 @@
    if(kind==='mangaz'){const current=Number(document.querySelector('.current-number')?.textContent)-1;if(Number.isInteger(current)&&current>=0&&current<all.length)return current;const nums=[...document.querySelectorAll('#book img.image[no]')].filter(visible).map(x=>Number(x.getAttribute('no')));return nums.length?Math.min(...nums):0;}
    const viewer=document.querySelector('.js-viewer')?.getBoundingClientRect();if(!viewer)return 0;const slots=[...document.querySelectorAll('.js-viewer .js-page-area')].filter(n=>!n.querySelector('.page-dummy'));let best=0,area=0;for(const p of all){const node=slots[p.slot]?.querySelector('canvas.js-page-image,img.js-page-image');if(!node)continue;const r=node.getBoundingClientRect(),size=Math.max(0,Math.min(r.right,viewer.right)-Math.max(r.left,viewer.left))*Math.max(0,Math.min(r.bottom,viewer.bottom)-Math.max(r.top,viewer.top));if(size>area){best=p.index;area=size;}}return best;
   }
-  async function navigate(page){
+  function readyPage(page){
+   const node=element(page);
+   if(!node||!visible(node)||kind==='mangaone'&&(!mangaOneShown(node)||mangaOneMoving()))return null;
+   if(node instanceof HTMLImageElement)return node.complete&&node.naturalWidth?node:null;
+   if(!node.width||!node.height)return null;
+   try{const c=node.getContext('2d');if(!c)return node;for(const [x,y]of [[.5,.5],[.1,.1],[.9,.9],[.9,.1]])if(c.getImageData(Math.floor(node.width*x),Math.floor(node.height*y),1,1).data[3])return node;return null;}catch{return node;}
+  }
+  async function preview(page){
+   await foreground();
+   if(pageIdentity()!==identity)throw Error('다른 회차로 이동했습니다. 새로고침을 눌러주세요.');
+   // A rendered cross-origin canvas may be drawn locally but never exported.
+   // Only turn the viewer for pages outside its lazy-loaded neighborhood.
+   const source=readyPage(page)||await navigate(page,true);
+   checkCancelled();
+   if(pageIdentity()!==identity)throw Error('다른 회차로 이동했습니다. 새로고침을 눌러주세요.');
+   const width=source.naturalWidth||source.width,height=source.naturalHeight||source.height;
+   const thumb=document.createElement('canvas'),scale=Math.min(1,120/width,170/height);
+   thumb.width=Math.max(1,Math.round(width*scale));thumb.height=Math.max(1,Math.round(height*scale));
+   thumb.getContext('2d').drawImage(source,0,0,thumb.width,thumb.height);
+   return {thumb,width,height};
+  }
+  async function navigate(page,previewOnly=false){
    await foreground();
    if(pageIdentity()!==identity)throw Error('다른 회차로 이동했습니다. 새로고침을 눌러주세요.');
    if(kind==='pixiv'){
@@ -631,7 +659,7 @@
    }else if(kind==='tonari'){
     const slider=document.querySelector('input.js-slider'),viewer=document.querySelector('.js-viewer');if(!slider||!viewer)throw Error('뷰어 이동 요소를 찾지 못했습니다.');
     const spread=!!document.querySelector('.js-viewer-content.is-spread'),area=[...document.querySelectorAll('.js-viewer .js-page-area')].filter(n=>!n.querySelector('.page-dummy'))[page.slot],slot=[...document.querySelectorAll('.js-viewer .js-page-area')].indexOf(area),value=Math.max(Number(slider.min),Math.min(Number(slider.max),Math.ceil(slot/(spread?2:1))));
-    slider.value=String(value);slider.dispatchEvent(new Event('input',{bubbles:true}));slider.dispatchEvent(new Event('change',{bubbles:true}));viewer.scrollIntoView({block:'start',behavior:'instant'});
+    slider.value=String(value);slider.dispatchEvent(new Event('input',{bubbles:true}));slider.dispatchEvent(new Event('change',{bubbles:true}));if(!previewOnly)viewer.scrollIntoView({block:'start',behavior:'instant'});
    }else if(kind==='mangaone'){
     await prepare();const viewer=mangaOneRoot();if(!viewer)throw Error('뷰어 이동 요소를 찾지 못했습니다.');
     viewer.scrollIntoView({block:'start',behavior:'instant'});
@@ -649,16 +677,14 @@
      await moveUntil(()=>element(page)||currentIndex()!==before,()=>{if(before===page.index)window.dispatchEvent(new Event('resize'));else button.click();},()=>location.href!==beforeURL||document.querySelector('.current-number')?.textContent!==beforeNumber);
     }
    }
-   return until(()=>{const node=element(page);if(!node||!visible(node)||kind==='mangaone'&&(!mangaOneShown(node)||mangaOneMoving()))return null;if(node instanceof HTMLImageElement)return node.complete&&node.naturalWidth?node:null;
-    if(!node.width||!node.height)return null;
-    try{const c=node.getContext('2d');if(!c)return node;for(const [x,y]of [[.5,.5],[.1,.1],[.9,.9],[.9,.1]])if(c.getImageData(Math.floor(node.width*x),Math.floor(node.height*y),1,1).data[3])return node;return null;}catch{return node;}
-   },'페이지 이미지가 아직 표시되지 않았습니다.');
+   return until(()=>readyPage(page),'페이지 이미지가 아직 표시되지 않았습니다.');
   }
   function remember(index,record){
    const old=cache.get(index);if(old)cachedBytes-=old.data.length;cache.delete(index);cache.set(index,record);cachedBytes+=record.data.length;
    while(cachedBytes>256*1024*1024&&cache.size>1){const [key,value]=cache.entries().next().value;cache.delete(key);cachedBytes-=value.data.length;}return record;
   }
   return {kind,name,identity,prepare,pages,element,placeholder,currentIndex,
+   preview:kind==='tonari'?page=>serial(()=>preview(page)):undefined,
    localAnchor:page=>element(page)?.parentElement||null,
    position:()=>{const index=currentIndex(),node=element(pages()[index]||{}),track=node?.closest('.splide__track,[data-radix-scroll-area-viewport]');return {index,x:scrollX,y:scrollY,mode:node?.getAttribute('mode'),offset:track?node.getBoundingClientRect().top-track.getBoundingClientRect().top:null,...(kind==='pixiv'?{viewerX:pixivViewport(node)?.scrollLeft,viewerY:pixivViewport(node)?.scrollTop,direction:document.querySelector('.gtm-manga-viewer-change-direction [direction]')?.getAttribute('direction')}:{} )};},
    restore:position=>serial(async()=>{const p=pages()[position.index];if(p&&pageIdentity()===identity){await navigate(p);const node=element(p);if(kind==='pixiv'&&position.direction===document.querySelector('.gtm-manga-viewer-change-direction [direction]')?.getAttribute('direction')&&Number.isFinite(position.viewerX)&&Number.isFinite(position.viewerY))pixivViewport(node)?.scrollTo({left:position.viewerX,top:position.viewerY,behavior:'instant'});const track=node?.closest('.splide__track');if(kind==='comicwalker'&&position.mode==='vertical'&&node?.getAttribute('mode')==='vertical'&&track&&Number.isFinite(position.offset)){const delta=node.getBoundingClientRect().top-track.getBoundingClientRect().top-position.offset;if(Math.abs(delta)>.5)track.dispatchEvent(new WheelEvent('wheel',{deltaY:delta,bubbles:true,cancelable:true}));}scrollTo({left:position.x,top:position.y,behavior:'instant'});}}),

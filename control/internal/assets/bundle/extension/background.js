@@ -334,6 +334,23 @@ function rememberPage(msg,sender){
   return version||true;
  });cacheWrites=task;return task;
 }
+// All tabs share the capture quota. Count rendering and loading time toward
+// the interval, and check the active tab after waiting, just before capture.
+const captureIntervalMs=550;
+let captureQueue=Promise.resolve(),nextCaptureAt=0;
+function capturePageTab(tabId){
+ const task=captureQueue.then(async()=>{
+  while(performance.now()<nextCaptureAt){
+   await new Promise(resolve=>setTimeout(resolve,Math.ceil(nextCaptureAt-performance.now())));
+  }
+  const tab=await chrome.tabs.get(tabId);
+  if(!tab.active)throw Error('화면 캡처를 위해 이 탭을 활성화하세요.');
+  nextCaptureAt=performance.now()+captureIntervalMs;
+  return chrome.tabs.captureVisibleTab(tab.windowId,{format:'png'});
+ });
+ captureQueue=task.then(()=>{},()=>{});
+ return task;
+}
 chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
   (async()=>{
     switch(msg.type){
@@ -513,13 +530,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         return encoded(await c.convertToBlob({type:'image/jpeg',quality:0.7}));
       }
       case 'fetchImage':return browserImage(msg.url,sender.tab?.url || msg.referrer);
-      case 'capture':{
-        const tab=await chrome.tabs.get(sender.tab.id);
-        const [active]=await chrome.tabs.query({active:true,windowId:tab.windowId});
-        if(active?.id!==tab.id)throw Error('화면 캡처를 위해 이 탭을 활성화하세요.');
-        await new Promise(r=>setTimeout(r,550));
-        return chrome.tabs.captureVisibleTab(tab.windowId,{format:'png'});
-      }
+      case 'capture':return capturePageTab(sender.tab.id);
       case 'createDraft':
       case 'submit':{
         if(msg.type==='createDraft'&&(await(await api('/api/ping')).json()).manualDraftVersion!==1)throw Error('번역 전 편집을 지원하는 최신 관리 앱으로 실행하세요.');

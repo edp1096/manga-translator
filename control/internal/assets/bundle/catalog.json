@@ -152,9 +152,18 @@
       "note": "고난도 글자·손글씨·효과음 인식 강화 · CPU, CUDA, DirectML · DirectML 호환 모델 자동 설치"
     },
     {
+      "llm": {
+        "flashAttention": {
+          "cuda": "off"
+        },
+        "draftPath": "models/gemma-4-E2B-it-GGUF/mtp-gemma-4-E2B-it.gguf",
+        "draftTokens": 4,
+        "draftBackend": "gpu"
+      },
       "group": "translation",
       "artifacts": [
-        "gemma"
+        "gemma",
+        "gemma-e2b-mtp"
       ],
       "dependencies": [
         "llama",
@@ -164,7 +173,7 @@
       "id": "gemma",
       "name": "Gemma 4 E2B · Q4_0",
       "memoryGiB": 8,
-      "note": "가벼운 기본 모델 · Orange Pi 추론 검증 완료"
+      "note": "가벼운 기본 모델 · CUDA·Vulkan MTP4 가속"
     },
     {
       "llm": {
@@ -186,9 +195,18 @@
       "note": "초경량 CPU 전용 · 용어집 지원 · 문맥에 따른 이름 판별 및 자동 글꼴 분류 제한"
     },
     {
+      "llm": {
+        "flashAttention": {
+          "cuda": "off"
+        },
+        "draftPath": "models/gemma-4-E4B-it-GGUF/mtp-gemma-4-E4B-it.gguf",
+        "draftTokens": 4,
+        "draftBackend": "gpu"
+      },
       "group": "translation",
       "artifacts": [
-        "gemma-e4b"
+        "gemma-e4b",
+        "gemma-e4b-mtp"
       ],
       "dependencies": [
         "llama",
@@ -198,7 +216,7 @@
       "id": "gemma-e4b",
       "name": "Gemma 4 E4B · Q4_0",
       "memoryGiB": 12,
-      "note": "더 큰 번역 모델 · 메모리와 처리 시간이 더 필요합니다"
+      "note": "E2B보다 큰 번역 모델 · CUDA·Vulkan MTP4 가속"
     },
     {
       "llm": {
@@ -208,7 +226,7 @@
         },
         "draftPath": "models/gemma-4-12B-it-qat-GGUF/mtp-gemma-4-12B-it.gguf",
         "draftTokens": 4,
-        "draftBackend": "cuda"
+        "draftBackend": "gpu"
       },
       "group": "translation",
       "artifacts": [
@@ -223,7 +241,7 @@
       "id": "gemma-12b-qat",
       "name": "Gemma 4 12B QAT · UD-Q4_K_XL",
       "memoryGiB": 16,
-      "note": "RTX 4070 SUPER 12GB 실측 · CUDA MTP4 가속 · GPU 메모리 여유가 작습니다. CPU·Vulkan은 일반 생성"
+      "note": "RTX 4070 SUPER 12GB 실측 · CUDA·Vulkan MTP4 가속 · GPU 메모리 여유가 작습니다. CPU는 일반 생성"
     },
     {
       "group": "restoration",
@@ -703,7 +721,7 @@
       ]
     }
   ],
-  "version": "0.7.17",
+  "version": "0.7.18",
   "artifacts": [
     {
       "id": "ort-linux-arm64",
@@ -3229,6 +3247,40 @@
           "path": "runtime/llama-cuda-0.9.0/cudart64_13.dll",
           "sha256": "05bfafcb97bd53b0089568a96e1e5bd6921637bd0853ff7f5342bd31a6a16890",
           "size": 551024
+        }
+      ]
+    },
+    {
+      "id": "gemma-e2b-mtp",
+      "name": "Gemma 4 E2B MTP",
+      "group": "translation",
+      "platform": "all",
+      "url": "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/0314792d7f1f7e229411f620751375812bb9faf2/mtp-gemma-4-E2B-it.gguf",
+      "sha256": "9eba819938efccfd6044f8af84e3bbfddc639a2bcf32ebc36420e6a649191919",
+      "size": 97817664,
+      "format": "raw",
+      "files": [
+        {
+          "path": "models/gemma-4-E2B-it-GGUF/mtp-gemma-4-E2B-it.gguf",
+          "sha256": "9eba819938efccfd6044f8af84e3bbfddc639a2bcf32ebc36420e6a649191919",
+          "size": 97817664
+        }
+      ]
+    },
+    {
+      "id": "gemma-e4b-mtp",
+      "name": "Gemma 4 E4B MTP",
+      "group": "translation",
+      "platform": "all",
+      "url": "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/bfc15c382204943c3a8fff0c750b94ae2364d7a3/mtp-gemma-4-E4B-it.gguf",
+      "sha256": "b6a723115efa510d3b3215db1e26790dae84cd08c2134a764f3d194f1f0c3376",
+      "size": 98653248,
+      "format": "raw",
+      "files": [
+        {
+          "path": "models/gemma-4-E4B-it-GGUF/mtp-gemma-4-E4B-it.gguf",
+          "sha256": "b6a723115efa510d3b3215db1e26790dae84cd08c2134a764f3d194f1f0c3376",
+          "size": 98653248
         }
       ]
     },

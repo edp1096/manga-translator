@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 type ModelState struct {
@@ -91,6 +92,7 @@ func (m *Manager) artifactsFor(ids []string, application bool) []Artifact {
 }
 func (m *Manager) artifactsForSettings(ids []string, application bool, settings Settings) []Artifact {
 	wanted := map[string]bool{}
+	unusedDrafts := map[string]bool{}
 	if application && settings.PageOCR == "tensorrt" {
 		if r := m.runtimeByID("tensorrt"); r != nil {
 			for _, id := range r.artifactIDs() {
@@ -102,6 +104,9 @@ func (m *Manager) artifactsForSettings(ids []string, application bool, settings 
 		model := m.modelByID(id)
 		if model == nil {
 			continue
+		}
+		if o := model.LLM; o != nil && o.DraftPath != "" && (externalProvider(settings) || !o.usesDraft(settings.LLMExecution)) {
+			unusedDrafts[o.DraftPath] = true
 		}
 		for _, a := range model.Artifacts {
 			wanted[a] = true
@@ -125,6 +130,9 @@ func (m *Manager) artifactsForSettings(ids []string, application bool, settings 
 	}
 	result := []Artifact{}
 	for _, a := range m.catalog.Artifacts {
+		if len(a.Files) == 1 && unusedDrafts[a.Files[0].Path] {
+			continue
+		}
 		if wanted[a.ID] || (application && a.Group == "application") {
 			result = append(result, a)
 		}
@@ -271,8 +279,9 @@ func (m *Manager) DeleteModel(id string) error {
 		return fmt.Errorf("모델 선택을 해제하거나 다른 모델을 선택한 뒤 삭제하세요")
 	}
 	keep := m.sharedModelArtifacts(model)
-	for _, a := range m.artifactsForSettings([]string{id}, false, m.settings) {
-		if a.Group == "runtime" || keep[a.ID] {
+	// Remove the model's draft even if the current backend no longer uses it.
+	for _, a := range m.catalog.Artifacts {
+		if !slices.Contains(model.Artifacts, a.ID) || a.Group == "runtime" || keep[a.ID] {
 			continue
 		}
 		for _, f := range a.Files {

@@ -242,7 +242,7 @@ function currentPageKey(){
  }
  return best;
 }
-function snapshot(){return {coverMode,coverAppearance,hasCoverImage:!!coverImageData,contextCount:contextSuggestions.filter(p=>p.identity===pageIdentity()).length,message,running:running||!!reconnecting,editing:editOpening||entries.some(e=>e.applyingEdit),nameMessage,nameBusy,displayMode,outsideTextMode,lightweightDisplay,forceTooltipRestoration,soundEffectRestoration,displayBusy:displayBusy||!!displayTask,displayMessage,displayPaused,forceFailures:forceTooltipRestoration&&!lightweightDisplay?entries.reduce((n,e)=>n+(e.forceFailed||0),0):0,pageURL:location.href,pageIdentity:pageIdentity(),reader:reader?.name,readerMode,readerEngine:({younganimal:'Comici',bigcomics:'Comici',tonari:'GigaViewer',yanmaga:'SpeedBinb'})[reader?.kind]||reader?.name||'일반 스크롤',readerError,items:entries.map(e=>({key:e.key,index:e.index,sourceURL:e.sourceURL||urlOf(e.img),state:e.state+(coverMode==='torso'&&e.result?.torsoMask?.review?' · 몸통 확인 필요':''),done:!!e.result&&(!e.result.manualDraft||e.result.regions.some(r=>r.translation?.trim())),error:e.error,preview:e.readerPage?(e.readerPreview||MangaReaders.placeholder(e.index)):(e.sourceURL||urlOf(e.img)),title:e.title||e.img?.alt||`이미지 ${e.index+1}`,sourceWarnings:e.result?.ocrWarnings||[],width:e.readerWidth||e.img?.naturalWidth||e.img?.width||0,height:e.readerHeight||e.img?.naturalHeight||e.img?.height||0}))};}
+function snapshot(){return {coverMode,coverAppearance,hasCoverImage:!!coverImageData,contextCount:contextSuggestions.filter(p=>p.identity===pageIdentity()).length,message,running:running||!!reconnecting,editing:editOpening||entries.some(e=>e.applyingEdit),nameMessage,nameBusy,displayMode,outsideTextMode,lightweightDisplay,forceTooltipRestoration,soundEffectRestoration,displayBusy:displayBusy||!!displayTask,displayMessage,displayPaused,forceFailures:forceTooltipRestoration&&!lightweightDisplay?entries.reduce((n,e)=>n+(e.forceFailed||0),0):0,pageURL:location.href,pageIdentity:pageIdentity(),reader:reader?.name,readerMode,readerEngine:({younganimal:'Comici',bigcomics:'Comici',tonari:'GigaViewer',yanmaga:'SpeedBinb'})[reader?.kind]||reader?.name||'일반 스크롤',readerError,items:entries.map(e=>({key:e.key,index:e.index,sourceURL:e.sourceURL||urlOf(e.img),state:e.state+(coverMode==='torso'&&e.result?.torsoMask?.review?' · 몸통 확인 필요':''),done:!!e.result&&(!e.result.manualDraft||e.result.regions.some(r=>r.translation?.trim())),error:e.error,readerPagePreview:!!e.panelThumb&&!e.readerPreview,preview:e.readerPage?(e.readerPreview||MangaReaders.placeholder(e.index)):(e.sourceURL||urlOf(e.img)),title:e.title||e.img?.alt||`이미지 ${e.index+1}`,sourceWarnings:e.result?.ocrWarnings||[],width:e.readerWidth||e.img?.naturalWidth||e.img?.width||0,height:e.readerHeight||e.img?.naturalHeight||e.img?.height||0}))};}
 function readerScan(options={}){
  const previous=new Map(entries.map(e=>[e.sourceURL,e]));
  const next=reader.pages().map(page=>{
@@ -360,13 +360,23 @@ async function preload(checkEnd=false){
   await scan({append:pageIdentity()===initialURL,settings});
  }
 }
+// The embedded panel lives in this tab's isolated world. Never serialize
+// viewer canvases or use their thumbnails as translation/export inputs.
+globalThis.mangaPanelThumbnail=key=>entries.find(e=>e.key===key)?.panelThumb;
 async function preloadReader(){
  if(running)return;running=true;stopped=false;const active=reader,identity=pageIdentity();let loaded=0,failed=0;const readFailures=[];
  try{
   active.openForPreload?.();
   await scan({loading:true});
   for(const e of entries){if(stopped||pageIdentity()!==identity)break;status(`${active.name} · ${e.index+1}/${entries.length} 불러오는 중`);
-   try{await readImage(e);loaded++;if(!e.result)e.state='대기';}catch(error){if(stopped)break;failed++;readFailures.push({page:e.index+1,error:error.message});if(!e.result)e.state='읽기 실패: '+error.message;if(/활성화|activeTab|all_urls|화면 캡처 허용/.test(error.message))throw error;}
+   try{
+    if(active.preview&&!chapterBatch&&globalThis.MangaPagePanel?.root){
+     if(!e.panelThumb&&!e.readerPreview){
+      const {thumb,width,height}=await active.preview(e.readerPage);
+      e.panelThumb=thumb;e.readerWidth=width;e.readerHeight=height;
+     }
+    }else await readImage(e);
+    loaded++;if(!e.result)e.state='대기';}catch(error){if(stopped)break;failed++;readFailures.push({page:e.index+1,error:error.message});if(!e.result)e.state='읽기 실패: '+error.message;if(/활성화|activeTab|all_urls|화면 캡처 허용/.test(error.message))throw error;}
   }
  }finally{
   try{await scan({loading:true,append:true});}finally{running=false;status(`${stopped?'불러오기 중지':'불러오기 완료'} · ${loaded}장 · 읽기 실패 ${failed}장`);}
