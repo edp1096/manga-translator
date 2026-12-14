@@ -6,7 +6,7 @@ globalThis.MangaFonts?.setLoader((id,weight)=>rpc({type:'font',id,weight,file:Ma
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const pageIdentity=()=>{if(globalThis.MangaReaders)return MangaReaders.pageIdentity(location.href);const u=new URL(location.href);u.hash='';return u.href;};
 const captureReader=async()=>{if((await rpc({type:'settings'})).captureFallback===false)throw Error('이 뷰어는 확장 설정의 화면 캡처 허용이 필요합니다.');return rpc({type:'capture'});};
-const readerModes=['auto','comici','gigaviewer','speedbinb','scroll'];
+const readerModes=globalThis.MangaReaders?.modes?.map(m=>m.id)||['auto','scroll'];
 const readerStorageKey=()=> 'readerMode:'+location.hostname;
 let readerMode='auto',readerError='',readerChanging=false;
 const createReader=()=>globalThis.MangaReaders?.create({mode:readerMode,fetchImage:url=>rpc({type:'fetchImage',url}),metadata:command=>rpc({type:'readerMetadata',command}),capture:captureReader,onWait:text=>status(text),cancelled:()=>running&&stopped})||null;
@@ -242,7 +242,7 @@ function currentPageKey(){
  }
  return best;
 }
-function snapshot(){return {coverMode,coverAppearance,hasCoverImage:!!coverImageData,contextCount:contextSuggestions.filter(p=>p.identity===pageIdentity()).length,message,running:running||!!reconnecting,editing:editOpening||entries.some(e=>e.applyingEdit),nameMessage,nameBusy,displayMode,outsideTextMode,lightweightDisplay,forceTooltipRestoration,soundEffectRestoration,displayBusy:displayBusy||!!displayTask,displayMessage,displayPaused,forceFailures:forceTooltipRestoration&&!lightweightDisplay?entries.reduce((n,e)=>n+(e.forceFailed||0),0):0,pageURL:location.href,pageIdentity:pageIdentity(),reader:reader?.name,readerMode,readerEngine:({younganimal:'Comici',bigcomics:'Comici',tonari:'GigaViewer',yanmaga:'SpeedBinb'})[reader?.kind]||reader?.name||'일반 스크롤',readerError,items:entries.map(e=>({key:e.key,index:e.index,sourceURL:e.sourceURL||urlOf(e.img),state:e.state+(coverMode==='torso'&&e.result?.torsoMask?.review?' · 몸통 확인 필요':''),done:!!e.result&&(!e.result.manualDraft||e.result.regions.some(r=>r.translation?.trim())),error:e.error,readerPagePreview:!!e.panelThumb&&!e.readerPreview,preview:e.readerPage?(e.readerPreview||MangaReaders.placeholder(e.index)):(e.sourceURL||urlOf(e.img)),title:e.title||e.img?.alt||`이미지 ${e.index+1}`,sourceWarnings:e.result?.ocrWarnings||[],width:e.readerWidth||e.img?.naturalWidth||e.img?.width||0,height:e.readerHeight||e.img?.naturalHeight||e.img?.height||0}))};}
+function snapshot(){return {coverMode,coverAppearance,hasCoverImage:!!coverImageData,contextCount:contextSuggestions.filter(p=>p.identity===pageIdentity()).length,message,running:running||!!reconnecting,editing:editOpening||entries.some(e=>e.applyingEdit),nameMessage,nameBusy,displayMode,outsideTextMode,lightweightDisplay,forceTooltipRestoration,soundEffectRestoration,displayBusy:displayBusy||!!displayTask,displayMessage,displayPaused,forceFailures:forceTooltipRestoration&&!lightweightDisplay?entries.reduce((n,e)=>n+(e.forceFailed||0),0):0,pageURL:location.href,pageIdentity:pageIdentity(),reader:reader?.name,readerMode,readerChoices:globalThis.MangaReaders?.modes,readerEngine:reader?.kind==='mangaone'&&reader.layout==='vertical'?'세로 웹툰':globalThis.MangaReaders?.groupFor?.(reader?.kind)?.label||reader?.name||'일반 스크롤',readerError,items:entries.map(e=>({key:e.key,index:e.index,sourceURL:e.sourceURL||urlOf(e.img),state:e.state+(coverMode==='torso'&&e.result?.torsoMask?.review?' · 몸통 확인 필요':''),done:!!e.result&&(!e.result.manualDraft||e.result.regions.some(r=>r.translation?.trim())),error:e.error,readerPagePreview:!!e.panelThumb&&!e.readerPreview,preview:e.readerPage?(e.readerPreview||MangaReaders.placeholder(e.index)):(e.sourceURL||urlOf(e.img)),title:e.title||e.img?.alt||`이미지 ${e.index+1}`,sourceWarnings:e.result?.ocrWarnings||[],width:e.readerWidth||e.img?.naturalWidth||e.img?.width||0,height:e.readerHeight||e.img?.naturalHeight||e.img?.height||0}))};}
 function readerScan(options={}){
  const previous=new Map(entries.map(e=>[e.sourceURL,e]));
  const next=reader.pages().map(page=>{
@@ -270,11 +270,23 @@ async function scan(options={}){
   pageCache=null;contextSuggestions=[];
   for(const e of entries){e.overlay?.remove();e.resizeObserver?.disconnect();}
   entries=[];reader=createReader();
- }else if(!reader&&readerMode==='auto'&&(!entries.length||!options.append&&!options.loading)){
+ }else if(!reader&&readerMode!=='scroll'&&(!entries.length||!options.append&&!options.loading)){
   reader=createReader();
   if(reader)pageCache=null;
  }
  readerError='';
+ if(reader?.confirm){
+  const candidate=reader;
+  const confirmed=await candidate.confirm().catch(()=>false);
+  if(reader!==candidate||url!==pageIdentity())return snapshot();
+  if(confirmed)delete candidate.confirm;
+  else reader=null;
+ }
+ if(!reader&&readerMode!=='auto'&&readerMode!=='scroll'){
+  readerError='선택한 만화 뷰어를 찾지 못했습니다. 본문을 열고 새로고침하세요.';
+  if(options.loading||chapterBatch)throw Error(readerError);
+  status(readerError);return snapshot();
+ }
  const identity=pageIdentity();
  if(coverIdentity!==identity){
   const key=coverKey(identity),appearanceKey=coverAppearanceKey(identity);
@@ -290,7 +302,7 @@ async function scan(options={}){
   const active=reader;
   try{
    if(!options.loading&&readerMode!=='auto'){
-    const root={comici:'#xCVPages',gigaviewer:'#episode-json',speedbinb:'#content.pages'}[readerMode];
+    const root=MangaReaders.rootFor(readerMode);
     if(root&&!document.querySelector(root))throw Error(active.name+' 뷰어를 찾지 못했습니다. 본문을 열고 새로고침하거나 다른 뷰어를 선택하세요.');
    }
    await active.prepare?.();
@@ -730,9 +742,9 @@ const ownNode=node=>node instanceof Element&&!!node.closest('[data-manga-transla
 let readerPlacementFrame=0;
 new MutationObserver(changes=>{
  const comici=reader?.kind==='comici'||reader?.kind==='younganimal'||reader?.kind==='bigcomics';
- if(comici||reader?.kind==='soraraw'){
-  // Both viewers replace the artwork nodes on navigation or a layout change.
-  const rootSelector=comici?'#xCVPages':'.swiper-horizontal-reader,#chapter-vertical-scroll';
+ if(comici||reader?.kind==='soraraw'||reader?.kind==='mangaone'&&reader.layout==='vertical'){
+  // These viewers replace the artwork nodes on navigation or a layout change.
+  const rootSelector=comici?'#xCVPages':reader.kind==='mangaone'?'[class*="_viewer_wrapper"]':'.swiper-horizontal-reader,#chapter-vertical-scroll';
   if(!readerPlacementFrame&&changes.some(c=>!ownNode(c.target)&&c.target instanceof Element&&
    (c.target.closest(rootSelector)||c.type==='childList'&&[...c.addedNodes].some(n=>n instanceof Element&&(n.matches(rootSelector)||n.querySelector(rootSelector))))&&
    (c.type!=='childList'||[...c.addedNodes,...c.removedNodes].some(n=>!ownNode(n))))){

@@ -10,8 +10,9 @@ const helpTopics={
  sound:['효과음 이미지 복원',['대사·독백이 이미지 복원으로 설정되어 있고 효과음 글자 분리 모델이 설치되어 있으면 효과음도 자동으로 복원합니다. 끄면 효과음 원본과 번역 툴팁이 표시됩니다.','재번역 없이 전환하며, 대사·독백과 직접 편집한 효과음은 유지됩니다.']],
  reader:['패널 사용',[
   '상단에서 뷰어를 선택하면 이 사이트의 페이지를 다시 찾고 일괄 작업에도 같은 선택을 사용합니다. 자동 감지를 선택하면 저장한 선택이 해제됩니다.',
-  '자동 감지는 사이트 전용 뷰어를 먼저 사용합니다. 미지원 사이트에서는 Comici, GigaViewer, SpeedBinb를 확인한 뒤 일반 스크롤 이미지를 찾습니다.',
+  '자동 감지는 사이트 전용 뷰어를 먼저 사용합니다. 다른 사이트는 만화 뷰어 구조를 확인한 뒤 일반 스크롤 이미지를 찾습니다. 자동 감지가 틀리면 목록에서 직접 선택하세요.',
   '뒤쪽 이미지가 목록에 없으면 새로고침을 누르세요. 스크롤하거나 지원 뷰어의 페이지를 넘겨 본문을 불러옵니다.',
+  '이미지 슬라이드는 망가원·망가미(세로 웹툰 포함), Splide Canvas는 카도코미, C-Viewer는 매거진 포켓, Swiper는 영점프+·망가업에 해당합니다.',
   'GigaViewer는 새로고침으로 목록 미리보기를 만듭니다. 번역·편집·저장할 때 선택한 페이지를 원본 크기로 읽습니다.',
   '새로고침이나 번역이 끝나도 시작 위치로 돌아가지 않습니다. 토나리노 영점프처럼 화면을 읽는 뷰어는 만화 탭을 활성 상태로 유지하세요.',
   '전체 선택과 체크박스로 번역·저장할 페이지를 고릅니다. 이동은 해당 이미지를 보여주고, 편집에서는 번역문과 배치를 개별 수정할 수 있습니다.',
@@ -307,7 +308,12 @@ function display(s,coverVersionAtRequest){
  displaySummary.textContent='표시 옵션 · '+(s.lightweightDisplay?'경량':(s.displayMode==='white'?'흰 배경':'기본')+' / '+({tooltip:'툴팁',white:'흰 배경',restore:'복원'}[s.outsideTextMode]||'툴팁'));
  if($('context-check')){$('context-check').hidden=!s.contextCount;$('context-check').textContent='교정 검토 ('+(s.contextCount||0)+')';}
  namesSummary.textContent='명칭 도구'+(s.nameBusy?' · 적용 중':'');namesSummary.title=s.nameMessage||'';
- if(!changingReader)$('viewer-mode').value=s.readerMode||'auto';
+ const selector=$('viewer-mode');
+ if(s.readerChoices?.length&&!selector.dataset.ready){
+  selector.replaceChildren(...s.readerChoices.map(({id,label})=>new Option(label,id)));
+  selector.dataset.ready='1';
+ }
+ if(!changingReader)selector.value=s.readerMode||'auto';
  const engine=s.readerEngine||s.reader||'일반 스크롤';
  const autoLabel=(!s.readerMode||s.readerMode==='auto')?'자동 · '+(s.readerError?'인식 실패':engine):'자동 감지';
  if($('viewer-mode').options[0].textContent!==autoLabel)$('viewer-mode').options[0].textContent=autoLabel;

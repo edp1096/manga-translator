@@ -379,9 +379,9 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
         return MangaWorkFonts.save(msg.key,msg.profile);
       }
       case 'readerMetadata':{
-        // On other hosts expose only page indices and navigation for the open SpeedBinb viewer.
-        if(msg.command?.reader==='speedbinb'&&Number.isInteger(sender.tab?.id)&&sender.frameId===0&&/^https?:\/\//.test(sender.url||'')){
-          const command={reader:'speedbinb'};
+        // On other hosts expose only page indices and navigation for recognized viewer structures.
+        if((msg.command?.reader==='speedbinb'||MangaReaders.usesMetadata(msg.command?.reader))&&Number.isInteger(sender.tab?.id)&&sender.frameId===0&&/^https?:\/\//.test(sender.url||'')){
+          const command={reader:msg.command.reader};
           if(msg.command.action==='locate'&&Number.isInteger(msg.command.slot)){
             command.action='locate';command.slot=msg.command.slot;
           }

@@ -23,6 +23,13 @@
   const scale=Math.min(1,120/width,170/height),thumb=document.createElement('canvas');thumb.width=Math.max(1,Math.round(width*scale));thumb.height=Math.max(1,Math.round(height*scale));thumb.getContext('2d').drawImage(c,0,0,thumb.width,thumb.height);
   return {data:c.toDataURL('image/png'),preview:thumb.toDataURL('image/jpeg',.7),width,height};
  }
+ function localThumbnail(source){
+   const width=source.naturalWidth||source.width,height=source.naturalHeight||source.height;
+   const thumb=document.createElement('canvas'),scale=Math.min(1,120/width,170/height);
+   thumb.width=Math.max(1,Math.round(width*scale));thumb.height=Math.max(1,Math.round(height*scale));
+   thumb.getContext('2d').drawImage(source,0,0,thumb.width,thumb.height);
+   return {thumb,width,height};
+ }
  async function captureCanvas(source,capture,foreground){
   if(!capture)throw Error('이 뷰어는 활성 탭의 화면 읽기가 필요합니다.');
   const w=source.width,h=source.height;if(!w||!h||w*h>40000000)throw Error('읽을 수 없는 페이지 크기입니다.');
@@ -45,11 +52,13 @@
  // already-authorized viewer's page types/indices; never copy URLs, crypto
  // material, account data, or call authorization functions. Navigation uses public viewer controls.
  async function metadata(command){
-  if(command?.reader!=='speedbinb'&&location.hostname==='ynjn.jp'&&/^\/viewer\/\d+\/\d+\/?$/.test(location.pathname)){
-   const viewer=document.querySelector('.swiper-initialized:has(canvas)')?.swiper;
+  if(command?.reader==='ynjn'||!command?.reader&&location.hostname==='ynjn.jp'&&/^\/viewer\/\d+\/\d+\/?$/.test(location.pathname)){
    const comic=document.getElementById('__nuxt')?.__vue_app__?.config.globalProperties.$pinia?._s?.get('viewerComic');
    const list=matchMedia('(min-width: 640px)').matches?comic?.slideList:comic?.spSlideList;
-   if(!viewer||!Array.isArray(list)||!list.length||list.length>2000||viewer.slides.length!==list.length)return null;
+   if(!Array.isArray(list)||!list.length||list.length>2000)return null;
+   const viewer=[...document.querySelectorAll('.swiper-initialized:has(.swiper-slide canvas)')]
+    .map(root=>root.swiper).find(v=>v?.slides?.length===list.length&&!v.destroyed);
+   if(!viewer)return null;
    // Page numbers survive spread/single-page layout changes; slide offsets do not.
    const slots=[],seen=new Set();let target;
    for(let i=0;i<list.length;i++){
@@ -66,7 +75,7 @@
    return {url:location.href,total:slots.length,slots:slots.sort((a,b)=>a-b)};
   }
 
-  if(command?.reader==='speedbinb'||location.hostname==='yanmaga.jp'&&/^\/viewer\/comics\/[^/]+\/[^/]+\/?$/.test(location.pathname)){
+  if(command?.reader==='speedbinb'||!command?.reader&&location.hostname==='yanmaga.jp'&&/^\/viewer\/comics\/[^/]+\/[^/]+\/?$/.test(location.pathname)){
    // Only expose the opened viewer's artwork indices, never its image sources
    // or decoding data. Reading uses the tiles the site has already rendered.
    const root=document.querySelector('#content.pages');let viewer,list;try{viewer=root&&window.SpeedBinb?.getInstance?.('content');list=viewer?.content?.page;}catch{return null;}
@@ -94,9 +103,9 @@
    return {url:location.href,total:list.length,slots,positions};
   }
 
-  if(location.hostname==='www.pixiv.net'&&/^\/(?:[a-z]{2}\/)?artworks\/\d+\/?$/.test(location.pathname)){const id=location.pathname.match(/artworks\/(\d+)/)[1],response=await fetch('/ajax/illust/'+id+'/pages',{credentials:'include',signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error('Pixiv 원본 목록 HTTP '+response.status);const data=await response.json();if(data.error||!Array.isArray(data.body)||!data.body.length||data.body.length>2000)throw Error('Pixiv 원본 목록을 읽을 수 없습니다.');return {url:location.href,pages:data.body.map(p=>({url:p.urls?.original,width:p.width,height:p.height}))};}
+  if(!command?.reader&&location.hostname==='www.pixiv.net'&&/^\/(?:[a-z]{2}\/)?artworks\/\d+\/?$/.test(location.pathname)){const id=location.pathname.match(/artworks\/(\d+)/)[1],response=await fetch('/ajax/illust/'+id+'/pages',{credentials:'include',signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error('Pixiv 원본 목록 HTTP '+response.status);const data=await response.json();if(data.error||!Array.isArray(data.body)||!data.body.length||data.body.length>2000)throw Error('Pixiv 원본 목록을 읽을 수 없습니다.');return {url:location.href,pages:data.body.map(p=>({url:p.urls?.original,width:p.width,height:p.height}))};}
 
-  if(location.hostname==='soraraw.com'&&/^\/manga\/[^/]+\/ch-[^/]+\/?$/.test(location.pathname)){
+  if(!command?.reader&&location.hostname==='soraraw.com'&&/^\/manga\/[^/]+\/ch-[^/]+\/?$/.test(location.pathname)){
    const vertical=document.getElementById('chapter-vertical-scroll');
    const root=vertical||document.querySelector('.swiper-horizontal-reader.swiper-initialized');
    if(!root)return null;
@@ -128,14 +137,14 @@
    }
    return {url:location.href,total:slots.length,slots};
   }
-  if(location.hostname==='www.manga-up.com'&&/^\/titles\/\d+\/chapters\/\d+\/?$/.test(location.pathname)){
+  if(command?.reader==='mangaup'||!command?.reader&&location.hostname==='www.manga-up.com'&&/^\/titles\/\d+\/chapters\/\d+\/?$/.test(location.pathname)){
    const root=[...document.querySelectorAll('.swiper')].find(n=>n.querySelector('img[alt^="マンガページ"]'));
    if(!root)return null;
    const slots=[...root.querySelectorAll('.swiper-slide')].flatMap((n,i)=>n.querySelector('img[alt^="マンガページ"]')?[i]:[]);
    if(command?.action==='locate'&&Number.isInteger(command.slot)&&slots.includes(command.slot))root.swiper?.slideTo(command.slot,0);
    return {url:location.href,total:root.querySelectorAll('.swiper-slide').length,slots};
   }
-  if(location.hostname==='palcy.jp'&&/^\/comics\/\d+\/?$/.test(location.pathname)){
+  if(!command?.reader&&location.hostname==='palcy.jp'&&/^\/comics\/\d+\/?$/.test(location.pathname)){
    let node=document.getElementById('page-1');
    for(let depth=0;node&&depth<6;node=node.parentElement,depth++){
     const props=node[Object.keys(node).find(k=>k.startsWith('__reactProps$'))];
@@ -143,22 +152,21 @@
     const pages=find(props,0);if(pages&&pages.length&&pages.length<=2000)return {url:location.href,total:pages.length,slots:pages.map((p,i)=>Number(p.page)||i+1)};
    }return null;
   }
-  if(location.hostname==='manga-mee.jp'&&/^\/detail\/\d+\/?$/.test(location.pathname)){
-   const root=document.querySelector('img[alt="page_0"]')?.closest('[class$="_root"]');
-   let src;for(let n=root,depth=0;n&&depth<4;n=n.parentElement,depth++){
-    const props=n[Object.keys(n).find(k=>k.startsWith('__reactProps$'))];
-    const children=Array.isArray(props?.children)?props.children:[props?.children];
-    src=children.map(c=>c?.props?.src).find(a=>Array.isArray(a)&&a.length&&a.every(p=>typeof p?.type==='string'));
-    if(src)break;
+  if(command?.reader!=='mangaone'&&!['manga-one.com','manga-mee.jp'].includes(location.hostname))return null;
+  const track=document.querySelector('[class*="_slide_container"]:has(img[alt^="page_"])')||
+   document.querySelector('#viewerContainer, [class*="_viewer_wrapper"] > :has(> [class*="_page_container"]), img[alt^="page_"]');
+  // The two layouts put src at different depths. Class suffixes change
+  // when the viewer adds touch-mode flags to the root.
+  for(let n=track,depth=0;n&&depth<7;n=n.parentElement,depth++){
+   const props=n[Object.keys(n).find(k=>k.startsWith('__reactProps$'))];
+   const children=Array.isArray(props?.children)?props.children:[props?.children];
+   for(const prop of [props,...children.map(child=>child?.props)]){
+    const src=prop?.src;
+    if(!Array.isArray(src)||!src.length||src.length>2000||!src.every(p=>typeof p?.type==='string'))continue;
+    return {url:location.href,total:src.length,slots:src.flatMap((page,i)=>page.type==='image'&&!page.anchor?[i]:[])};
    }
-   return src&&src.length<=2000?{url:location.href,total:src.length,slots:src.flatMap((p,i)=>p.type==='image'&&!p.anchor?[i]:[])}:null;
   }
-  if(location.hostname!=='manga-one.com'||!/^\/manga\/\d+\/chapter\/\d+\/?$/.test(location.pathname))return null;
-  const root=document.getElementById('viewerContainer');if(!root)return null;
-  const props=root[Object.keys(root).find(key=>key.startsWith('__reactProps$'))],src=props?.children?.props?.src;
-  if(!Array.isArray(src)||!src.length||src.length>2000)return null;
-  // Linked image cards are viewer promotions, not chapter artwork.
-  return {url:location.href,total:src.length,slots:src.flatMap((page,slot)=>page?.type==='image'&&!page.anchor?[slot]:[])};
+  return null;
  }
  function yanmagaReader({onWait,cancelled,metadata}={},generic=false){
   const readMetadata=generic?command=>metadata?.({...command,reader:'speedbinb'}):metadata;
@@ -199,18 +207,15 @@
   };
  }
  // These adapters index only artwork slots in the already-open public viewer.
- function extraReader({capture,fetchImage,onWait,cancelled,metadata:readMetadata}={},generic=false){
-  const host=location.hostname,path=location.pathname;
-  const kind=generic?'comici':bigComicsEpisode(location)?'bigcomics':host==='soraraw.com'&&/^\/manga\/[^/]+\/ch-[^/]+\/?$/.test(path)?'soraraw':host==='younganimal.com'&&/^\/episodes\/[a-zA-Z0-9_-]+\/?$/.test(path)?'younganimal':host==='ynjn.jp'&&/^\/viewer\/\d+\/\d+\/?$/.test(path)?'ynjn':host==='pocket.shonenmagazine.com'&&/^\/title\/\d+\/episode\/\d+\/?$/.test(path)?'pocket':host==='palcy.jp'&&/^\/comics\/\d+\/?$/.test(path)?'palcy':host==='www.manga-up.com'&&/^\/titles\/\d+\/chapters\/\d+\/?$/.test(path)?'mangaup':null;
-  if(!kind)return null;
-  const name={comici:'Comici',bigcomics:'빅코믹스',soraraw:'소라로우',younganimal:'영애니멀',ynjn:'영점프+',pocket:'매거진 포켓',palcy:'팔시',mangaup:'망가업'}[kind],identity=pageIdentity(),images=new Map(),cache=new Map();let rows=null,preparing=null,chain=Promise.resolve(),bytes=0;
+ function extraReader({capture,fetchImage,onWait,cancelled,metadata:readMetadata}={},kind,label){
+  const name=label||{comici:'Comici',bigcomics:'빅코믹스',soraraw:'소라로우',younganimal:'영애니멀',ynjn:'영점프+',pocket:'매거진 포켓',palcy:'팔시',mangaup:'망가업'}[kind],identity=pageIdentity(),images=new Map(),cache=new Map();let rows=null,preparing=null,chain=Promise.resolve(),bytes=0;
   const check=()=>{if(cancelled?.())throw Error('작업이 중지되었습니다.');if(pageIdentity()!==identity)throw Error('다른 회차로 이동했습니다. 새로고침을 눌러주세요.');};
   async function foreground(){let told=false;while(document.hidden){check();if(!told){onWait?.(name+' 탭으로 돌아오면 페이지 읽기를 이어갑니다.');told=true;}await sleep(150);}check();}
   async function until(test,message,timeout=18000){let remaining=timeout;while(remaining>0){await foreground();const start=performance.now(),value=await test();check();if(value)return value;await sleep(100);if(!document.hidden)remaining-=performance.now()-start;}throw Error(message);}
   const serial=fn=>{const pending=chain.catch(()=>{}).then(fn);chain=pending;return pending;};
   // Comici keeps an artwork wrapper for each page, including unloaded canvases.
   // Its seek bar also counts padding, promotions and the final recommendation.
-  const comici=generic||kind==='younganimal'||kind==='bigcomics';
+  const comici=kind==='comici'||kind==='younganimal'||kind==='bigcomics';
   let artwork=[];
   function comiciArtwork(){
    artwork=[...document.querySelectorAll('#xCVPages > .-cv-page:not(.mode-empty):not(.mode-pr):has(.-cv-page-content .-cv-page-canvas)')];
@@ -250,7 +255,7 @@
    },name+' 페이지가 아직 표시되지 않았습니다.');
   }
   const pocketSlots=()=>[...document.querySelectorAll('.c-viewer__pages-item')];
-  const ynjnRoot=()=>document.querySelector('.swiper-initialized:has(canvas)');
+  const ynjnRoot=()=>document.querySelector('.swiper-initialized:has([data-manga-ynjn-page])')||document.querySelector('.swiper-initialized:has(canvas)');
   const upRoot=()=>[...document.querySelectorAll('.swiper')].find(n=>n.querySelector('img[alt^="マンガページ"]'));
   function background(node){const value=getComputedStyle(node).backgroundImage,match=value.match(/^url\(["']?(blob:[^"')]+)["']?\)$/);return match?.[1];}
   async function prepare(){if(rows&&!comici&&(kind!=='ynjn'||ynjnRoot()?.querySelector('[data-manga-ynjn-page]')))return;if(preparing)return preparing;preparing=(async()=>{
@@ -313,7 +318,7 @@
    }
    return best;
   }
-  async function navigate(page){await foreground();if(!rows||!comici)await prepare();if(!rows.some(r=>r.sourceURL===page?.sourceURL))throw Error('현재 회차의 페이지가 아닙니다.');
+  async function navigate(page,previewOnly=false){await foreground();if(!rows||!comici)await prepare();if(!rows.some(r=>r.sourceURL===page?.sourceURL))throw Error('현재 회차의 페이지가 아닙니다.');
    if(kind==='soraraw'){
     let nextAttempt=0;
     return until(async()=>{
@@ -341,11 +346,21 @@
    else{
     const toggle=document.querySelector('.c-viewer__nav-btn--page');let slider=document.querySelector('input.c-viewer__range'),opened=false;if(!slider){toggle?.click();opened=true;slider=await until(()=>document.querySelector('input.c-viewer__range'),'페이지 이동 슬라이더를 찾지 못했습니다.',3000);}
     const min=Number(slider.min),step=Number(slider.step)||1,value=min+Math.floor((page.slot+1-min)/step)*step;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,String(Math.max(min,Math.min(Number(slider.max),value))));slider.dispatchEvent(new Event('input',{bubbles:true}));slider.dispatchEvent(new Event('change',{bubbles:true}));if(opened)toggle?.click();document.querySelector('.c-viewer')?.scrollIntoView({block:'start',behavior:'instant'});
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,String(Math.max(min,Math.min(Number(slider.max),value))));slider.dispatchEvent(new Event('input',{bubbles:true}));slider.dispatchEvent(new Event('change',{bubbles:true}));if(opened)toggle?.click();if(!previewOnly)document.querySelector('.c-viewer')?.scrollIntoView({block:'start',behavior:'instant'});
    }
    return until(()=>{const node=element(page);if(!shown(page))return null;if(node instanceof HTMLImageElement)return node.complete&&node.naturalWidth?node:null;if(node instanceof HTMLCanvasElement){if(!node.width||!node.height)return null;try{return node.getContext('2d').getImageData(Math.floor(node.width/2),Math.floor(node.height/2),1,1).data[3]?node:null;}catch{return node;}}return kind==='palcy'&&!background(node)?null:node;},'페이지 이미지가 아직 표시되지 않았습니다.');
   }
-  return {kind,name,identity,prepare,pages,element,bounds,placeholder,currentIndex,localAnchor:p=>element(p)?.parentElement||null,position:()=>{
+  async function pocketPreview(page){
+   await foreground();
+   // Pocket renders neighboring pages ahead of the active spread. Drawing
+   // those canvases locally needs neither screen capture nor a scroll.
+   let node=element(page);
+   if(!node?.width||!node.height)node=await navigate(page,true);
+   check();
+   return localThumbnail(node);
+  }
+  return {kind,name,identity,prepare,pages,element,bounds,placeholder,currentIndex,
+   preview:kind==='pocket'?page=>serial(()=>pocketPreview(page)):undefined,localAnchor:p=>element(p)?.parentElement||null,position:()=>{
     const position={index:currentIndex(),x:scrollX,y:scrollY};
     const wrap=verticalComici();if(wrap)position.comiciY=wrap.scrollTop;
     if(kind==='soraraw'&&document.getElementById('chapter-vertical-scroll')){
@@ -490,29 +505,83 @@
    }
   };
  }
- function detect(){
-  if(document.querySelector('#comici-viewer #xCVPages, #xCVPages > .-cv-page .-cv-page-canvas'))return 'comici';
-  if(document.querySelector('#episode-json[data-value]')&&document.querySelector('.js-viewer'))return 'gigaviewer';
-  if(document.querySelector('#content.pages')&&document.querySelector('#content_base, #content.pages [id^="content-p"] .pt-img'))return 'speedbinb';
-  return 'scroll';
+ // One registry for auto detection, the panel, and saved/batch selections.
+ // Site hints also work before the viewer mounts. Generic matches require
+ // artwork-specific markup; a carousel alone is never a reader.
+ const has=selector=>!!document.querySelector(selector);
+ const mangaColumn='[class*="_viewer_wrapper"] > :has(> [class*="_page_container"])';
+ const mangaTrack='[class*="_slide_container"]:has(img[alt^="page_"])';
+ // Image-based spreads have no episode JSON or range control.
+ const spreadRoot='.js-horizontal-viewer .js-viewer-content';
+ const spreadImage=spreadRoot+' > .js-page-area:not(.js-front-flyleaf,.js-back-matter-area,.js-ad-area) > img.js-page-image[src]';
+ const imageSpread=()=>!has('#episode-json')&&has(spreadImage)&&has('.js-slide-forward')&&has('.js-slide-backward');
+ const gigaHosts={'tonarinoyj.jp':'토나리노 영점프','www.sunday-webry.com':'선데이 웨브리','shonenjumpplus.com':'소년점프+','comic-days.com':'코믹데이즈','comic-earthstar.com':'코믹 어스스타'};
+ const swiperProfile=()=>{
+  if(has('.swiper .swiper-slide img[alt^="マンガページ"]'))return 'mangaup';
+  if(has('#__nuxt .swiper-initialized:has(.swiper-slide canvas):has(.swiper-slide ~ .swiper-slide canvas)'))return 'ynjn';
+  return null;
+ };
+ const groups=[
+  {id:'comici',adapter:extraReader,label:'Comici',kinds:['comici','bigcomics','younganimal'],root:'#xCVPages',
+   match:()=>has('#comici-viewer #xCVPages, #xCVPages > .-cv-page .-cv-page-canvas')},
+  {id:'gigaviewer',adapter:pageReader,label:'GigaViewer',kinds:['tonari'],root:'#episode-json, '+spreadRoot,
+   match:()=>has('#episode-json[data-value]')&&has('.js-viewer')||imageSpread()},
+  {id:'speedbinb',adapter:(options,kind,label)=>yanmagaReader(options,!!label),label:'SpeedBinb',kinds:['yanmaga'],root:'#content.pages',
+   match:()=>has('#content.pages')&&has('#content_base, #content.pages [id^="content-p"] .pt-img')},
+  {id:'slides',adapter:pageReader,metadata:true,label:'이미지 슬라이드',kinds:['mangaone'],root:mangaTrack+', '+mangaColumn+', #viewerContainer',
+   match:()=>has(mangaTrack)||has(mangaColumn+':has(img[alt^="page_"])')},
+  {id:'splide',adapter:pageReader,label:'Splide Canvas',kinds:['comicwalker'],root:'.splide .splide__slide canvas',
+   match:()=>has('.splide .splide__slide :is([data-type="contents"] canvas,canvas[mode="pc"],canvas[mode="sp"],canvas[mode="vertical"])')},
+  {id:'pocket',adapter:extraReader,label:'C-Viewer',kinds:['pocket'],root:'.c-viewer__pages-item',
+   match:()=>has('.c-viewer__pages-item .c-viewer__comic-item-image')},
+  {id:'swiper',adapter:extraReader,metadata:true,profile:swiperProfile,label:'Swiper',kinds:['mangaup','ynjn'],root:'.swiper .swiper-slide',match:swiperProfile}
+ ];
+ const modes=[{id:'auto',label:'자동 감지'},...groups.map(({id,label})=>({id,label})),{id:'scroll',label:'일반 스크롤'}];
+ function groupFor(kind){return groups.find(g=>g.kinds.includes(kind));}
+ function siteKind({hostname:host,pathname:path}){
+  if(['klmanga.black','klmanga.show'].includes(host)&&/^\/manga-raw\/[^/]+\/chapter-[^/]+\/?$/.test(path))return 'klmanga';
+  if(host==='yanmaga.jp'&&/^\/viewer\/comics\/[^/]+\/[^/]+\/?$/.test(path))return 'yanmaga';
+  if(bigComicsEpisode({hostname:host,pathname:path}))return 'bigcomics';
+  if(host==='younganimal.com'&&/^\/episodes\/[a-zA-Z0-9_-]+\/?$/.test(path))return 'younganimal';
+  if(host==='soraraw.com'&&/^\/manga\/[^/]+\/ch-[^/]+\/?$/.test(path))return 'soraraw';
+  if(host==='ynjn.jp'&&/^\/viewer\/\d+\/\d+\/?$/.test(path))return 'ynjn';
+  if(host==='pocket.shonenmagazine.com'&&/^\/title\/\d+\/episode\/\d+\/?$/.test(path))return 'pocket';
+  if(host==='palcy.jp'&&/^\/comics\/\d+\/?$/.test(path))return 'palcy';
+  if(host==='www.manga-up.com'&&/^\/titles\/\d+\/chapters\/\d+\/?$/.test(path))return 'mangaup';
+  if(host==='comic-walker.com'&&(/\/episodes\//.test(path)||/^\/detail\/[^/]+\/?$/.test(path)))return 'comicwalker';
+  if(gigaHosts[host]&&/^\/episode\/\d+\/?$/.test(path))return 'tonari';
+  if(host==='vw.mangaz.com'&&/^\/virgo\/view\/\d+/.test(path))return 'mangaz';
+  if(host==='manga-one.com'&&/^\/manga\/\d+\/chapter\/\d+\/?$/.test(path)||host==='manga-mee.jp'&&/^\/detail\/\d+\/?$/.test(path))return 'mangaone';
+  if(host==='www.pixiv.net'&&/^\/(?:[a-z]{2}\/)?artworks\/\d+\/?$/.test(path))return 'pixiv';
+  return null;
  }
  function create(options={}){
-  const {capture,fetchImage,onWait,cancelled,metadata:readMetadata,mode='auto'}=options;
+  const mode=options.mode||'auto';
   if(mode==='scroll')return null;
-  if(mode==='comici')return extraReader(options,true);
-  if(mode==='speedbinb')return yanmagaReader(options,true);
-  const host=location.hostname;
-  if(mode==='auto'&&['klmanga.black','klmanga.show'].includes(host)&&/^\/manga-raw\/[^/]+\/chapter-[^/]+\/?$/.test(location.pathname))return klmangaReader({fetchImage,cancelled});
-  const yanmaga=mode==='auto'&&yanmagaReader({onWait,cancelled,metadata:readMetadata});if(yanmaga)return yanmaga;
-  const extra=mode==='auto'&&extraReader({capture,fetchImage,onWait,cancelled,metadata:readMetadata});if(extra)return extra;
-  let kind,name;
-  if(mode==='gigaviewer'){kind='tonari';name='GigaViewer';}
-  else if(host==='comic-walker.com'&&(/\/episodes\//.test(location.pathname)||/^\/detail\/[^/]+\/?$/.test(location.pathname))){kind='comicwalker';name='카도코미';}
-  else if(['tonarinoyj.jp','www.sunday-webry.com','shonenjumpplus.com','comic-days.com','comic-earthstar.com'].includes(host)&&/^\/episode\/\d+\/?$/.test(location.pathname)){kind='tonari';name=({'tonarinoyj.jp':'토나리노 영점프','www.sunday-webry.com':'선데이 웨브리','shonenjumpplus.com':'소년점프+','comic-days.com':'코믹데이즈','comic-earthstar.com':'코믹 어스스타'})[host];}
-  else if(host==='vw.mangaz.com'&&/^\/virgo\/view\/\d+/.test(location.pathname)){kind='mangaz';name='망가즈';}
-  else if(host==='manga-one.com'&&/^\/manga\/\d+\/chapter\/\d+\/?$/.test(location.pathname)||host==='manga-mee.jp'&&/^\/detail\/\d+\/?$/.test(location.pathname)){kind='mangaone';name=host==='manga-mee.jp'?'망가미':'망가원·우라선데이';}
-  else if(host==='www.pixiv.net'&&/^\/(?:[a-z]{2}\/)?artworks\/\d+\/?$/.test(location.pathname)){kind='pixiv';name='Pixiv';}
-  else return mode==='auto'?create({...options,mode:detect()}):null;
+  const known=siteKind(location);
+  const group=mode==='auto'?(known?groupFor(known):groups.find(g=>g.match())):groups.find(g=>g.id===mode);
+  const useSite=known&&(mode==='auto'||group?.kinds.includes(known));
+  const kind=useSite?known:group?.profile?group.profile():group?.kinds[0];
+  if(!kind)return null;
+  if(!group){
+   if(kind==='klmanga')return klmangaReader(options);
+   if(kind==='pixiv'||kind==='mangaz')return pageReader(options,kind,kind==='pixiv'?'Pixiv':'망가즈');
+   return extraReader(options,kind);
+  }
+  const scoped=group.metadata?{...options,metadata:command=>options.metadata?.({...command,reader:kind})}:options;
+  const names={comicwalker:'카도코미',tonari:gigaHosts[location.hostname],mangaone:location.hostname==='manga-mee.jp'?'망가미':'망가원·우라선데이'};
+  const reader=group.adapter(scoped,kind,useSite?names[kind]:group.label);
+  // Generic carousels can resemble a reader. Verify the public page list
+  // before letting a structural guess supersede normal scrolling.
+  if(!useSite&&mode==='auto'&&group.metadata){
+   reader.confirm=async()=>{
+    const data=await scoped.metadata();
+    return !!data&&pageIdentity(data.url)===reader.identity&&Array.isArray(data.slots)&&data.slots.length>0;
+   };
+  }
+  return reader;
+ }
+ function pageReader({capture,fetchImage,onWait,cancelled,metadata:readMetadata},kind,name){
   const identity=pageIdentity(),cache=new Map();let cachedBytes=0,chain=Promise.resolve(),mangaOne=null,pixivCount=0,pixivPages=null,preparing=null;
   const serial=fn=>{const pending=chain.catch(()=>{}).then(fn);chain=pending;return pending;};
   const checkCancelled=()=>{if(cancelled?.())throw Error('작업이 중지되었습니다.');};
@@ -535,13 +604,14 @@
     if(changed())return true;
     // Viewer keyboard/click handlers can ignore an input while busy. Retry
     // only if the page has not changed and its animation has settled.
-    if(performance.now()>=nextAttempt&&!moving()){move();nextAttempt=performance.now()+700;}
+    if(moving())nextAttempt=Math.max(nextAttempt,performance.now()+180);
+    else if(performance.now()>=nextAttempt){move();nextAttempt=performance.now()+700;}
     return changed();
    },'뷰어 페이지 이동 시간 초과',20000);
   }
   async function prepare(){
    if(kind==='comicwalker'){await until(()=>comicCanvases().length>0,'카도코미 만화 뷰어를 불러오지 못했습니다. 읽기 뷰어를 연 뒤 새로고침하세요.',15000);return;}
-   if(kind==='tonari'){await until(()=>tonariPages().some(p=>p.type==='main'&&typeof p.src==='string')&&document.querySelector('.js-viewer .js-page-area'),'본문 페이지 목록이 없습니다. 회차의 읽기 뷰어를 여세요.',8000);return;}
+   if(kind==='tonari'){await until(()=>imageSpread()||tonariPages().some(p=>p.type==='main'&&typeof p.src==='string')&&document.querySelector('.js-viewer .js-page-area'),'본문 페이지 목록이 없습니다. 회차의 읽기 뷰어를 여세요.',8000);return;}
    if(kind==='pixiv'){
     if(pixivCount&&(!readMetadata||pixivPages))return;if(preparing)return preparing;
     preparing=(async()=>{await until(()=>{const slider=pixivSlider(),count=Number(slider?.max);if(Number.isInteger(count)&&count>0&&count<=2000&&Number(slider.min)===1){pixivCount=count;return true;}return false;},'Pixiv에서 작품 읽기 뷰어를 연 뒤 새로고침하세요.',6000);
@@ -560,14 +630,34 @@
     throw Error(name+' 뷰어의 페이지 목록을 읽지 못했습니다. 회차를 연 뒤 새로고침하세요.');
    })().finally(()=>preparing=null);return preparing;
   }
-  const mangaOneRoot=()=>host==='manga-mee.jp'?document.querySelector('img[alt^="page_"]')?.closest('[class$="_root"]'):document.getElementById('viewerContainer');
+  // A vertical reader keeps the page containers in slot order, including
+  // promos, and replaces only nearby images as the inner viewport scrolls.
+  let column;
+  function verticalList(){
+   if(kind!=='mangaone')return null;
+   if(!column?.isConnected)column=document.querySelector(mangaColumn);
+   return column;
+  }
+  const verticalViewport=()=>verticalList()?.parentElement?.parentElement;
+  const mangaOneRoot=()=>verticalViewport()||document.getElementById('viewerContainer')||document.querySelector(mangaTrack)?.parentElement||document.querySelector('img[alt^="page_"]')?.closest('[class*="_root"]');
   const mangaOneImages=()=>[...(mangaOneRoot()?.querySelectorAll('img[alt^="page_"]')||[])].filter(img=>/^page_\d+$/.test(img.alt));
   function mangaOneShown(node){
    if(!visible(node))return false;const r=node.getBoundingClientRect(),v=mangaOneRoot()?.getBoundingClientRect();
+   if(v&&verticalList())return Math.min(r.bottom,v.bottom)-Math.max(r.top,v.top)>=Math.min(r.height,v.height)*.9&&v.height>0;
    return !!v&&Math.min(r.right,v.right)-Math.max(r.left,v.left)>r.width*.95&&Math.min(r.bottom,v.bottom)-Math.max(r.top,v.top)>r.height*.95;
   }
   const mangaOneMoving=()=>!!mangaOneRoot()?.querySelector('[class$="_slide_container"]')?.getAnimations().some(a=>a.playState==='running');
   function mangaOneSlot(){
+   const viewport=verticalViewport();
+   if(viewport){
+    const v=viewport.getBoundingClientRect();
+    let best=0,overlap=0;
+    for(const node of mangaOneImages()){
+     const r=node.getBoundingClientRect(),height=Math.min(r.bottom,v.bottom)-Math.max(r.top,v.top);
+     if(height>overlap){best=Number(node.alt.slice(5));overlap=height;}
+    }
+    return best;
+   }
    const slots=mangaOneImages().filter(mangaOneShown).map(img=>Number(img.alt.slice(5)));if(slots.length)return Math.min(...slots);
    // At the final recommendation screens no manga image is visible. The public
    // seek thumb lets the reader navigate backwards without selecting a chapter.
@@ -585,18 +675,52 @@
   function pixivViewport(node){for(let p=node?.parentElement;p&&p!==document.body;p=p.parentElement){const css=getComputedStyle(p);if(/auto|scroll/.test(css.overflowX+' '+css.overflowY))return p;}return null;}
   function pixivShown(node){if(!visible(node))return false;const r=node.getBoundingClientRect(),v=pixivViewport(node)?.getBoundingClientRect()||{left:0,top:0,right:innerWidth,bottom:innerHeight};return Math.min(r.right,v.right)-Math.max(r.left,v.left)>=Math.min(r.width,v.right-v.left)*.9&&Math.min(r.bottom,v.bottom)-Math.max(r.top,v.top)>=Math.min(r.height,v.bottom-v.top)*.8;}
   function comicCanvases(){return [...document.querySelectorAll('[data-type="contents"] canvas,canvas[mode="vertical"],canvas[mode="sp"],canvas[mode="pc"]')].filter(c=>!c.closest('[data-manga-translator-overlay],[data-manga-capture]'));}
+  const spreadImages=()=>[...document.querySelectorAll(spreadImage)];
+  async function navigateSpread(page){
+   const target=element(page),viewer=target?.closest('.js-horizontal-viewer');
+   if(!viewer)throw Error('본문 페이지 위치를 찾지 못했습니다.');
+   const rtl=getComputedStyle(target.closest('.js-viewer-content')).direction==='rtl';
+   const shown=()=>{
+    const r=target.getBoundingClientRect(),v=viewer.getBoundingClientRect();
+    return r.width>0&&v.width>0&&Math.min(r.right,v.right)-Math.max(r.left,v.left)>=Math.min(r.width,v.width)*.95;
+   };
+   // Check actual visibility after each turn. A blank cover partner and
+   // switching between one and two columns both change the turn count.
+   const turns=spreadImages().length+2;
+   for(let i=0;i<turns;i++){
+    if(shown())return;
+    const before=target.getBoundingClientRect(),v=viewer.getBoundingClientRect();
+    const forward=(before.left+before.right<v.left+v.right)===rtl;
+    const button=document.querySelector(forward?'.js-slide-forward':'.js-slide-backward');
+    if(!button||!target.isConnected||pageIdentity()!==identity)break;
+    let previous=before.left,changedAt=performance.now();
+    await moveUntil(()=>{
+     const left=target.getBoundingClientRect().left;
+     if(Math.abs(left-previous)>=.5)changedAt=performance.now();
+     previous=left;
+     return performance.now()-changedAt>=50&&Math.abs(left-before.left)>v.width*.25;
+    },()=>button.click(),()=>Math.abs(target.getBoundingClientRect().left-before.left)>1);
+   }
+   throw Error('선택한 페이지로 이동하지 못했습니다.');
+  }
   function tonariPages(){try{return JSON.parse(document.querySelector('#episode-json')?.dataset.value||'{}').readableProduct?.pageStructure?.pages||[];}catch{return [];}}
   function pages(){
    if(kind==='pixiv')return Array.from({length:pixivCount},(_,index)=>({index,sourceURL:`${identity}#manga-page=${index}`,width:0,height:0}));
    if(kind==='mangaone')return (mangaOne?.slots||[]).map((slot,index)=>({index,slot,sourceURL:`${identity}#manga-page=${slot}`,width:0,height:0}));
    if(kind==='comicwalker')return comicCanvases().map((node,index)=>({index,sourceURL:`${identity}#manga-page=${index}`,width:node.width,height:node.height}));
+   if(kind==='tonari'&&imageSpread())return spreadImages().map((img,index)=>({index,slot:index,sourceURL:img.src,width:img.naturalWidth,height:img.naturalHeight,imageSpread:true}));
    if(kind==='tonari')return tonariPages().map((page,slot)=>({...page,slot})).filter(p=>p.type==='main'&&typeof p.src==='string').map((p,index)=>({index,slot:p.slot,sourceURL:`${identity}#manga-page=${index}`,width:p.width,height:p.height}));
    const count=Number(document.querySelector('.total-number')?.textContent);return Number.isInteger(count)&&count>0&&count<=2000?Array.from({length:count},(_,index)=>({index,sourceURL:`${identity}#manga-page=${index}`,width:0,height:0})):[];
   }
   function element(page){
    if(kind==='pixiv'){const nodes=pixivImages(page.index);return nodes.find(pixivShown)||nodes.find(visible)||nodes[0]||null;}
-   if(kind==='mangaone')return mangaOneImages().find(img=>Number(img.alt.slice(5))===page.slot)||null;
+   if(kind==='mangaone'){
+    const list=verticalList();
+    if(list)return list.children[page.slot]?.querySelector('img[alt="page_'+page.slot+'"]')||null;
+    return mangaOneImages().find(img=>Number(img.alt.slice(5))===page.slot)||null;
+   }
    if(kind==='comicwalker')return comicCanvases()[page.index]||null;
+   if(page.imageSpread)return spreadImages()[page.index]||null;
    if(kind==='tonari')return [...document.querySelectorAll('.js-viewer .js-page-area')].filter(n=>!n.querySelector('.page-dummy'))[page.slot]?.querySelector('canvas.js-page-image,img.js-page-image')||null;
    return [...document.querySelectorAll('#book .page_unit img.image[no]')].find(img=>Number(img.getAttribute('no'))===page.index&&visible(img))||null;
   }
@@ -609,7 +733,8 @@
     for(const p of all){const node=canvases[p.index];if(!node)continue;const r=node.getBoundingClientRect(),size=Math.max(0,Math.min(r.right,viewport.right)-Math.max(r.left,viewport.left))*Math.max(0,Math.min(r.bottom,viewport.bottom)-Math.max(r.top,viewport.top));if(size>area){best=p.index;area=size;}}return best;
    }
    if(kind==='mangaz'){const current=Number(document.querySelector('.current-number')?.textContent)-1;if(Number.isInteger(current)&&current>=0&&current<all.length)return current;const nums=[...document.querySelectorAll('#book img.image[no]')].filter(visible).map(x=>Number(x.getAttribute('no')));return nums.length?Math.min(...nums):0;}
-   const viewer=document.querySelector('.js-viewer')?.getBoundingClientRect();if(!viewer)return 0;const slots=[...document.querySelectorAll('.js-viewer .js-page-area')].filter(n=>!n.querySelector('.page-dummy'));let best=0,area=0;for(const p of all){const node=slots[p.slot]?.querySelector('canvas.js-page-image,img.js-page-image');if(!node)continue;const r=node.getBoundingClientRect(),size=Math.max(0,Math.min(r.right,viewer.right)-Math.max(r.left,viewer.left))*Math.max(0,Math.min(r.bottom,viewer.bottom)-Math.max(r.top,viewer.top));if(size>area){best=p.index;area=size;}}return best;
+   const spread=all[0]?.imageSpread;
+   const viewer=document.querySelector(spread?'.js-horizontal-viewer':'.js-viewer')?.getBoundingClientRect();if(!viewer)return 0;const slots=spread?spreadImages().map(n=>n.parentElement):[...document.querySelectorAll('.js-viewer .js-page-area')].filter(n=>!n.querySelector('.page-dummy'));let best=0,area=0;for(const p of all){const node=slots[p.slot]?.querySelector('canvas.js-page-image,img.js-page-image');if(!node)continue;const r=node.getBoundingClientRect(),size=Math.max(0,Math.min(r.right,viewer.right)-Math.max(r.left,viewer.left))*Math.max(0,Math.min(r.bottom,viewer.bottom)-Math.max(r.top,viewer.top));if(size>area){best=p.index;area=size;}}return best;
   }
   function readyPage(page){
    const node=element(page);
@@ -626,11 +751,7 @@
    const source=readyPage(page)||await navigate(page,true);
    checkCancelled();
    if(pageIdentity()!==identity)throw Error('다른 회차로 이동했습니다. 새로고침을 눌러주세요.');
-   const width=source.naturalWidth||source.width,height=source.naturalHeight||source.height;
-   const thumb=document.createElement('canvas'),scale=Math.min(1,120/width,170/height);
-   thumb.width=Math.max(1,Math.round(width*scale));thumb.height=Math.max(1,Math.round(height*scale));
-   thumb.getContext('2d').drawImage(source,0,0,thumb.width,thumb.height);
-   return {thumb,width,height};
+   return localThumbnail(source);
   }
   async function navigate(page,previewOnly=false){
    await foreground();
@@ -651,17 +772,63 @@
       const delta=slide.getBoundingClientRect().top-track.getBoundingClientRect().top+1;
       track.dispatchEvent(new WheelEvent('wheel',{deltaY:delta,bubbles:true,cancelable:true}));
       await until(()=>Math.abs(slide.getBoundingClientRect().top-track.getBoundingClientRect().top)<3,'세로 페이지 이동 시간 초과',5000);
-     }else for(let n=0;n<slides.length+2;n++){
-      const at=slides.findIndex(x=>x.classList.contains('is-active'));if(at===target)break;
-      await moveUntil(()=>slides.findIndex(x=>x.classList.contains('is-active'))!==at,()=>key(root,target>at?'ArrowLeft':'ArrowRight'),()=>root.querySelector('.splide__list')?.getAnimations().some(a=>a.playState==='running'));
+     }else{
+      // The viewer's own seek control handles Home in a single transition.
+      // Only use an unambiguous slider whose range matches this slide list.
+      if(target===0&&slides.findIndex(x=>x.classList.contains('is-active'))>1){
+       const sliders=document.querySelectorAll('[data-is-slider-root-element="true"]:not([aria-disabled="true"]) [role="slider"][aria-valuemin="1"][aria-valuemax="'+slides.length+'"]');
+       if(sliders.length===1){
+        key(sliders[0],'Home');
+        for(let i=0;i<12&&!slide.classList.contains('is-active');i++){await sleep(40);await foreground();}
+       }
+      }
+      for(let n=0;n<slides.length+2;n++){
+       const at=slides.findIndex(x=>x.classList.contains('is-active'));if(at===target)break;
+       await moveUntil(()=>slides.findIndex(x=>x.classList.contains('is-active'))!==at,()=>key(root,target>at?'ArrowLeft':'ArrowRight'),()=>root.querySelector('.splide__list')?.getAnimations().some(a=>a.playState==='running'));
+      }
      }
     }
+   }else if(page.imageSpread){
+    await navigateSpread(page);
    }else if(kind==='tonari'){
     const slider=document.querySelector('input.js-slider'),viewer=document.querySelector('.js-viewer');if(!slider||!viewer)throw Error('뷰어 이동 요소를 찾지 못했습니다.');
-    const spread=!!document.querySelector('.js-viewer-content.is-spread'),area=[...document.querySelectorAll('.js-viewer .js-page-area')].filter(n=>!n.querySelector('.page-dummy'))[page.slot],slot=[...document.querySelectorAll('.js-viewer .js-page-area')].indexOf(area),value=Math.max(Number(slider.min),Math.min(Number(slider.max),Math.ceil(slot/(spread?2:1))));
-    slider.value=String(value);slider.dispatchEvent(new Event('input',{bubbles:true}));slider.dispatchEvent(new Event('change',{bubbles:true}));if(!previewOnly)viewer.scrollIntoView({block:'start',behavior:'instant'});
+    const areas=[...viewer.querySelectorAll('.js-page-area')];
+    const target=areas.filter(n=>!n.querySelector('.page-dummy'))[page.slot],slot=areas.indexOf(target);
+    if(slot<0)throw Error('본문 페이지 위치를 찾지 못했습니다.');
+    // Spread slots [0,1], [2,3], ... include the cover's blank partner.
+    const spread=!!viewer.querySelector('.js-viewer-content.is-spread');
+    const min=Number(slider.min),max=Number(slider.max);
+    const leadingDummy=areas[0]?.querySelector('.page-dummy');
+    const value=spread?min+Math.floor(slot/2):slot+(leadingDummy?0:min);
+    slider.value=String(Math.max(min,Math.min(max,value)));
+    slider.dispatchEvent(new Event('input',{bubbles:true}));slider.dispatchEvent(new Event('change',{bubbles:true}));
+    if(!previewOnly){
+     viewer.scrollIntoView({block:'start',behavior:'instant'});
+     await until(()=>{
+      const node=element(page);if(!node)return false;
+      const r=node.getBoundingClientRect(),v=viewer.getBoundingClientRect();
+      return Math.min(r.right,v.right)-Math.max(r.left,v.left)>=Math.min(r.width,v.width)*.85&&r.width>0&&v.width>0;
+     },'선택한 페이지로 이동하지 못했습니다.');
+    }
    }else if(kind==='mangaone'){
     await prepare();const viewer=mangaOneRoot();if(!viewer)throw Error('뷰어 이동 요소를 찾지 못했습니다.');
+    if(verticalList()){
+     if(!mangaOne.slots.includes(page.slot))throw Error('현재 회차의 본문 페이지가 아닙니다.');
+     const target=verticalList().children[page.slot];
+     if(!target)throw Error('세로 본문 위치를 찾지 못했습니다.');
+     target.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});
+     let retryAt=performance.now()+200;
+     return until(()=>{
+      if(pageIdentity()!==identity)throw Error('다른 회차로 이동했습니다. 새로고침을 눌러주세요.');
+      // Large jumps may advance the lazy window only one batch per event.
+      // Recheck at the same position without scrolling through every page.
+      if(!element(page)&&performance.now()>=retryAt){
+       viewer.dispatchEvent(new Event('scroll'));
+       retryAt=performance.now()+200;
+      }
+      return readyPage(page);
+     },'세로 본문 이미지가 아직 표시되지 않았습니다.');
+    }
     viewer.scrollIntoView({block:'start',behavior:'instant'});
     await until(()=>!mangaOneMoving(),'뷰어 페이지 이동 시간 초과');
     for(let n=0;n<mangaOne.total+2;n++){
@@ -684,13 +851,14 @@
    while(cachedBytes>256*1024*1024&&cache.size>1){const [key,value]=cache.entries().next().value;cache.delete(key);cachedBytes-=value.data.length;}return record;
   }
   return {kind,name,identity,prepare,pages,element,placeholder,currentIndex,
+   get layout(){return verticalList()?'vertical':undefined;},
    preview:kind==='tonari'?page=>serial(()=>preview(page)):undefined,
    localAnchor:page=>element(page)?.parentElement||null,
-   position:()=>{const index=currentIndex(),node=element(pages()[index]||{}),track=node?.closest('.splide__track,[data-radix-scroll-area-viewport]');return {index,x:scrollX,y:scrollY,mode:node?.getAttribute('mode'),offset:track?node.getBoundingClientRect().top-track.getBoundingClientRect().top:null,...(kind==='pixiv'?{viewerX:pixivViewport(node)?.scrollLeft,viewerY:pixivViewport(node)?.scrollTop,direction:document.querySelector('.gtm-manga-viewer-change-direction [direction]')?.getAttribute('direction')}:{} )};},
-   restore:position=>serial(async()=>{const p=pages()[position.index];if(p&&pageIdentity()===identity){await navigate(p);const node=element(p);if(kind==='pixiv'&&position.direction===document.querySelector('.gtm-manga-viewer-change-direction [direction]')?.getAttribute('direction')&&Number.isFinite(position.viewerX)&&Number.isFinite(position.viewerY))pixivViewport(node)?.scrollTo({left:position.viewerX,top:position.viewerY,behavior:'instant'});const track=node?.closest('.splide__track');if(kind==='comicwalker'&&position.mode==='vertical'&&node?.getAttribute('mode')==='vertical'&&track&&Number.isFinite(position.offset)){const delta=node.getBoundingClientRect().top-track.getBoundingClientRect().top-position.offset;if(Math.abs(delta)>.5)track.dispatchEvent(new WheelEvent('wheel',{deltaY:delta,bubbles:true,cancelable:true}));}scrollTo({left:position.x,top:position.y,behavior:'instant'});}}),
+   position:()=>{const index=currentIndex(),node=element(pages()[index]||{}),track=node?.closest('.splide__track,[data-radix-scroll-area-viewport]');return {index,x:scrollX,y:scrollY,columnY:verticalViewport()?.scrollTop,mode:node?.getAttribute('mode'),offset:track?node.getBoundingClientRect().top-track.getBoundingClientRect().top:null,...(kind==='pixiv'?{viewerX:pixivViewport(node)?.scrollLeft,viewerY:pixivViewport(node)?.scrollTop,direction:document.querySelector('.gtm-manga-viewer-change-direction [direction]')?.getAttribute('direction')}:{} )};},
+   restore:position=>serial(async()=>{const p=pages()[position.index];if(p&&pageIdentity()===identity){await navigate(p);if(Number.isFinite(position.columnY))verticalViewport()?.scrollTo({top:position.columnY,behavior:'instant'});const node=element(p);if(kind==='pixiv'&&position.direction===document.querySelector('.gtm-manga-viewer-change-direction [direction]')?.getAttribute('direction')&&Number.isFinite(position.viewerX)&&Number.isFinite(position.viewerY))pixivViewport(node)?.scrollTo({left:position.viewerX,top:position.viewerY,behavior:'instant'});const track=node?.closest('.splide__track');if(kind==='comicwalker'&&position.mode==='vertical'&&node?.getAttribute('mode')==='vertical'&&track&&Number.isFinite(position.offset)){const delta=node.getBoundingClientRect().top-track.getBoundingClientRect().top-position.offset;if(Math.abs(delta)>.5)track.dispatchEvent(new WheelEvent('wheel',{deltaY:delta,bubbles:true,cancelable:true}));}scrollTo({left:position.x,top:position.y,behavior:'instant'});}}),
    locate:page=>serial(()=>navigate(page)),
-   read:page=>serial(async()=>{if(pageIdentity()!==identity)throw Error('다른 회차로 이동했습니다. 새로고침을 눌러주세요.');const saved=cache.get(page.index);if(saved)return saved;const node=await navigate(page);if(kind==='pixiv'&&pixivPages){if(!fetchImage)throw Error('Pixiv 원본 이미지 읽기가 준비되지 않았습니다.');const source=pixivPages[page.index],data=await fetchImage(source.url);checkCancelled();if(pageIdentity()!==identity)throw Error('다른 작품으로 이동했습니다. 새로고침을 눌러주세요.');const image=new Image();try{image.src=data;await image.decode();if(image.naturalWidth!==source.width||image.naturalHeight!==source.height)throw Error('Pixiv 원본 이미지 크기가 목록과 일치하지 않습니다.');return remember(page.index,imageRecord(image,2400));}finally{image.src='';}}let record;try{record=imageRecord(node);}catch(error){if(kind==='pixiv'&&node instanceof HTMLImageElement&&fetchImage){const url=node.currentSrc||node.src;const data=await fetchImage(url);if(pageIdentity()!==identity)throw Error('다른 작품으로 이동했습니다. 새로고침을 눌러주세요.');const image=new Image();image.src=data;await image.decode();record=imageRecord(image);}else{if(!(node instanceof HTMLCanvasElement))throw error;record=await captureCanvas(node,capture,foreground);}}return remember(page.index,record);})
+   read:page=>serial(async()=>{if(pageIdentity()!==identity)throw Error('다른 회차로 이동했습니다. 새로고침을 눌러주세요.');const saved=cache.get(page.index);if(saved)return saved;const node=(page.imageSpread&&readyPage(page))||await navigate(page);if(kind==='pixiv'&&pixivPages){if(!fetchImage)throw Error('Pixiv 원본 이미지 읽기가 준비되지 않았습니다.');const source=pixivPages[page.index],data=await fetchImage(source.url);checkCancelled();if(pageIdentity()!==identity)throw Error('다른 작품으로 이동했습니다. 새로고침을 눌러주세요.');const image=new Image();try{image.src=data;await image.decode();if(image.naturalWidth!==source.width||image.naturalHeight!==source.height)throw Error('Pixiv 원본 이미지 크기가 목록과 일치하지 않습니다.');return remember(page.index,imageRecord(image,2400));}finally{image.src='';}}let record;try{record=imageRecord(node);}catch(error){if((kind==='pixiv'||page.imageSpread)&&node instanceof HTMLImageElement&&fetchImage){const url=node.currentSrc||node.src;const data=await fetchImage(url);checkCancelled();if(pageIdentity()!==identity)throw Error('다른 작품으로 이동했습니다. 새로고침을 눌러주세요.');const image=new Image();image.src=data;await image.decode();record=imageRecord(image);}else{if(!(node instanceof HTMLCanvasElement))throw error;record=await captureCanvas(node,capture,foreground);}}return remember(page.index,record);})
   };
  }
- globalThis.MangaReaders={create,pageIdentity,placeholder,metadata};
+ globalThis.MangaReaders={usesMetadata:kind=>!!groupFor(kind)?.metadata,create,pageIdentity,placeholder,metadata,modes,groupFor,rootFor:mode=>groups.find(g=>g.id===mode)?.root};
 })();
