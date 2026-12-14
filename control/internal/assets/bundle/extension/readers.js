@@ -437,6 +437,7 @@
   let rows=[],sources=[],indexed=[],preparing=null,decoded=null;
   const check=()=>{if(cancelled?.())throw Error('작업이 중지되었습니다.');if(identity!==pageIdentity())throw Error('다른 회차로 이동했습니다.');};
   const button=()=>document.querySelector('.go-open-popup-wrap a.go-open-popup');
+  const awaitingOpen=()=>button()&&!nodes().length&&!visible(document.querySelector('.premium-loading'));
   const nodes=()=>[...document.querySelectorAll('.z_content img')].filter(img=>img.matches('[data-preload]')||!img.matches('.h-loading')&&/^https?:/.test(img.currentSrc||img.src));
   const src=img=>img.currentSrc||img.src;
   async function readable(img){
@@ -455,7 +456,7 @@
   }
   async function prepare(){
    check();
-   if(button()||!document.querySelector('.z_content'))return;
+   if(!document.querySelector('.z_content')||awaitingOpen())return;
    if(preparing)return preparing;
    preparing=(async()=>{
     const limit=Date.now()+60000;
@@ -494,7 +495,21 @@
    return best;
   }
   return {kind:'klmanga',identity,name,prepare,pages:()=>rows,element,bounds,currentIndex,
-   openForPreload(){check();button()?.click();},
+   async openForPreload(){
+    // A chapter button can appear before the site's event handler is ready.
+    // Stop retrying immediately once the loader or artwork appears.
+    const deadline=Date.now()+5000;
+    let retry=0;
+    while(awaitingOpen()){
+     check();
+     const btn=button();
+     if(Date.now()>=deadline)throw Error('챕터 보기 버튼이 응답하지 않습니다. 회차 열람 상태를 확인하세요.');
+     if(Date.now()>=retry&&btn.getAttribute('aria-disabled')!=='true'&&!btn.hasAttribute('disabled')){
+      btn.click();retry=Date.now()+1000;
+     }
+     if(awaitingOpen())await sleep(100);
+    }
+   },
    position:()=>({x:scrollX,y:scrollY}),restore:p=>{check();scrollTo({left:p.x,top:p.y,behavior:'instant'});},
    locate:p=>{check();const r=bounds(p);if(!r)throw Error('본문 이미지를 찾을 수 없습니다.');scrollBy({top:r.top-Math.max(0,(innerHeight-r.height)/2),behavior:'instant'});},
    read:async p=>{
@@ -522,6 +537,9 @@
   return null;
  };
  const groups=[
+  {id:'klmanga',adapter:klmangaReader,label:'KLManga',kinds:['klmanga'],root:'.z_content',
+   match:()=>has('.z_content')&&(has('.go-open-popup-wrap a.go-open-popup, .z_content + .premium-loading, .z_content img[data-preload]')||
+    /^\/manga-raw\/[^/]+\/chapter-[^/]+\/?$/.test(location.pathname)&&has('.z_content img:not(.h-loading)'))},
   {id:'comici',adapter:extraReader,label:'Comici',kinds:['comici','bigcomics','younganimal'],root:'#xCVPages',
    match:()=>has('#comici-viewer #xCVPages, #xCVPages > .-cv-page .-cv-page-canvas')},
   {id:'gigaviewer',adapter:pageReader,label:'GigaViewer',kinds:['tonari'],root:'#episode-json, '+spreadRoot,
@@ -539,7 +557,6 @@
  const modes=[{id:'auto',label:'자동 감지'},...groups.map(({id,label})=>({id,label})),{id:'scroll',label:'일반 스크롤'}];
  function groupFor(kind){return groups.find(g=>g.kinds.includes(kind));}
  function siteKind({hostname:host,pathname:path}){
-  if(['klmanga.black','klmanga.show'].includes(host)&&/^\/manga-raw\/[^/]+\/chapter-[^/]+\/?$/.test(path))return 'klmanga';
   if(host==='yanmaga.jp'&&/^\/viewer\/comics\/[^/]+\/[^/]+\/?$/.test(path))return 'yanmaga';
   if(bigComicsEpisode({hostname:host,pathname:path}))return 'bigcomics';
   if(host==='younganimal.com'&&/^\/episodes\/[a-zA-Z0-9_-]+\/?$/.test(path))return 'younganimal';
@@ -564,7 +581,6 @@
   const kind=useSite?known:group?.profile?group.profile():group?.kinds[0];
   if(!kind)return null;
   if(!group){
-   if(kind==='klmanga')return klmangaReader(options);
    if(kind==='pixiv'||kind==='mangaz')return pageReader(options,kind,kind==='pixiv'?'Pixiv':'망가즈');
    return extraReader(options,kind);
   }
@@ -795,11 +811,13 @@
     const areas=[...viewer.querySelectorAll('.js-page-area')];
     const target=areas.filter(n=>!n.querySelector('.page-dummy'))[page.slot],slot=areas.indexOf(target);
     if(slot<0)throw Error('본문 페이지 위치를 찾지 못했습니다.');
-    // Spread slots [0,1], [2,3], ... include the cover's blank partner.
+    // Hidden ad slots still have metadata indices but don't occupy a
+    // spread position. Keep visible blank partners and unloaded pages.
     const spread=!!viewer.querySelector('.js-viewer-content.is-spread');
+    const spreadSlot=spread?areas.slice(0,slot).filter(area=>!area.classList.contains('hide')).length:slot;
     const min=Number(slider.min),max=Number(slider.max);
     const leadingDummy=areas[0]?.querySelector('.page-dummy');
-    const value=spread?min+Math.floor(slot/2):slot+(leadingDummy?0:min);
+    const value=spread?min+Math.floor(spreadSlot/2):slot+(leadingDummy?0:min);
     slider.value=String(Math.max(min,Math.min(max,value)));
     slider.dispatchEvent(new Event('input',{bubbles:true}));slider.dispatchEvent(new Event('change',{bubbles:true}));
     if(!previewOnly){

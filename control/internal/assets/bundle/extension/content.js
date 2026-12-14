@@ -378,7 +378,7 @@ globalThis.mangaPanelThumbnail=key=>entries.find(e=>e.key===key)?.panelThumb;
 async function preloadReader(){
  if(running)return;running=true;stopped=false;const active=reader,identity=pageIdentity();let loaded=0,failed=0;const readFailures=[];
  try{
-  active.openForPreload?.();
+  await active.openForPreload?.();
   await scan({loading:true});
   for(const e of entries){if(stopped||pageIdentity()!==identity)break;status(`${active.name} · ${e.index+1}/${entries.length} 불러오는 중`);
    try{
