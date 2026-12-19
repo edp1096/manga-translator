@@ -350,7 +350,7 @@
       {@render setupSummary(label,selectedName(group))}
       {#if group==='translation'&&state?.translation}
        <div class="setup-disclosure-body">
-        <TranslationProvider onselect={value=>providerDraft=value} translation={state.translation} locked={locked()} request={async(path,body)=>request(path.replace(/^\/?api\//,''),body,60000)} {refresh}/>
+        <TranslationProvider onselect={value=>providerDraft=value} translation={state.translation} live={running()&&!state.busy&&!acting&&!quitting} locked={locked()} request={async(path,body)=>request(path.replace(/^\/?api\//,''),body,60000)} {refresh}/>
        </div>
       {/if}
       {#if group!=='translation'||(!external&&(!providerDraft||providerDraft==='local'))}

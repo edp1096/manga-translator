@@ -162,6 +162,9 @@ func (target Endpoint) chat(ctx context.Context, provider, key, model string, pa
 		return nil, 400, errors.New("missing translation messages")
 	}
 	chat["model"], chat["stream"] = model, false
+	if err := applyEffort(chat, provider, model, target.Reasoning); err != nil {
+		return nil, 400, err
+	}
 	if provider == "openai" && (strings.HasPrefix(model, "gpt-5") || strings.HasPrefix(model, "gpt-6") ||
 		strings.HasPrefix(model, "o1") || strings.HasPrefix(model, "o3") || strings.HasPrefix(model, "o4")) {
 		if budget, ok := chat["max_tokens"]; ok && chat["max_completion_tokens"] == nil {
@@ -171,15 +174,36 @@ func (target Endpoint) chat(ctx context.Context, provider, key, model string, pa
 		delete(chat, "temperature")
 		delete(chat, "top_p")
 	}
-	if provider == "opencode-go" && strings.HasPrefix(model, "deepseek-") {
-		chat["thinking"] = map[string]string{"type": "disabled"}
-	}
 	if provider == "opencode-go" && strings.HasPrefix(model, "deepseek-") || provider == "oai" && target.Format != "schema" {
 		// JSON mode needs the shape in the prompt instead of a strict schema.
 		format, _ := chat["response_format"].(map[string]any)
 		if format["type"] == "json_schema" {
-			schema, _ := json.Marshal(format["json_schema"])
+			definition := format["json_schema"]
+			// The name and strict flag describe the transport, not the expected answer.
+			if wrapper, ok := definition.(map[string]any); provider == "oai" && ok && wrapper["schema"] != nil {
+				definition = wrapper["schema"]
+			}
+			schema, _ := json.Marshal(definition)
 			instruction := "Return only a JSON object matching this JSON schema: " + string(schema)
+			if provider == "oai" {
+				instruction += "\nReturn the data only. Do not copy the schema or its metadata into the answer."
+				if obj, ok := definition.(map[string]any); ok && obj["type"] == "object" && obj["additionalProperties"] == false {
+					fields, _ := obj["properties"].(map[string]any)
+					required, _ := obj["required"].([]any)
+					simple := len(fields) > 0 && len(fields) == len(required) && len(obj) == 4
+					for _, field := range fields {
+						f, _ := field.(map[string]any)
+						if len(f) != 1 || f["type"] != "string" {
+							simple = false
+							break
+						}
+					}
+					if simple {
+						keys, _ := json.Marshal(required)
+						instruction = "Output schema: return only one JSON object with exactly these keys: " + string(keys) + ". Each value must be a string. Do not include metadata."
+					}
+				}
+			}
 			if first, ok := messages[0].(map[string]any); ok && first["role"] == "system" {
 				content, _ := first["content"].(string)
 				first["content"] = content + "\n" + instruction
@@ -238,16 +262,6 @@ func geminiTextModel(id string) bool {
 
 func prepareGeminiChat(chat map[string]any, model string) {
 	chat["model"] = model
-	switch {
-	case strings.HasPrefix(model, "gemini-2.5-flash"):
-		chat["reasoning_effort"] = "none"
-	case strings.HasPrefix(model, "gemini-2.5-pro"), strings.HasPrefix(model, "gemini-3"), strings.HasPrefix(model, "gemini-4"):
-		chat["reasoning_effort"] = "minimal"
-		// Allow space for thinking in addition to the native translation budget.
-		if budget, ok := chat["max_tokens"].(float64); ok && budget > 0 {
-			chat["max_tokens"] = budget + 2048
-		}
-	}
 	format, _ := chat["response_format"].(map[string]any)
 	schema, _ := format["json_schema"].(map[string]any)
 	stripGeminiPatterns(schema["schema"])

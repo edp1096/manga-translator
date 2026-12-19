@@ -11,6 +11,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,8 +24,9 @@ import (
 var relayLifecycle sync.Mutex
 
 type translationRelay struct {
-	server *http.Server
-	cancel context.CancelFunc
+	localPort int
+	server    *http.Server
+	cancel    context.CancelFunc
 }
 
 func (m *Manager) startTranslationRelay(s Settings) error {
@@ -43,18 +46,94 @@ func (m *Manager) startTranslationRelay(s Settings) error {
 	if err != nil {
 		return err
 	}
+	m.serveRelay(ln, m.translationHandler(s.Provider, strings.TrimSpace(string(raw))), 0)
+	return nil
+}
+
+// Both ordinary and TensorRT vision engines speak the same llama.cpp protocol.
+// Only native requests use this loopback port. The model stays on its usual port.
+func (m *Manager) startGemmaRelay() error {
+	relayLifecycle.Lock()
+	defer relayLifecycle.Unlock()
+	if m.relay != nil {
+		return errors.New("translation relay already running")
+	}
+	raw, err := os.ReadFile(filepath.Join(m.root, "data", "api-key"))
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return errors.New("missing local translation key")
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	target := &url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", LLMPort)}
+	m.serveRelay(ln, m.gemmaHandler(target, strings.TrimSpace(string(raw))), ln.Addr().(*net.TCPAddr).Port)
+	return nil
+}
+
+func (m *Manager) gemmaHandler(target *url.URL, token string) http.Handler {
+	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		r.SetURL(target)
+		r.Out.URL.RawQuery = ""
+	}}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
+			w.WriteHeader(401)
+			return
+		}
+		if r.Method != "POST" {
+			w.WriteHeader(405)
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/chat/completions":
+			data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, providerBodyLimit))
+			if err != nil {
+				w.WriteHeader(413)
+				return
+			}
+			var body map[string]any
+			if json.Unmarshal(data, &body) != nil || body == nil {
+				w.WriteHeader(400)
+				return
+			}
+			limit, _ := body["max_tokens"].(float64)
+			if limit <= 0 || limit > 1<<20 {
+				w.WriteHeader(400)
+				return
+			}
+			m.applyLocalReasoning(body, int(limit))
+			data, err = json.Marshal(body)
+			if err != nil {
+				w.WriteHeader(400)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(data))
+			r.ContentLength = int64(len(data))
+			r.Header.Del("Content-Length")
+		case "/apply-template", "/completion":
+			// Grammar recovery uses a raw prompt with thinking explicitly disabled.
+		default:
+			w.WriteHeader(404)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})
+}
+
+// Caller holds relayLifecycle.
+func (m *Manager) serveRelay(ln net.Listener, handler http.Handler, localPort int) {
 	ctx, cancel := context.WithCancel(context.Background())
 	server := &http.Server{
-		Handler:           m.translationHandler(s.Provider, strings.TrimSpace(string(raw))),
+		Handler:           handler,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       time.Minute,
 		ErrorLog:          log.New(io.Discard, "", 0),
 	}
-	m.relay = &translationRelay{server: server, cancel: cancel}
+	m.relay = &translationRelay{server: server, cancel: cancel, localPort: localPort}
 	go server.Serve(ln)
-	return nil
 }
 
 func (m *Manager) stopTranslationRelay() {

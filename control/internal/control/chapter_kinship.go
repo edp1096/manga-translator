@@ -145,9 +145,11 @@ func (t *chapterTask) siblingInference(input string) ([]siblingAnswer, error) {
 	if err != nil {
 		return nil, err
 	}
-	payload, err := json.Marshal(map[string]any{"model": model.ID, "temperature": 0, "max_tokens": 512,
+	body := map[string]any{"model": model.ID, "temperature": 0, "max_tokens": 512,
 		"messages":        []map[string]string{{"role": "system", "content": siblingPrompt}, {"role": "user", "content": input}},
-		"response_format": map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "review", "schema": json.RawMessage(siblingSchema)}}})
+		"response_format": map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": "review", "schema": json.RawMessage(siblingSchema)}}}
+	t.q.manager.applyLocalReasoning(body, 512)
+	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}

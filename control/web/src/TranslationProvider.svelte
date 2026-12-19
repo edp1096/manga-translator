@@ -3,7 +3,7 @@
  import Icon from './Icon.svelte';
  import {translationProviderNames} from './translationProviders.js';
 
- let {translation, locked, request, refresh, onselect} = $props();
+ let {translation, live=false, locked, request, refresh, onselect} = $props();
  const id = $props.id();
  const draft = () => ({key:'', model:null, models:[], manual:false});
  let drafts = $state(Object.fromEntries(Object.keys(translationProviderNames).filter(name=>name!=='local').map(name=>[name,draft()])));
@@ -30,6 +30,40 @@
  }
  let model = $derived(current?.model ?? profile?.model ?? '');
  let disabled = $derived(locked || !!busy);
+ const effortLabels = {none:'끄기',minimal:'최소',low:'낮음',medium:'중간',high:'높음',xhigh:'매우 높음',max:'최대'};
+ let localEffort = $state(null);
+ let effortModel = $derived((current ? model : translation?.localModel || '').trim().toLowerCase().replace(/^models\//,''));
+ let levels = $derived(translation?.effortRules?.[provider]?.find(rule=>rule.prefixes.some(prefix=>effortModel.startsWith(prefix)))?.levels ?? []);
+ let selectedEffort = $derived(current ? current.reasoning ?? profile?.reasoning : localEffort ?? translation?.localReasoning);
+ let effort = $derived(selectedEffort==='default' || levels.includes(selectedEffort) ? selectedEffort : (levels[0]==='none' || provider==='gemini' ? levels[0] : 'default'));
+ let activeProfile = $derived(provider===saved && (!current || (model.trim()===profile?.model && !current.key && (!custom || (serverID===translation?.selected && !changedAddress && format===profile?.format)))));
+ let savingEffort = $state(null);
+ let effortLocked = $derived(!!busy || (locked && !(live && activeProfile)));
+ async function changeEffort(e){
+  const value=e.currentTarget.value;
+  message=''; error=false;
+  if(!activeProfile){
+   if(current) current.reasoning=value;
+   else localEffort=value;
+   return;
+  }
+  const previous=effort;
+  const select=e.currentTarget;
+  busy='reasoning'; savingEffort=value;
+  try {
+   await request('translation/reasoning',{provider,model:current ? model.trim() : translation.localModel,serverID:custom ? serverID : '',reasoning:value});
+   if(current) current.reasoning=null;
+   else localEffort=null;
+   await refresh();
+   message='다음 번역 요청부터 적용됩니다.';
+  } catch(err){
+   select.value=previous;
+   error=true;
+   message=err?.message || '리즈닝 설정을 저장하지 못했습니다.';
+  } finally {
+   savingEffort=null; busy='';
+  }
+ }
  let canRequest = $derived(custom ? !!baseURL.trim() : !!current?.key.trim() || !!profile?.hasKey);
 
  async function run(action, clearKey = false, deleteServer = false){
@@ -37,6 +71,7 @@
   confirming = false;
   const key = clearKey || deleteServer ? '' : current?.key.trim() || '';
   const body = {provider, model:clearKey ? profile.model : current ? model.trim() : '', key, clearKey};
+  if(levels.length && !clearKey && !deleteServer && action!=='models') body.reasoning=effort;
   busy = action;
   visible = error = false;
   message = '';
@@ -57,6 +92,8 @@
      if(clearKey) current.models = [];
     }
     await refresh();
+    if(current) current.reasoning=null;
+    else localEffort=null;
     if(custom) chooseServer(null);
     selection = null; onselect(null);
     message = deleteServer ? '서버를 삭제했습니다.' : clearKey ? '저장된 키를 삭제했습니다.' : '번역 설정을 저장했습니다.';
@@ -72,11 +109,23 @@
  }
 </script>
 
+{#snippet effortSelect()}
+ <label for={id+'-reasoning'}>리즈닝</label>
+ <select class="effort" id={id+'-reasoning'} value={savingEffort ?? effort} disabled={effortLocked} onchange={changeEffort}>
+  <option value="default">기본</option>
+  {#each levels as value}<option {value}>{effortLabels[value]}</option>{/each}
+ </select>
+{/snippet}
+
 <div class="provider card">
  <div class="row">
   <label for={id}>번역 서비스</label>
   <InfoPopover title="번역 서비스">
    <p>저장하면 선택한 서비스가 적용됩니다. 외부 서비스는 로컬 번역 모델을 다운로드하거나 실행하지 않습니다. 이미지 인식은 계속 로컬에서 처리합니다.</p>
+   {#if levels.length}
+    <p>사용 중인 모델의 리즈닝은 변경 즉시 저장되고 다음 요청부터 적용됩니다. ‘기본’으로 두면 서버나 모델이 추론 방식을 결정합니다. 강도를 높이면 번역 시간과 토큰 사용량이 늘어날 수 있습니다.</p>
+    {#if custom}<p>서버가 지원하는 단계를 선택하세요. ‘기본’은 추론 옵션을 보내지 않고, ‘끄기’는 none을 보냅니다.</p>{/if}
+   {/if}
    <p>번역할 텍스트는 선택한 서비스로 전송되며 연결 확인과 번역에 비용이 발생할 수 있습니다. 키를 비워 두면 해당 서비스에 저장된 키를 사용합니다.</p>
    {#if custom}
     <p>관리 앱에서 접속할 API 기본 주소를 입력하세요. 서버에서 인증을 요구할 때만 키가 필요합니다. HTTP는 신뢰하는 내부망에서만 사용하세요.</p>
@@ -92,9 +141,10 @@
     <option {value}>{name}</option>
    {/each}
   </select>
-  {#if locked}<span>API 중지 후 변경 가능</span>{/if}
+  {#if live && activeProfile && levels.length}<span>리즈닝 즉시 저장</span>{:else if locked}<span>API 중지 후 변경 가능</span>{/if}
   {#if !current}
-   <button type="button" class="button primary" disabled={disabled || saved === provider} onclick={() => run('save')}>{busy ? '저장 중…' : '저장'}</button>
+   {#if levels.length}<div class="row">{@render effortSelect()}</div>{/if}
+   <button type="button" class="button primary" disabled={disabled || (saved === provider && (!levels.length || effort===(translation?.localReasoning || levels[0])))} onclick={() => run('save')}>{busy ? '저장 중…' : '저장'}</button>
   {/if}
  </div>
  {#if current}
@@ -130,7 +180,7 @@
    </div>
    {#if changedAddress && profile?.hasKey}<span>주소 변경 시 기존 키가 삭제됩니다. 인증이 필요하면 새 키를 입력하세요.</span>{/if}
   {/if}
-  <div class="fields">
+  <div class="fields" class:withEffort={levels.length>0}>
    <div>
     <div class="row">
      <label for={id+'-key'}>API 키</label>
@@ -174,14 +224,15 @@
       disabled={disabled || !canRequest} onclick={() => run('models')}><Icon name="refresh" size={17}/></button>
     </div>
    </div>
+   {#if levels.length}<div>{@render effortSelect()}</div>{/if}
   </div>
  {/if}
  {#if confirming}
   <div class="row actions"><span>{confirming==='server'?'이 서버와 저장된 키를 삭제할까요?':'저장된 키를 삭제할까요?'} {provider===saved&&(!custom||confirming==='server'&&serverID===translation.selected)?'로컬 번역으로 돌아갑니다.':''}</span>
    <button type="button" class="button danger" disabled={disabled} onclick={()=>run('save',confirming==='key',confirming==='server')}>삭제</button></div>
- {:else if current || message}
+ {:else if current || message || savingEffort}
   <div class="row actions">
-   <span role="status" class:error>{busy === 'models' ? '모델 목록을 불러오는 중…' : message}</span>
+   <span role="status" class:error>{savingEffort ? '리즈닝 저장 중…' : busy === 'models' ? '모델 목록을 불러오는 중…' : message}</span>
    {#if current}
     <button type="button" class="button secondary" disabled={disabled || !canRequest || !model.trim()} onclick={() => run('check')}>{busy === 'check' ? '확인 중…' : '연결 확인'}</button>
     <button type="button" class="button primary" disabled={disabled || !canRequest || !model.trim()} onclick={() => run('save')}>{busy === 'save' ? '저장 중…' : '저장'}</button>
@@ -199,7 +250,12 @@
  input,select{flex:1;min-width:0;width:0;height:34px;padding:0 9px;border:1px solid var(--border);border-radius:7px;background:var(--panel-inset);color:var(--ink);font-size:12px}
  .endpoint{grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(96px,.7fr)}
  .wide{width:100%;max-width:none;box-sizing:border-box}
- @media(max-width:760px){.endpoint{grid-template-columns:1fr}}
+ .provider>.row:first-child{flex-wrap:wrap}
+ .provider>.row:first-child>select{min-width:125px}
+ .fields.withEffort{grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(108px,.35fr)}
+ .fields select.effort{width:100%;max-width:none}
+ .row select.effort{width:105px;min-width:0;flex:none}
+ @media(max-width:760px){.endpoint,.fields.withEffort{grid-template-columns:1fr}}
  select.model{max-width:none;min-width:0}
  select{margin-right:auto;max-width:280px}
  .provider .button{height:34px;padding:0 13px}

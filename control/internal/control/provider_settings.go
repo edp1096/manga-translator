@@ -15,10 +15,13 @@ import (
 )
 
 type TranslationView struct {
-	Servers  map[string]translationProfile `json:"servers,omitempty"`
-	Selected string                        `json:"selected,omitempty"`
-	Provider string                        `json:"provider"`
-	Profiles map[string]translationProfile `json:"profiles"`
+	EffortRules    map[string][]effortRule       `json:"effortRules"`
+	LocalReasoning string                        `json:"localReasoning,omitempty"`
+	LocalModel     string                        `json:"localModel,omitempty"`
+	Servers        map[string]translationProfile `json:"servers,omitempty"`
+	Selected       string                        `json:"selected,omitempty"`
+	Provider       string                        `json:"provider"`
+	Profiles       map[string]translationProfile `json:"profiles"`
 }
 type providerUsage struct {
 	Requests uint64 `json:"requests"`
@@ -32,6 +35,7 @@ type translationProfile struct {
 	providerUsage
 }
 type providerSecret struct {
+	Reasoning  string `json:"reasoning,omitempty"`
 	Model, Key string
 	Selected   string                  `json:",omitempty"`
 	Servers    map[string]serverConfig `json:",omitempty"`
@@ -66,7 +70,7 @@ func (m *Manager) readProvider(name string, dst any) error {
 func (m *Manager) translationView(s Settings) TranslationView {
 	m.providerMu.Lock()
 	defer m.providerMu.Unlock()
-	v := TranslationView{Provider: s.Provider, Profiles: map[string]translationProfile{}}
+	v := TranslationView{EffortRules: effortRules, LocalModel: s.Model, LocalReasoning: s.LocalReasoning, Provider: s.Provider, Profiles: map[string]translationProfile{}}
 	if v.Provider == "" {
 		v.Provider = "local"
 	}
@@ -76,7 +80,7 @@ func (m *Manager) translationView(s Settings) TranslationView {
 	_ = m.readProvider("translation-usage", &usage)
 	for _, id := range []string{"openai", "opencode-go", "gemini"} {
 		cfg := secrets[id]
-		v.Profiles[id] = translationProfile{Model: cfg.Model, HasKey: cfg.Key != "", providerUsage: usage[id]}
+		v.Profiles[id] = translationProfile{Endpoint: Endpoint{Reasoning: cfg.Reasoning}, Model: cfg.Model, HasKey: cfg.Key != "", providerUsage: usage[id]}
 	}
 	cfg := secrets["oai"]
 	v.Selected = cfg.Selected
@@ -100,15 +104,17 @@ func (m *Manager) providerCredentialsLocked(provider string) (string, string, er
 	if err := m.readProvider("translation-keys", &profiles); err != nil {
 		return "", "", err
 	}
-	cfg := profiles[provider]
+	c, err := profiles[provider].resolveActive(provider)
+	return c.Key, c.Model, err
+}
+func (cfg providerSecret) resolveActive(provider string) (serverConfig, error) {
 	if provider == "oai" {
-		c, err := cfg.activeServer()
-		return c.Key, c.Model, err
+		return cfg.activeServer()
 	}
 	if cfg.Key == "" || !validTranslationModel.MatchString(cfg.Model) {
-		return "", cfg.Model, errors.New("설치관리에서 번역 서비스의 모델과 API 키를 설정하세요")
+		return serverConfig{Model: cfg.Model}, errors.New("설치관리에서 번역 서비스의 모델과 API 키를 설정하세요")
 	}
-	return cfg.Key, cfg.Model, nil
+	return serverConfig{Endpoint: Endpoint{Reasoning: cfg.Reasoning}, Key: cfg.Key, Model: cfg.Model}, nil
 }
 func (m *Manager) recordProviderUsage(id string, response []byte) {
 	var res struct {
@@ -147,8 +153,19 @@ func (m *Manager) saveProvider(in providerInput) error {
 	id := in.Provider
 	var rollback func() error
 	if id == "local" {
+		if in.Reasoning != "" {
+			if _, err := effortFor(id, s.Model, in.Reasoning); err != nil {
+				return err
+			}
+			s.LocalReasoning = in.Reasoning
+		}
 		s.Provider = ""
 	} else {
+		if !in.ClearKey && !in.DeleteServer {
+			if _, err := effortFor(id, in.Model, in.Reasoning); err != nil {
+				return err
+			}
+		}
 		profiles := map[string]providerSecret{}
 		if err := m.readProvider("translation-keys", &profiles); err != nil {
 			return err
@@ -184,6 +201,7 @@ func (m *Manager) saveProvider(in providerInput) error {
 				return errors.New("모델과 API 키를 입력하세요")
 			}
 			cfg.Model = in.Model
+			cfg.Reasoning = in.Reasoning
 			s.Provider = id
 		}
 		profiles[id] = cfg
@@ -210,6 +228,13 @@ func (m *Manager) saveProvider(in providerInput) error {
 const providerProbe = `{"messages":[{"role":"system","content":"Translate Japanese to Korean. Reply as a JSON object with key 1."},{"role":"user","content":"こんにちは"}],"max_tokens":256,"response_format":{"type":"json_schema","json_schema":{"name":"translation_test","strict":true,"schema":{"type":"object","properties":{"1":{"type":"string"}},"required":["1"],"additionalProperties":false}}}}`
 
 func (m *Manager) translationRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/translation/reasoning", func(w http.ResponseWriter, r *http.Request) {
+		var in effortUpdate
+		if !decode(w, r, &in) {
+			return
+		}
+		action(w, m.saveEffort(in))
+	})
 	mux.HandleFunc("POST /api/translation/{operation}", func(w http.ResponseWriter, r *http.Request) {
 		var in providerInput
 		if !decode(w, r, &in) {
@@ -231,7 +256,7 @@ func (m *Manager) translationRoutes(mux *http.ServeMux) {
 			action(w, m.saveProvider(in))
 			return
 		}
-		var target Endpoint
+		target := Endpoint{Reasoning: in.Reasoning}
 		usageID := in.Provider
 		if in.Provider == "oai" {
 			cfg, err := m.previewServer(in)
@@ -264,6 +289,10 @@ func (m *Manager) translationRoutes(mux *http.ServeMux) {
 		case "check":
 			if !validTranslationModel.MatchString(in.Model) {
 				fail("모델을 선택하세요")
+				return
+			}
+			if _, err := effortFor(in.Provider, in.Model, in.Reasoning); err != nil {
+				fail(err.Error())
 				return
 			}
 			data, status, err := target.chat(ctx, in.Provider, in.Key, in.Model, []byte(providerProbe))

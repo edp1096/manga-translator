@@ -25,6 +25,7 @@ import (
 )
 
 type Settings struct {
+	LocalReasoning     string `json:"localReasoning,omitempty"`
 	Provider           string `json:"provider,omitempty"`
 	PageOCR            string `json:"pageOCR,omitempty"`
 	RestorationBackend string `json:"restorationBackend,omitempty"`
@@ -651,6 +652,13 @@ func (m *Manager) writeNativeConfig() error {
 	cfg["ja_ko_sound_effects"] = json.RawMessage(defaultSoundEffects)
 	cfg["default_usage_notes"] = json.RawMessage(defaultUsageNotes)
 	cfg["llm_execution"] = execution(settings.LLMExecution)
+	if localGemma(settings) {
+		relayLifecycle.Lock()
+		if m.relay != nil && m.relay.localPort != 0 {
+			cfg["llm_port"] = m.relay.localPort
+		}
+		relayLifecycle.Unlock()
+	}
 	if externalProvider(settings) {
 		_, model, err := m.providerCredentials(settings.Provider)
 		if err != nil {
@@ -732,6 +740,7 @@ func (m *Manager) configureRestoration(cfg map[string]any, settings Settings, gp
 func (m *Manager) UpdateSettings(settings Settings) error {
 	m.mu.Lock()
 	settings.Provider = m.settings.Provider
+	settings.LocalReasoning = m.settings.LocalReasoning
 	m.mu.Unlock()
 	if settings.Profile == torsoProfileID {
 		if _, reason := m.torsoDevice(settings, HardwareReport()); reason != "" {
@@ -768,7 +777,7 @@ func (m *Manager) UpdateSettings(settings Settings) error {
 		return fmt.Errorf("API를 중지한 뒤 설정을 바꾸세요")
 	}
 	defer m.mu.Unlock()
-	if settings.Provider != m.settings.Provider {
+	if settings.Provider != m.settings.Provider || settings.LocalReasoning != m.settings.LocalReasoning {
 		return fmt.Errorf("번역 서비스가 변경됐습니다. 다시 시도하세요")
 	}
 	if err := writeJSON(filepath.Join(m.root, "config", "control.json"), settings); err != nil {
@@ -853,6 +862,14 @@ func (m *Manager) start(ctx context.Context) error {
 	if e := m.prerequisites(ctx, m.root, prerequisiteFiles(m.selectedArtifacts())); e != nil {
 		return e
 	}
+	m.mu.Lock()
+	local := localGemma(m.settings)
+	m.mu.Unlock()
+	if local {
+		if err := m.startGemmaRelay(); err != nil {
+			return err
+		}
+	}
 	if e := m.writeNativeConfig(); e != nil {
 		return e
 	}
@@ -897,7 +914,8 @@ func (m *Manager) start(ctx context.Context) error {
 		if model == nil {
 			return fmt.Errorf("번역 모델을 선택하세요")
 		}
-		args := []string{"-m", filepath.Join(m.root, filepath.FromSlash(model.Path)), "--device", "none", "--gpu-layers", "0", "--no-op-offload", "--threads", fmt.Sprint(threads), "--threads-batch", fmt.Sprint(threads), "--ctx-size", "4096", "--parallel", "1", "--batch-size", "512", "--ubatch-size", "512", "--flash-attn", "off", "--cache-ram", "0", "--host", "127.0.0.1", "--port", fmt.Sprint(LLMPort), "--alias", modelID, "--api-key-file", filepath.Join(m.root, "data", "api-key"), "--jinja", "--reasoning", "off", "--reasoning-budget", "0", "--n-predict", "2048"}
+		args := []string{"-m", filepath.Join(m.root, filepath.FromSlash(model.Path)), "--device", "none", "--gpu-layers", "0", "--no-op-offload", "--threads", fmt.Sprint(threads), "--threads-batch", fmt.Sprint(threads), "--ctx-size", "4096", "--parallel", "1", "--batch-size", "512", "--ubatch-size", "512", "--flash-attn", "off", "--cache-ram", "0", "--host", "127.0.0.1", "--port", fmt.Sprint(LLMPort), "--alias", modelID, "--api-key-file", filepath.Join(m.root, "data", "api-key"), "--jinja"}
+		args = append(args, localReasoningArgs(settings)...)
 		if slots, _ := parallelSlots(settings, HardwareReport()); slots > 1 {
 			for i := 0; i+1 < len(args); i++ {
 				switch args[i] {
@@ -1215,7 +1233,7 @@ func (m *Manager) Snapshot() Snapshot {
 	translation := m.translationView(snapshotSettings)
 	if externalProvider(snapshotSettings) {
 		profile := translation.Profiles[snapshotSettings.Provider]
-		configured := (profile.HasKey || snapshotSettings.Provider=="oai" && profile.BaseURL!="") && validTranslationModel.MatchString(profile.Model)
+		configured := (profile.HasKey || snapshotSettings.Provider == "oai" && profile.BaseURL != "") && validTranslationModel.MatchString(profile.Model)
 		groups["translation"] = &Component{ID: "translation", Name: "대사 번역", Ready: configured}
 		ready = ready && configured
 	}

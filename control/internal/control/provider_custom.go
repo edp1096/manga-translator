@@ -8,9 +8,10 @@ import (
 
 // Endpoint contains only public fields. Credentials never enter TranslationView.
 type Endpoint struct {
-	Name    string `json:"name,omitempty"`
-	BaseURL string `json:"baseURL,omitempty"`
-	Format  string `json:"format,omitempty"`
+	Reasoning string `json:"reasoning,omitempty"`
+	Name      string `json:"name,omitempty"`
+	BaseURL   string `json:"baseURL,omitempty"`
+	Format    string `json:"format,omitempty"`
 }
 type serverConfig struct {
 	Endpoint
@@ -133,17 +134,16 @@ func (m *Manager) previewServer(in providerInput) (serverConfig, error) {
 	return p["oai"].resolveServer(in)
 }
 func (m *Manager) relayServer(provider string) (serverConfig, string, error) {
-	if provider != "oai" {
-		key, model, err := m.providerCredentials(provider)
-		return serverConfig{Key: key, Model: model}, provider, err
-	}
 	m.providerMu.Lock()
 	defer m.providerMu.Unlock()
 	var p map[string]providerSecret
 	if err := m.readProvider("translation-keys", &p); err != nil {
 		return serverConfig{}, "", err
 	}
-	cfg := p["oai"]
-	c, err := cfg.activeServer()
-	return c, "oai/" + cfg.Selected, err
+	cfg := p[provider]
+	c, err := cfg.resolveActive(provider)
+	if provider == "oai" {
+		return c, "oai/" + cfg.Selected, err
+	}
+	return c, provider, err
 }
