@@ -66,7 +66,7 @@
  const provider=$derived(state?.translation?.provider||'local');
  const external=$derived(provider!=='local'&&Object.hasOwn(translationProviderNames,provider));
  const profileUsage=$derived(state?.translation?.profiles?.[provider]);
- const providerName=$derived(translationProviderNames[provider]);
+ const providerName=$derived(profileUsage?.name || translationProviderNames[provider]);
  const count=value=>(value??0).toLocaleString('ko-KR');
  const usage=$derived(`요청 ${count(profileUsage?.requests)}회 · 입력 ${count(profileUsage?.inputTokens)} / 출력 ${count(profileUsage?.outputTokens)} 토큰`);
  const chosen=()=>Boolean(state?.settings.layout&&state?.settings.ocr&&(external?profileUsage?.model:state.settings.model));

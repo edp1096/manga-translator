@@ -94,12 +94,12 @@ func (m *Manager) translationHandler(provider, token string) http.Handler {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		key, model, err := m.providerCredentials(provider)
+		cfg, usageID, err := m.relayServer(provider)
 		if err != nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		response, status, err := providerChat(r.Context(), provider, key, model, payload)
+		response, status, err := cfg.chat(r.Context(), provider, cfg.Key, cfg.Model, payload)
 		if err != nil || status < 200 || status >= 300 {
 			if status < 400 || status > 599 {
 				status = http.StatusBadGateway
@@ -107,7 +107,7 @@ func (m *Manager) translationHandler(provider, token string) http.Handler {
 			w.WriteHeader(status)
 			return
 		}
-		m.recordProviderUsage(provider, response)
+		m.recordProviderUsage(usageID, response)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		w.Write(response)
@@ -118,8 +118,8 @@ func (m *Manager) translationHandler(provider, token string) http.Handler {
 // Re-encode only translation fields so unvalidated input cannot reach the provider.
 func relayTextPayload(body []byte) ([]byte, bool) {
 	var req struct {
-		Model  string `json:"model,omitempty"`
-		Stream bool   `json:"stream,omitempty"`
+		Model    string `json:"model,omitempty"`
+		Stream   bool   `json:"stream,omitempty"`
 		Messages []struct {
 			Role    string `json:"role"`
 			Content string `json:"content"`

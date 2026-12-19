@@ -1215,7 +1215,7 @@ func (m *Manager) Snapshot() Snapshot {
 	translation := m.translationView(snapshotSettings)
 	if externalProvider(snapshotSettings) {
 		profile := translation.Profiles[snapshotSettings.Provider]
-		configured := profile.HasKey && validTranslationModel.MatchString(profile.Model)
+		configured := (profile.HasKey || snapshotSettings.Provider=="oai" && profile.BaseURL!="") && validTranslationModel.MatchString(profile.Model)
 		groups["translation"] = &Component{ID: "translation", Name: "대사 번역", Ready: configured}
 		ready = ready && configured
 	}

@@ -13,21 +13,36 @@
  let saved = $derived(translation?.provider || 'local');
  let provider = $derived(selection ?? saved);
  let current = $derived(drafts[provider]);
- let profile = $derived(translation?.profiles?.[provider]);
+ let custom = $derived(provider==='oai');
+ let serverChoice = $state(null);
+ let servers = $derived(translation?.servers ?? {});
+ let serverID = $derived(serverChoice ?? translation?.selected ?? '');
+ let profile = $derived(custom ? servers[serverID] : translation?.profiles?.[provider]);
+ let baseURL = $derived(current?.baseURL ?? profile?.baseURL ?? '');
+ let serverName = $derived(current?.name ?? profile?.name ?? '');
+ let format = $derived(current?.format ?? profile?.format ?? 'json');
+ let changedAddress = $derived(custom && profile && baseURL.trim().replace(/\/+$/,'')!==profile.baseURL);
+ function chooseServer(value){
+  serverChoice=value;
+  drafts.oai=draft();
+  visible=confirming=error=false;
+  message='';
+ }
  let model = $derived(current?.model ?? profile?.model ?? '');
  let disabled = $derived(locked || !!busy);
- let hasKey = $derived(!!current?.key.trim() || !!profile?.hasKey);
+ let canRequest = $derived(custom ? !!baseURL.trim() : !!current?.key.trim() || !!profile?.hasKey);
 
- async function run(action, clearKey = false){
+ async function run(action, clearKey = false, deleteServer = false){
   if(disabled) return;
   confirming = false;
-  const key = clearKey ? '' : current?.key.trim() || '';
+  const key = clearKey || deleteServer ? '' : current?.key.trim() || '';
   const body = {provider, model:clearKey ? profile.model : current ? model.trim() : '', key, clearKey};
   busy = action;
   visible = error = false;
   message = '';
   let persisted = false;
   try {
+   if(custom) Object.assign(body,{serverID, name:serverName.trim(), baseURL:baseURL.trim(), format, deleteServer});
    const result = await request('translation/' + action, body);
    if(action === 'models'){
     current.models = result.models; current.manual=false;
@@ -42,8 +57,9 @@
      if(clearKey) current.models = [];
     }
     await refresh();
+    if(custom) chooseServer(null);
     selection = null; onselect(null);
-    message = clearKey ? '저장된 키를 삭제했습니다.' : '번역 설정을 저장했습니다.';
+    message = deleteServer ? '서버를 삭제했습니다.' : clearKey ? '저장된 키를 삭제했습니다.' : '번역 설정을 저장했습니다.';
    }
   } catch(e){
    error = true;
@@ -62,6 +78,10 @@
   <InfoPopover title="번역 서비스">
    <p>저장하면 선택한 서비스가 적용됩니다. 외부 서비스는 로컬 번역 모델을 다운로드하거나 실행하지 않습니다. 이미지 인식은 계속 로컬에서 처리합니다.</p>
    <p>번역할 텍스트는 선택한 서비스로 전송되며 연결 확인과 번역에 비용이 발생할 수 있습니다. 키를 비워 두면 해당 서비스에 저장된 키를 사용합니다.</p>
+   {#if custom}
+    <p>관리 앱에서 접속할 API 기본 주소를 입력하세요. 서버에서 인증을 요구할 때만 키가 필요합니다. HTTP는 신뢰하는 내부망에서만 사용하세요.</p>
+    <p>JSON은 JSON 객체를 요청합니다. 스키마는 항목별 구조를 지정합니다. 두 방식이 모두 실패하면 프롬프트를 선택하세요. 모델은 JSON으로 답해야 합니다.</p>
+   {/if}
   </InfoPopover>
   <select {id} value={provider} disabled={disabled} onchange={e => {
    selection = e.currentTarget.value; confirming=false; onselect(selection);
@@ -78,17 +98,49 @@
   {/if}
  </div>
  {#if current}
+  {#if custom}
+   {#if Object.keys(servers).length}
+    <div class="row">
+     <label for={id+'-server'}>서버</label>
+     <select id={id+'-server'} value={serverID} disabled={disabled} onchange={e=>chooseServer(e.currentTarget.value)}>
+      {#each Object.entries(servers) as [sid,entry]}
+       <option value={sid}>{entry.name}</option>
+      {/each}
+      <option value="">+ 새 서버</option>
+     </select>
+     {#if serverID}<button type="button" class="remove" disabled={disabled} onclick={()=>confirming=confirming==='server'?false:'server'}>{confirming==='server'?'취소':'서버 삭제'}</button>{/if}
+    </div>
+   {/if}
+   <div class="fields endpoint">
+    <div>
+     <label for={id+'-name'}>서버 이름</label>
+     <input id={id+'-name'} class="wide" value={serverName} disabled={disabled} maxlength="50" placeholder="기본값은 호스트명" oninput={e=>{current.name=e.currentTarget.value;message='';}}/>
+    </div>
+    <div>
+     <label for={id+'-base'}>API 기본 주소</label>
+     <input id={id+'-base'} class="wide" value={baseURL} disabled={disabled} type="url" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8080/v1"
+      oninput={e=>{current.baseURL=e.currentTarget.value;current.models=[];current.key='';current.manual=false;message='';confirming=false;visible=false;}}/>
+    </div>
+    <div>
+     <label for={id+'-format'}>응답 형식</label>
+     <select class="wide" id={id+'-format'} value={format} disabled={disabled} onchange={e=>{current.format=e.currentTarget.value;message='';}}>
+      <option value="json">JSON</option><option value="schema">스키마</option><option value="prompt">프롬프트</option>
+     </select>
+    </div>
+   </div>
+   {#if changedAddress && profile?.hasKey}<span>주소 변경 시 기존 키가 삭제됩니다. 인증이 필요하면 새 키를 입력하세요.</span>{/if}
+  {/if}
   <div class="fields">
    <div>
     <div class="row">
      <label for={id+'-key'}>API 키</label>
-     {#if profile?.hasKey}
-      <button type="button" class="remove" disabled={disabled} onclick={() => confirming=!confirming}>{confirming?'취소':'저장된 키 삭제'}</button>
+     {#if profile?.hasKey && !changedAddress}
+      <button type="button" class="remove" disabled={disabled} onclick={() => confirming=confirming==='key'?false:'key'}>{confirming==='key'?'취소':'저장된 키 삭제'}</button>
      {/if}
     </div>
     <div class="row">
      <input id={id+'-key'} type={visible ? 'text' : 'password'} autocomplete="off" spellcheck="false"
-      disabled={disabled} placeholder={profile?.hasKey ? '••••••••  저장됨' : 'API 키 입력'}
+      disabled={disabled} placeholder={profile?.hasKey && !changedAddress ? '••••••••  저장됨' : custom ? '선택 사항' : 'API 키 입력'}
       value={current.key} oninput={e => {current.key = e.currentTarget.value; current.models = []; current.manual=false; message = '';}} />
      <button type="button" class="button secondary square" aria-label={visible ? '키 숨기기' : '입력한 키 보기'}
       disabled={disabled || !current.key} onclick={() => visible = !visible}>
@@ -119,20 +171,20 @@
        placeholder="모델 ID 입력 또는 목록 조회" value={model} oninput={e => {current.model = e.currentTarget.value; message = '';}} />
      {/if}
      <button type="button" class="button secondary square" title="모델 목록 새로고침" aria-label="모델 목록 새로고침"
-      disabled={disabled || !hasKey} onclick={() => run('models')}><Icon name="refresh" size={17}/></button>
+      disabled={disabled || !canRequest} onclick={() => run('models')}><Icon name="refresh" size={17}/></button>
     </div>
    </div>
   </div>
  {/if}
  {#if confirming}
-  <div class="row actions"><span>저장된 키를 삭제할까요? {provider===saved?'로컬 번역으로 돌아갑니다.':''}</span>
-   <button type="button" class="button danger" disabled={disabled} onclick={()=>run('save',true)}>삭제</button></div>
+  <div class="row actions"><span>{confirming==='server'?'이 서버와 저장된 키를 삭제할까요?':'저장된 키를 삭제할까요?'} {provider===saved&&(!custom||confirming==='server'&&serverID===translation.selected)?'로컬 번역으로 돌아갑니다.':''}</span>
+   <button type="button" class="button danger" disabled={disabled} onclick={()=>run('save',confirming==='key',confirming==='server')}>삭제</button></div>
  {:else if current || message}
   <div class="row actions">
    <span role="status" class:error>{busy === 'models' ? '모델 목록을 불러오는 중…' : message}</span>
    {#if current}
-    <button type="button" class="button secondary" disabled={disabled || !hasKey || !model.trim()} onclick={() => run('check')}>{busy === 'check' ? '확인 중…' : '연결 확인'}</button>
-    <button type="button" class="button primary" disabled={disabled || !hasKey || !model.trim()} onclick={() => run('save')}>{busy === 'save' ? '저장 중…' : '저장'}</button>
+    <button type="button" class="button secondary" disabled={disabled || !canRequest || !model.trim()} onclick={() => run('check')}>{busy === 'check' ? '확인 중…' : '연결 확인'}</button>
+    <button type="button" class="button primary" disabled={disabled || !canRequest || !model.trim()} onclick={() => run('save')}>{busy === 'save' ? '저장 중…' : '저장'}</button>
    {/if}
   </div>
  {/if}
@@ -145,6 +197,9 @@
  .fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
  .fields>div{display:grid;grid-template-rows:22px auto;align-items:center;gap:4px;min-width:0}
  input,select{flex:1;min-width:0;width:0;height:34px;padding:0 9px;border:1px solid var(--border);border-radius:7px;background:var(--panel-inset);color:var(--ink);font-size:12px}
+ .endpoint{grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(96px,.7fr)}
+ .wide{width:100%;max-width:none;box-sizing:border-box}
+ @media(max-width:760px){.endpoint{grid-template-columns:1fr}}
  select.model{max-width:none;min-width:0}
  select{margin-right:auto;max-width:280px}
  .provider .button{height:34px;padding:0 13px}

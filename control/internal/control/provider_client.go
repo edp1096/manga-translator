@@ -24,9 +24,15 @@ var providerHTTP = &http.Client{
 	},
 }
 
-func providerRequest(ctx context.Context, provider, key string, payload []byte) ([]byte, int, error) {
+func (target Endpoint) request(ctx context.Context, provider, key string, payload []byte) ([]byte, int, error) {
 	var base string
 	switch provider {
+	case "oai":
+		var err error
+		base, err = normalizeBase(target.BaseURL)
+		if err != nil {
+			return nil, 400, err
+		}
 	case "openai":
 		base = "https://api.openai.com/v1"
 	case "gemini":
@@ -40,7 +46,7 @@ func providerRequest(ctx context.Context, provider, key string, payload []byte) 
 		return nil, 400, errors.New("unsupported translation provider")
 	}
 	key = strings.TrimSpace(key)
-	if key == "" || strings.ContainsAny(key, "\r\n") {
+	if key == "" && provider != "oai" || strings.ContainsAny(key, "\r\n") {
 		return nil, 400, errors.New("invalid provider API key")
 	}
 	method, path := http.MethodGet, "/models"
@@ -54,7 +60,9 @@ func providerRequest(ctx context.Context, provider, key string, payload []byte) 
 	if err != nil {
 		return nil, 400, errors.New("invalid provider request")
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	req.Header.Set("User-Agent", "manga-translator")
 	if provider == "opencode-go" {
 		req.Header.Set("x-opencode-session", providerSession)
@@ -83,7 +91,10 @@ func providerRequest(ctx context.Context, provider, key string, payload []byte) 
 }
 
 func providerModels(ctx context.Context, provider, key string) ([]string, error) {
-	body, _, err := providerRequest(ctx, provider, key, nil)
+	return Endpoint{}.models(ctx, provider, key)
+}
+func (target Endpoint) models(ctx context.Context, provider, key string) ([]string, error) {
+	body, _, err := target.request(ctx, provider, key, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +124,7 @@ func providerModels(ctx context.Context, provider, key string) ([]string, error)
 		if provider == "opencode-go" && len(item.API) > 0 && item.API["chat-completions"] == nil {
 			continue
 		}
-		if id != "" && !seen[id] {
+		if id != "" && !seen[id] && (provider != "oai" || validTranslationModel.MatchString(id)) {
 			seen[id] = true
 			models = append(models, id)
 		}
@@ -135,6 +146,9 @@ func translationCandidate(model string) bool {
 }
 
 func providerChat(ctx context.Context, provider, key, model string, payload []byte) ([]byte, int, error) {
+	return Endpoint{}.chat(ctx, provider, key, model, payload)
+}
+func (target Endpoint) chat(ctx context.Context, provider, key, model string, payload []byte) ([]byte, int, error) {
 	if len(payload) > providerBodyLimit {
 		return nil, 413, errors.New("translation request too large")
 	}
@@ -159,7 +173,9 @@ func providerChat(ctx context.Context, provider, key, model string, payload []by
 	}
 	if provider == "opencode-go" && strings.HasPrefix(model, "deepseek-") {
 		chat["thinking"] = map[string]string{"type": "disabled"}
-		// DeepSeek JSON mode needs the shape in the prompt instead of a strict schema.
+	}
+	if provider == "opencode-go" && strings.HasPrefix(model, "deepseek-") || provider == "oai" && target.Format != "schema" {
+		// JSON mode needs the shape in the prompt instead of a strict schema.
 		format, _ := chat["response_format"].(map[string]any)
 		if format["type"] == "json_schema" {
 			schema, _ := json.Marshal(format["json_schema"])
@@ -173,6 +189,9 @@ func providerChat(ctx context.Context, provider, key, model string, payload []by
 			chat["response_format"] = map[string]string{"type": "json_object"}
 		}
 	}
+	if provider == "oai" && target.Format == "prompt" {
+		delete(chat, "response_format")
+	}
 	if provider == "gemini" {
 		prepareGeminiChat(chat, strings.TrimPrefix(model, "models/"))
 	}
@@ -180,7 +199,7 @@ func providerChat(ctx context.Context, provider, key, model string, payload []by
 	if err != nil {
 		return nil, 400, errors.New("invalid translation payload")
 	}
-	body, status, err := providerRequest(ctx, provider, key, data)
+	body, status, err := target.request(ctx, provider, key, data)
 	if err != nil {
 		return nil, status, err
 	}

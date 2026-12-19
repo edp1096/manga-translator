@@ -3,4 +3,5 @@ export const translationProviderNames = {
   openai: 'OpenAI API',
   'opencode-go': 'OpenCode Go',
   gemini: 'Gemini API',
+  oai: 'OAI 호환',
 };

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +15,8 @@ import (
 )
 
 type TranslationView struct {
+	Servers  map[string]translationProfile `json:"servers,omitempty"`
+	Selected string                        `json:"selected,omitempty"`
 	Provider string                        `json:"provider"`
 	Profiles map[string]translationProfile `json:"profiles"`
 }
@@ -23,12 +26,20 @@ type providerUsage struct {
 	Output   uint64 `json:"outputTokens"`
 }
 type translationProfile struct {
+	Endpoint
 	Model  string `json:"model"`
 	HasKey bool   `json:"hasKey"`
 	providerUsage
 }
-type providerSecret struct{ Model, Key string }
+type providerSecret struct {
+	Model, Key string
+	Selected   string                  `json:",omitempty"`
+	Servers    map[string]serverConfig `json:",omitempty"`
+}
 type providerInput struct {
+	Endpoint
+	ServerID             string
+	DeleteServer         bool
 	Provider, Model, Key string
 	ClearKey             bool
 }
@@ -67,6 +78,16 @@ func (m *Manager) translationView(s Settings) TranslationView {
 		cfg := secrets[id]
 		v.Profiles[id] = translationProfile{Model: cfg.Model, HasKey: cfg.Key != "", providerUsage: usage[id]}
 	}
+	cfg := secrets["oai"]
+	v.Selected = cfg.Selected
+	v.Servers = make(map[string]translationProfile)
+	for id, server := range cfg.Servers {
+		view := translationProfile{Endpoint: server.Endpoint, Model: server.Model, HasKey: server.Key != "", providerUsage: usage["oai/"+id]}
+		v.Servers[id] = view
+		if id == cfg.Selected {
+			v.Profiles["oai"] = view
+		}
+	}
 	return v
 }
 func (m *Manager) providerCredentials(provider string) (string, string, error) {
@@ -80,6 +101,10 @@ func (m *Manager) providerCredentialsLocked(provider string) (string, string, er
 		return "", "", err
 	}
 	cfg := profiles[provider]
+	if provider == "oai" {
+		c, err := cfg.activeServer()
+		return c.Key, c.Model, err
+	}
 	if cfg.Key == "" || !validTranslationModel.MatchString(cfg.Model) {
 		return "", cfg.Model, errors.New("설치관리에서 번역 서비스의 모델과 API 키를 설정하세요")
 	}
@@ -141,7 +166,12 @@ func (m *Manager) saveProvider(in providerInput) error {
 			}
 			return writeJSON(m.providerFile("translation-keys"), profiles)
 		}
-		if in.ClearKey {
+		if id == "oai" {
+			cfg.Servers = maps.Clone(cfg.Servers)
+			if err := cfg.changeServer(in, &s); err != nil {
+				return err
+			}
+		} else if in.ClearKey {
 			cfg.Key = ""
 			if s.Provider == id {
 				s.Provider = ""
@@ -193,14 +223,31 @@ func (m *Manager) translationRoutes(mux *http.ServeMux) {
 			fail("잘못된 번역 서비스 설정입니다")
 			return
 		}
+		if in.DeleteServer && (in.Provider != "oai" || op != "save" || in.ClearKey) {
+			fail("잘못된 서버 삭제 요청입니다")
+			return
+		}
 		if op == "save" {
 			action(w, m.saveProvider(in))
 			return
 		}
-		if in.Key == "" {
+		var target Endpoint
+		usageID := in.Provider
+		if in.Provider == "oai" {
+			cfg, err := m.previewServer(in)
+			if err != nil {
+				fail(err.Error())
+				return
+			}
+			target = cfg.Endpoint
+			in.Key = cfg.Key
+			if in.ServerID != "" {
+				usageID = "oai/" + in.ServerID
+			}
+		} else if in.Key == "" {
 			in.Key, _, _ = m.providerCredentials(in.Provider)
 		}
-		if in.Key == "" {
+		if in.Provider != "oai" && in.Key == "" {
 			fail("API 키를 입력하세요")
 			return
 		}
@@ -208,7 +255,7 @@ func (m *Manager) translationRoutes(mux *http.ServeMux) {
 		defer cancel()
 		switch op {
 		case "models":
-			models, err := providerModels(ctx, in.Provider, in.Key)
+			models, err := target.models(ctx, in.Provider, in.Key)
 			if err != nil {
 				fail("모델 목록 조회 실패 · " + err.Error())
 				return
@@ -219,12 +266,12 @@ func (m *Manager) translationRoutes(mux *http.ServeMux) {
 				fail("모델을 선택하세요")
 				return
 			}
-			data, status, err := providerChat(ctx, in.Provider, in.Key, in.Model, []byte(providerProbe))
+			data, status, err := target.chat(ctx, in.Provider, in.Key, in.Model, []byte(providerProbe))
 			if err != nil {
 				fail(fmt.Sprintf("연결 확인 실패 · HTTP %d · 모델 지원 여부와 인증, 사용 한도를 확인하세요", status))
 				return
 			}
-			m.recordProviderUsage(in.Provider, data)
+			m.recordProviderUsage(usageID, data)
 			var result struct {
 				Choices []struct{ Message struct{ Content string } }
 			}

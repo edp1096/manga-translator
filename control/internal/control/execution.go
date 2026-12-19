@@ -26,7 +26,7 @@ type ExecutionProfile struct {
 
 func externalProvider(s Settings) bool {
 	switch s.Provider {
-	case "openai", "opencode-go", "gemini":
+	case "openai", "opencode-go", "gemini", "oai":
 		return true
 	default:
 		return false
